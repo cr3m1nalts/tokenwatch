@@ -4,5 +4,40 @@
 /* ETW session open/close, provider enable, ProcessTrace thread. */
 
 #include <windows.h>
+#include <evntrace.h>
+#include <evntcons.h>
+
+/* Verified against `logman query providers` and the provider manifest
+   (Get-WinEvent -ListProvider) on Windows 11, 2026-11-17. */
+#define KF_EVENT_CREATE 12
+#define KF_EVENT_CLOSE  14
+#define KF_EVENT_READ   15
+
+#define KF_KEYWORD_FILENAME 0x0000000000000010ULL
+#define KF_KEYWORD_FILEIO   0x0000000000000020ULL
+#define KF_KEYWORD_CREATE   0x0000000000000080ULL
+#define KF_KEYWORD_READ     0x0000000000000100ULL
+
+#define KP_EVENT_PROCESS_START 1
+#define KP_EVENT_PROCESS_STOP  2
+#define KP_KEYWORD_PROCESS     0x0000000000000010ULL
+
+extern const GUID KERNEL_FILE_PROVIDER;
+extern const GUID KERNEL_PROCESS_PROVIDER;
+
+typedef void (*etw_callback)(PEVENT_RECORD rec, void *ctx);
+
+/* Starts the real-time session and the ProcessTrace thread.
+   Returns ERROR_SUCCESS or a Win32 error (ERROR_ACCESS_DENIED when not elevated). */
+DWORD etw_start(etw_callback cb, void *ctx);
+
+/* Handle of the ProcessTrace thread; signaled when the session ends. */
+HANDLE etw_thread(void);
+
+/* Stops the session, closes the trace, waits for the thread. Safe to call twice. */
+void etw_stop(void);
+
+/* Reads a string property by name via TDH into buf (cch characters incl. NUL). */
+BOOL etw_get_wstr(PEVENT_RECORD rec, const wchar_t *name, wchar_t *buf, size_t cch);
 
 #endif
