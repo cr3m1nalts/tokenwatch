@@ -45,30 +45,57 @@ static void on_process_event(PEVENT_RECORD rec)
     }
 }
 
-static void on_file_create(PEVENT_RECORD rec)
+static void dispatch(tw_event *ev)
+{
+    decision d = detect_event(ev);
+    if (d.sev != SEV_NONE)
+        alert_emit(&d, ev->pid, ev->exe, d.path);
+}
+
+static void on_file_create(PEVENT_RECORD rec, tw_event *ev)
 {
     wchar_t nt[2048], dos[2048];
-    DWORD options = 0;
-    tw_event ev;
-    decision d;
+    ULONG64 options = 0;
+    BOOL protected_path;
 
     if (!etw_get_wstr(rec, L"FileName", nt, ARRAYSIZE(nt)) ||
         !paths_nt_to_dos(nt, dos, ARRAYSIZE(dos)))
+        dos[0] = L'\0';
+    protected_path = dos[0] && rules_match(dos);
+    /* Unprotected opens matter only if they reuse a tracked file_object. */
+    if (!protected_path && !detect_tracks(ev->file_object))
         return;
-    if (!rules_match(dos)) /* cheap filter before resolving the process */
-        return;
-    etw_get_u32(rec, L"CreateOptions", &options);
+    etw_get_fixed(rec, L"CreateOptions", &options);
+    ev->is_directory = (options & TW_FILE_DIRECTORY_FILE) != 0;
+    ev->path = dos[0] ? dos : NULL;
+    if (protected_path)
+        ev->exe = proc_lookup(ev->pid);
+    dispatch(ev);
+}
+
+static void on_file_event(PEVENT_RECORD rec)
+{
+    USHORT id = rec->EventHeader.EventDescriptor.Id;
+    tw_event ev;
 
     ZeroMemory(&ev, sizeof(ev));
-    ev.type = EV_CREATE;
     ev.pid = rec->EventHeader.ProcessId;
-    ev.is_directory = (options & TW_FILE_DIRECTORY_FILE) != 0;
-    ev.path = dos;
-    ev.exe = proc_lookup(ev.pid);
+    ev.time_ms = GetTickCount64();
+    if (!etw_get_fixed(rec, L"FileObject", &ev.file_object))
+        return;
 
-    d = detect_event(&ev);
-    if (d.sev != SEV_NONE)
-        alert_emit(&d, ev.pid, ev.exe, dos);
+    if (id == KF_EVENT_CREATE) {
+        ev.type = EV_CREATE;
+        on_file_create(rec, &ev);
+    } else if (id == KF_EVENT_READ || id == KF_EVENT_CLOSE) {
+        /* Hot path: most reads are of unrelated files. */
+        if (!detect_tracks(ev.file_object))
+            return;
+        ev.type = id == KF_EVENT_READ ? EV_READ : EV_CLOSE;
+        if (ev.type == EV_READ)
+            ev.exe = proc_lookup(ev.pid);
+        dispatch(&ev);
+    }
 }
 
 /* Runs on the ProcessTrace thread. */
@@ -79,9 +106,8 @@ static void on_event(PEVENT_RECORD rec, void *ctx)
 
     if (IsEqualGUID(&h->ProviderId, &KERNEL_PROCESS_PROVIDER))
         on_process_event(rec);
-    else if (IsEqualGUID(&h->ProviderId, &KERNEL_FILE_PROVIDER) &&
-             h->EventDescriptor.Id == KF_EVENT_CREATE)
-        on_file_create(rec);
+    else if (IsEqualGUID(&h->ProviderId, &KERNEL_FILE_PROVIDER))
+        on_file_event(rec);
 }
 
 static void print_rules(void)

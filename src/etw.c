@@ -3,6 +3,7 @@
 #include <limits.h>
 #include <stddef.h>
 #include <tdh.h>
+#include <wchar.h>
 
 #define SESSION_NAME L"TokenWatchSession"
 
@@ -52,6 +53,35 @@ static DWORD WINAPI trace_thread(LPVOID arg)
     return ProcessTrace(&g_trace, 1, NULL, NULL);
 }
 
+/* Close (14) is only published under the broad FILEIO keyword, which also carries
+   writes, queries, renames and more. An event ID filter keeps just 12, 14 and 15. */
+static ULONG enable_kernel_file(void)
+{
+    static const USHORT ids[] = { KF_EVENT_CREATE, KF_EVENT_CLOSE, KF_EVENT_READ };
+    BYTE buf[offsetof(EVENT_FILTER_EVENT_ID, Events) + sizeof(ids)];
+    EVENT_FILTER_EVENT_ID *f = (EVENT_FILTER_EVENT_ID *)buf;
+    EVENT_FILTER_DESCRIPTOR desc;
+    ENABLE_TRACE_PARAMETERS params;
+
+    ZeroMemory(buf, sizeof(buf));
+    f->FilterIn = TRUE;
+    f->Count = ARRAYSIZE(ids);
+    CopyMemory(f->Events, ids, sizeof(ids));
+
+    desc.Ptr = (ULONGLONG)(ULONG_PTR)buf;
+    desc.Size = sizeof(buf);
+    desc.Type = EVENT_FILTER_TYPE_EVENT_ID;
+
+    ZeroMemory(&params, sizeof(params));
+    params.Version = ENABLE_TRACE_PARAMETERS_VERSION_2;
+    params.EnableFilterDesc = &desc;
+    params.FilterDescCount = 1;
+
+    return EnableTraceEx2(g_session, &KERNEL_FILE_PROVIDER, EVENT_CONTROL_CODE_ENABLE_PROVIDER,
+                          TRACE_LEVEL_INFORMATION,
+                          KF_KEYWORD_CREATE | KF_KEYWORD_READ | KF_KEYWORD_FILEIO, 0, 0, &params);
+}
+
 DWORD etw_start(etw_callback cb, void *ctx)
 {
     session_props p;
@@ -71,8 +101,7 @@ DWORD etw_start(etw_callback cb, void *ctx)
         return rc;
     }
 
-    rc = EnableTraceEx2(g_session, &KERNEL_FILE_PROVIDER, EVENT_CONTROL_CODE_ENABLE_PROVIDER,
-                        TRACE_LEVEL_INFORMATION, KF_KEYWORD_CREATE, 0, 0, NULL);
+    rc = enable_kernel_file();
     if (rc != ERROR_SUCCESS)
         goto fail;
     rc = EnableTraceEx2(g_session, &KERNEL_PROCESS_PROVIDER, EVENT_CONTROL_CODE_ENABLE_PROVIDER,
@@ -132,6 +161,96 @@ static void init_desc(PROPERTY_DATA_DESCRIPTOR *d, const wchar_t *name)
     d->PropertyName = (ULONGLONG)(ULONG_PTR)name;
     d->ArrayIndex = ULONG_MAX;
     d->Reserved = 0;
+}
+
+/* Offset of a fixed-size top-level field, computed once per (provider, id, version, name)
+   with TdhGetEventInformation, so hot events (Read) avoid a TDH call each time. */
+#define OFFSET_CACHE_MAX 32
+
+typedef struct {
+    GUID provider;
+    USHORT id;
+    UCHAR version;
+    const wchar_t *name; /* compared by pointer: callers pass literals */
+    int offset;          /* -1: not resolvable */
+    int size;
+} offset_entry;
+
+static offset_entry g_offsets[OFFSET_CACHE_MAX];
+static int g_offset_count;
+
+static int intype_size(USHORT intype, int ptr_size)
+{
+    switch (intype) {
+    case TDH_INTYPE_INT8: case TDH_INTYPE_UINT8: return 1;
+    case TDH_INTYPE_INT16: case TDH_INTYPE_UINT16: return 2;
+    case TDH_INTYPE_INT32: case TDH_INTYPE_UINT32: case TDH_INTYPE_HEXINT32: return 4;
+    case TDH_INTYPE_INT64: case TDH_INTYPE_UINT64: case TDH_INTYPE_HEXINT64:
+    case TDH_INTYPE_FILETIME: return 8;
+    case TDH_INTYPE_POINTER: case TDH_INTYPE_SIZET: return ptr_size;
+    default: return -1;
+    }
+}
+
+static void resolve_offset(PEVENT_RECORD rec, offset_entry *e)
+{
+    BYTE stack_buf[4096];
+    TRACE_EVENT_INFO *info = (TRACE_EVENT_INFO *)stack_buf;
+    ULONG size = sizeof(stack_buf);
+    int ptr_size = (rec->EventHeader.Flags & EVENT_HEADER_FLAG_32_BIT_HEADER) ? 4 : 8;
+    int offset = 0;
+    ULONG i;
+
+    e->offset = -1;
+    if (TdhGetEventInformation(rec, 0, NULL, info, &size) != ERROR_SUCCESS)
+        return;
+    for (i = 0; i < info->TopLevelPropertyCount; i++) {
+        const EVENT_PROPERTY_INFO *p = &info->EventPropertyInfoArray[i];
+        const wchar_t *pname = (const wchar_t *)(stack_buf + p->NameOffset);
+        int sz;
+        if (p->Flags & (PropertyStruct | PropertyParamLength | PropertyParamCount))
+            return;
+        sz = intype_size(p->nonStructType.InType, ptr_size);
+        if (sz < 0)
+            return;
+        if (wcscmp(pname, e->name) == 0) {
+            e->offset = offset;
+            e->size = sz;
+            return;
+        }
+        offset += sz;
+    }
+}
+
+BOOL etw_get_fixed(PEVENT_RECORD rec, const wchar_t *name, ULONG64 *out)
+{
+    const EVENT_DESCRIPTOR *d = &rec->EventHeader.EventDescriptor;
+    offset_entry *e = NULL;
+    int i;
+
+    for (i = 0; i < g_offset_count; i++) {
+        offset_entry *c = &g_offsets[i];
+        if (c->id == d->Id && c->version == d->Version && c->name == name &&
+            IsEqualGUID(&c->provider, &rec->EventHeader.ProviderId)) {
+            e = c;
+            break;
+        }
+    }
+    if (!e) {
+        if (g_offset_count >= OFFSET_CACHE_MAX)
+            return FALSE;
+        e = &g_offsets[g_offset_count++];
+        e->provider = rec->EventHeader.ProviderId;
+        e->id = d->Id;
+        e->version = d->Version;
+        e->name = name;
+        resolve_offset(rec, e);
+    }
+    if (e->offset < 0 || e->offset + e->size > rec->UserDataLength)
+        return FALSE;
+    *out = 0;
+    CopyMemory(out, (const BYTE *)rec->UserData + e->offset, e->size);
+    return TRUE;
 }
 
 BOOL etw_get_u32(PEVENT_RECORD rec, const wchar_t *name, DWORD *out)

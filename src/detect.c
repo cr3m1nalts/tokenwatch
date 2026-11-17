@@ -1,21 +1,184 @@
 #include "detect.h"
 
+#include <stdio.h>
+
+#include "paths.h"
+
+#define SUPPRESS_MAX 128
+
+typedef struct {
+    ULONG64 file_object;
+    const rule *rule;
+    ULONG64 last_seen;
+    wchar_t path[MAX_PATH];
+} tracked_file;
+
+typedef struct {
+    wchar_t who[MAX_PATH]; /* exe path, or "pid N" when unknown */
+    const rule *rule;
+    severity sev;
+    ULONG64 time;
+} recent_alert;
+
+static tracked_file g_files[DETECT_TABLE_MAX];
+static int g_file_count;
+static recent_alert g_recent[SUPPRESS_MAX];
+static int g_recent_next;
+
+void detect_reset(void)
+{
+    g_file_count = 0;
+    g_recent_next = 0;
+    ZeroMemory(g_recent, sizeof(g_recent));
+}
+
+static int find_file(ULONG64 fo)
+{
+    int i;
+    for (i = 0; i < g_file_count; i++)
+        if (g_files[i].file_object == fo)
+            return i;
+    return -1;
+}
+
+static void remove_file(int i)
+{
+    g_files[i] = g_files[--g_file_count];
+}
+
+BOOL detect_tracks(ULONG64 file_object)
+{
+    return g_file_count > 0 && find_file(file_object) >= 0;
+}
+
+int detect_tracked_count(void)
+{
+    return g_file_count;
+}
+
+/* Close events can be lost; drop entries not seen for DETECT_AGE_MS. */
+static void expire(ULONG64 now)
+{
+    int i = 0;
+    while (i < g_file_count) {
+        if (now - g_files[i].last_seen > DETECT_AGE_MS)
+            remove_file(i);
+        else
+            i++;
+    }
+}
+
+static void track(const tw_event *ev, const rule *r)
+{
+    int i = find_file(ev->file_object);
+    tracked_file *f;
+
+    if (i < 0) {
+        if (g_file_count >= DETECT_TABLE_MAX)
+            expire(ev->time_ms);
+        if (g_file_count >= DETECT_TABLE_MAX) {
+            int oldest = 0, j;
+            for (j = 1; j < g_file_count; j++)
+                if (g_files[j].last_seen < g_files[oldest].last_seen)
+                    oldest = j;
+            remove_file(oldest);
+        }
+        i = g_file_count++;
+    }
+    f = &g_files[i];
+    f->file_object = ev->file_object;
+    f->rule = r;
+    f->last_seen = ev->time_ms;
+    if (!paths_copy(f->path, MAX_PATH, ev->path))
+        f->path[0] = L'\0';
+}
+
+static void who_key(const tw_event *ev, wchar_t *out)
+{
+    if (!ev->exe || !paths_copy(out, MAX_PATH, ev->exe))
+        swprintf_s(out, MAX_PATH, L"pid %lu", ev->pid);
+}
+
+/* At most one alert per (exe, rule, severity) per DETECT_SUPPRESS_MS. */
+static BOOL suppressed(const tw_event *ev, const rule *r, severity sev)
+{
+    wchar_t who[MAX_PATH];
+    recent_alert *slot;
+    int i;
+
+    who_key(ev, who);
+    for (i = 0; i < SUPPRESS_MAX; i++) {
+        recent_alert *a = &g_recent[i];
+        if (a->rule == r && a->sev == sev && a->time && ev->time_ms - a->time < DETECT_SUPPRESS_MS &&
+            paths_equal(a->who, who))
+            return TRUE;
+    }
+    slot = &g_recent[g_recent_next];
+    g_recent_next = (g_recent_next + 1) % SUPPRESS_MAX;
+    wcscpy_s(slot->who, MAX_PATH, who);
+    slot->rule = r;
+    slot->sev = sev;
+    slot->time = ev->time_ms ? ev->time_ms : 1;
+    return FALSE;
+}
+
+static decision make(const tw_event *ev, const rule *r, severity sev, const wchar_t *action,
+                     const wchar_t *path)
+{
+    decision d = { SEV_NONE, NULL, NULL, NULL };
+    if (suppressed(ev, r, sev))
+        return d;
+    d.sev = sev;
+    d.action = action;
+    d.rule = r;
+    d.path = path;
+    return d;
+}
+
 decision detect_event(const tw_event *ev)
 {
-    decision d = { SEV_NONE, NULL, NULL };
+    decision none = { SEV_NONE, NULL, NULL, NULL };
     const rule *r;
+    int i;
 
-    if (ev->type != EV_CREATE || ev->is_directory || !ev->path)
-        return d;
-    r = rules_match(ev->path);
-    if (!r || rules_allowed(r, ev->pid, ev->exe))
-        return d;
+    switch (ev->type) {
+    case EV_CREATE:
+        r = (ev->path && !ev->is_directory) ? rules_match(ev->path) : NULL;
+        if (!r) {
+            /* A reused file_object now points at another file. */
+            i = find_file(ev->file_object);
+            if (i >= 0)
+                remove_file(i);
+            return none;
+        }
+        /* Track allowed opens too: a foreign process may read through a duplicated handle. */
+        track(ev, r);
+        if (rules_allowed(r, ev->pid, ev->exe))
+            return none;
+        /* Decoys have no legitimate reader: even an open is high severity. */
+        return make(ev, r, r->is_decoy ? SEV_YUKSEK : SEV_ORTA, L"açtı", ev->path);
 
-    d.rule = r;
-    d.action = L"açtı";
-    /* Decoys have no legitimate reader: even an open is high severity. */
-    d.sev = r->is_decoy ? SEV_YUKSEK : SEV_ORTA;
-    return d;
+    case EV_READ:
+        i = find_file(ev->file_object);
+        if (i < 0)
+            return none;
+        if (ev->time_ms - g_files[i].last_seen > DETECT_AGE_MS) {
+            remove_file(i);
+            return none;
+        }
+        g_files[i].last_seen = ev->time_ms;
+        r = g_files[i].rule;
+        if (rules_allowed(r, ev->pid, ev->exe))
+            return none;
+        return make(ev, r, SEV_YUKSEK, L"okudu", g_files[i].path);
+
+    case EV_CLOSE:
+        i = find_file(ev->file_object);
+        if (i >= 0)
+            remove_file(i);
+        return none;
+    }
+    return none;
 }
 
 const wchar_t *severity_name(severity s)
