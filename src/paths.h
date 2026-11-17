@@ -28,6 +28,14 @@ BOOL paths_match(const wchar_t *path, const wchar_t *dir, const wchar_t *const *
    parameter handler (which terminates the process). */
 BOOL paths_copy(wchar_t *dst, size_t cch, const wchar_t *src);
 
+/* swprintf that returns FALSE on overflow instead of invoking the CRT invalid parameter
+   handler (which terminates the process). */
+BOOL paths_format(wchar_t *out, size_t cch, const wchar_t *fmt, ...);
+
+/* Creates (or re-secures) dir with a protected DACL: SYSTEM and Administrators full
+   control, Users read-only. Stops non-admin malware from planting decoys.txt or rules.ini. */
+BOOL paths_ensure_private_dir(const wchar_t *dir);
+
 /* Case-insensitive full string equality. */
 BOOL paths_equal(const wchar_t *a, const wchar_t *b);
 

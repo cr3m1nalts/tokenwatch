@@ -193,12 +193,12 @@ static void write_jsonl(const alert_rec *a)
     if (!alert_escape_json(a->file, file, ARRAYSIZE(file)) ||
         !alert_escape_json(exe_or_unknown(a), exe, ARRAYSIZE(exe)))
         return;
-    if (swprintf_s(line, ARRAYSIZE(line),
+    if (!paths_format(line, ARRAYSIZE(line),
                    L"{\"zaman\":\"%04u-%02u-%02uT%02u:%02u:%02u.%03uZ\",\"önem\":\"%ls\","
                    L"\"eylem\":\"%ls\",\"kural\":\"%ls\",\"dosya\":\"%ls\",\"pid\":%lu,\"exe\":\"%ls\"}\n",
                    st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond,
                    st.wMilliseconds, severity_name(a->sev), a->action, a->rule->name, file,
-                   a->pid, exe) < 0)
+                   a->pid, exe))
         return;
     if (_wfopen_s(&f, g_jsonl, L"ab") || !f) {
         fwprintf(stderr, L"uyarı: kayıt yazılamadı: %ls\n", g_jsonl);
@@ -347,7 +347,8 @@ static void show_balloon(const alert_rec *a)
     g_nid.uFlags = NIF_INFO;
     g_nid.dwInfoFlags = NIIF_WARNING;
     wcscpy_s(g_nid.szInfoTitle, ARRAYSIZE(g_nid.szInfoTitle), L"TokenWatch — şüpheli erişim");
-    swprintf_s(g_nid.szInfo, ARRAYSIZE(g_nid.szInfo), L"%ls, %ls verisini %ls. Ne yapmalı için tıklayın.",
+    /* Truncation is fine for the balloon text. */
+    paths_format(g_nid.szInfo, ARRAYSIZE(g_nid.szInfo), L"%ls, %ls verisini %ls. Ne yapmalı için tıklayın.",
                a->exe[0] ? base_name(a->exe) : L"Bilinmeyen süreç", a->rule->name, a->action);
     Shell_NotifyIconW(NIM_MODIFY, &g_nid);
 }
@@ -422,10 +423,11 @@ BOOL alert_init(void)
 {
     if (!ExpandEnvironmentStringsW(L"%ProgramData%\\TokenWatch", g_dir, MAX_PATH))
         return FALSE;
-    if (!CreateDirectoryW(g_dir, NULL) && GetLastError() != ERROR_ALREADY_EXISTS)
+    if (!paths_ensure_private_dir(g_dir))
         return FALSE;
-    swprintf_s(g_jsonl, MAX_PATH, L"%ls\\events.jsonl", g_dir);
-    swprintf_s(g_guide, MAX_PATH, L"%ls\\son-uyari.html", g_dir);
+    if (!paths_format(g_jsonl, MAX_PATH, L"%ls\\events.jsonl", g_dir) ||
+        !paths_format(g_guide, MAX_PATH, L"%ls\\son-uyari.html", g_dir))
+        return FALSE;
 
     InitializeCriticalSection(&g_lock);
     g_queue_event = CreateEventW(NULL, FALSE, FALSE, NULL);

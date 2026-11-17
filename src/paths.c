@@ -1,7 +1,63 @@
 #include "paths.h"
 
+#include <aclapi.h>
+#include <sddl.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <wchar.h>
+
+BOOL paths_format(wchar_t *out, size_t cch, const wchar_t *fmt, ...)
+{
+    va_list ap;
+    int n;
+    if (cch == 0)
+        return FALSE;
+    va_start(ap, fmt);
+    n = _vsnwprintf_s(out, cch, _TRUNCATE, fmt, ap);
+    va_end(ap);
+    return n >= 0;
+}
+
+/* Protected (no inheritance from %ProgramData%): SYSTEM, Administrators full; Users read. */
+#define PRIVATE_DIR_SDDL L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FRFX;;;BU)"
+
+BOOL paths_ensure_private_dir(const wchar_t *dir)
+{
+    PSECURITY_DESCRIPTOR sd = NULL;
+    SECURITY_ATTRIBUTES sa;
+    PACL dacl = NULL;
+    BOOL present = FALSE, defaulted = FALSE, ok = FALSE;
+    DWORD err;
+
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(PRIVATE_DIR_SDDL, SDDL_REVISION_1,
+                                                              &sd, NULL))
+        return FALSE;
+    sa.nLength = sizeof(sa);
+    sa.lpSecurityDescriptor = sd;
+    sa.bInheritHandle = FALSE;
+
+    if (CreateDirectoryW(dir, &sa)) {
+        ok = TRUE;
+    } else if (GetLastError() == ERROR_ALREADY_EXISTS &&
+               GetSecurityDescriptorDacl(sd, &present, &dacl, &defaulted)) {
+        /* Existing folder may predate us or have been planted: reset owner and DACL. */
+        PSID admins = NULL;
+        SID_IDENTIFIER_AUTHORITY nt = SECURITY_NT_AUTHORITY;
+        if (AllocateAndInitializeSid(&nt, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS,
+                                     0, 0, 0, 0, 0, 0, &admins)) {
+            err = SetNamedSecurityInfoW((LPWSTR)dir, SE_FILE_OBJECT,
+                                        OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION |
+                                            PROTECTED_DACL_SECURITY_INFORMATION,
+                                        admins, NULL, dacl, NULL);
+            ok = err == ERROR_SUCCESS;
+            if (!ok)
+                SetLastError(err);
+            FreeSid(admins);
+        }
+    }
+    LocalFree(sd);
+    return ok;
+}
 
 typedef struct {
     wchar_t letter[3];        /* "C:" */

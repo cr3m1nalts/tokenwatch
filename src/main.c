@@ -18,7 +18,8 @@ static HANDLE g_stop_event;
 
 static void print_usage(void)
 {
-    fwprintf(stderr, L"kullanım: tokenwatch [--version]\n");
+    fwprintf(stderr, L"kullanım: tokenwatch [--version | --install-decoys | --remove-decoys]\n"
+                     L"argümansız: izlemeyi başlatır (yönetici gerekir)\n");
 }
 
 static BOOL WINAPI on_ctrl(DWORD type)
@@ -220,6 +221,14 @@ int wmain(int argc, wchar_t **argv)
     }
     if (argc == 1)
         return run();
+    if (argc == 2 && (wcscmp(argv[1], L"--install-decoys") == 0 ||
+                      wcscmp(argv[1], L"--remove-decoys") == 0)) {
+        if (!is_elevated()) {
+            fwprintf(stderr, L"hata: yönetici yetkisi gerekli. Terminali yönetici olarak açın.\n");
+            return 1;
+        }
+        return argv[1][2] == L'i' ? decoy_install() : decoy_remove();
+    }
     print_usage();
     return 2;
 }
