@@ -8,6 +8,9 @@
 /* Builds the drive letter table with QueryDosDeviceW. Call once at startup. */
 void paths_init(void);
 
+/* Adds one drive mapping ("C:", "\Device\HarddiskVolume3"). Used by paths_init and tests. */
+void paths_add_drive(const wchar_t *letter, const wchar_t *device);
+
 /* \Device\HarddiskVolume3\Users\x -> C:\Users\x. FALSE if no drive matches or out is too small. */
 BOOL paths_nt_to_dos(const wchar_t *nt, wchar_t *out, size_t cch);
 
@@ -16,5 +19,16 @@ void paths_normalize(wchar_t *path);
 
 /* TRUE if path equals dir or lies under it. Case-insensitive; dir must be normalized. */
 BOOL paths_under_dir(const wchar_t *path, const wchar_t *dir);
+
+/* TRUE if path lies under dir (any depth, so profile folders like "Default" fit in between)
+   and its file name is in leaves (NULL-terminated). leaves == NULL matches every file. */
+BOOL paths_match(const wchar_t *path, const wchar_t *dir, const wchar_t *const *leaves);
+
+/* Copies src into dst only if it fits; never truncates or triggers the CRT invalid
+   parameter handler (which terminates the process). */
+BOOL paths_copy(wchar_t *dst, size_t cch, const wchar_t *src);
+
+/* Case-insensitive full string equality. */
+BOOL paths_equal(const wchar_t *a, const wchar_t *b);
 
 #endif

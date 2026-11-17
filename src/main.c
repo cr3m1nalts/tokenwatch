@@ -12,12 +12,13 @@
 #include "procguard.h"
 #include "rules.h"
 
+#define TW_FILE_DIRECTORY_FILE 0x00000001 /* CreateOptions flag (ntifs.h) */
+
 static HANDLE g_stop_event;
-static wchar_t g_watch_dir[MAX_PATH];
 
 static void print_usage(void)
 {
-    fwprintf(stderr, L"kullanım: tokenwatch [--version] [--watch-dir <yol>]\n");
+    fwprintf(stderr, L"kullanım: tokenwatch [--version]\n");
 }
 
 static BOOL WINAPI on_ctrl(DWORD type)
@@ -27,23 +28,72 @@ static BOOL WINAPI on_ctrl(DWORD type)
     return TRUE;
 }
 
-/* Runs on the ProcessTrace thread. M1: print opens under the watch dir. */
-static void on_event(PEVENT_RECORD rec, void *ctx)
+static void on_process_event(PEVENT_RECORD rec)
+{
+    DWORD pid;
+    wchar_t nt[MAX_PATH * 2], dos[MAX_PATH * 2];
+    USHORT id = rec->EventHeader.EventDescriptor.Id;
+
+    if (!etw_get_u32(rec, L"ProcessID", &pid))
+        return;
+    if (id == KP_EVENT_PROCESS_START) {
+        if (etw_get_wstr(rec, L"ImageName", nt, ARRAYSIZE(nt)) &&
+            paths_nt_to_dos(nt, dos, ARRAYSIZE(dos)))
+            proc_add(pid, dos);
+    } else if (id == KP_EVENT_PROCESS_STOP) {
+        proc_remove(pid);
+    }
+}
+
+static void on_file_create(PEVENT_RECORD rec)
 {
     wchar_t nt[2048], dos[2048];
+    DWORD options = 0;
+    tw_event ev;
+    decision d;
+
+    if (!etw_get_wstr(rec, L"FileName", nt, ARRAYSIZE(nt)) ||
+        !paths_nt_to_dos(nt, dos, ARRAYSIZE(dos)))
+        return;
+    if (!rules_match(dos)) /* cheap filter before resolving the process */
+        return;
+    etw_get_u32(rec, L"CreateOptions", &options);
+
+    ZeroMemory(&ev, sizeof(ev));
+    ev.type = EV_CREATE;
+    ev.pid = rec->EventHeader.ProcessId;
+    ev.is_directory = (options & TW_FILE_DIRECTORY_FILE) != 0;
+    ev.path = dos;
+    ev.exe = proc_lookup(ev.pid);
+
+    d = detect_event(&ev);
+    if (d.sev != SEV_NONE)
+        alert_emit(&d, ev.pid, ev.exe, dos);
+}
+
+/* Runs on the ProcessTrace thread. */
+static void on_event(PEVENT_RECORD rec, void *ctx)
+{
+    const EVENT_HEADER *h = &rec->EventHeader;
     (void)ctx;
 
-    if (!IsEqualGUID(&rec->EventHeader.ProviderId, &KERNEL_FILE_PROVIDER) ||
-        rec->EventHeader.EventDescriptor.Id != KF_EVENT_CREATE)
-        return;
-    if (!etw_get_wstr(rec, L"FileName", nt, ARRAYSIZE(nt)))
-        return;
-    if (!paths_nt_to_dos(nt, dos, ARRAYSIZE(dos)))
-        return;
-    if (!paths_under_dir(dos, g_watch_dir))
-        return;
-    wprintf(L"pid %lu  %ls\n", rec->EventHeader.ProcessId, dos);
-    fflush(stdout);
+    if (IsEqualGUID(&h->ProviderId, &KERNEL_PROCESS_PROVIDER))
+        on_process_event(rec);
+    else if (IsEqualGUID(&h->ProviderId, &KERNEL_FILE_PROVIDER) &&
+             h->EventDescriptor.Id == KF_EVENT_CREATE)
+        on_file_create(rec);
+}
+
+static void print_rules(void)
+{
+    wchar_t profile[MAX_PATH];
+    int i;
+
+    if (GetEnvironmentVariableW(L"USERPROFILE", profile, MAX_PATH))
+        wprintf(L"izlenen profil: %ls\n", profile);
+    for (i = 0; i < rules_count(); i++)
+        wprintf(L"  kural %-9ls %ls\n", rules_get(i)->name, rules_get(i)->prefix);
+    wprintf(L"  tuzak dosyası: %d\n", rules_decoy_count());
 }
 
 static int run(void)
@@ -52,6 +102,8 @@ static int run(void)
     HANDLE waits[2];
 
     paths_init();
+    rules_init();
+    print_rules();
 
     g_stop_event = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (!g_stop_event || !SetConsoleCtrlHandler(on_ctrl, TRUE)) {
@@ -68,7 +120,8 @@ static int run(void)
         fwprintf(stderr, L"hata: ETW oturumu açılamadı (%lu)\n", rc);
         return 1;
     }
-    wprintf(L"izleniyor: %ls (çıkmak için Ctrl+C)\n", g_watch_dir);
+    wprintf(L"izleniyor (çıkmak için Ctrl+C)\n");
+    fflush(stdout);
 
     waits[0] = g_stop_event;
     waits[1] = etw_thread();
@@ -89,15 +142,8 @@ int wmain(int argc, wchar_t **argv)
         wprintf(L"tokenwatch %ls\n", TW_VERSION);
         return 0;
     }
-    if (argc == 3 && wcscmp(argv[1], L"--watch-dir") == 0) {
-        DWORD n = GetFullPathNameW(argv[2], MAX_PATH, g_watch_dir, NULL);
-        if (n == 0 || n >= MAX_PATH) {
-            fwprintf(stderr, L"hata: geçersiz yol: %ls\n", argv[2]);
-            return 2;
-        }
-        paths_normalize(g_watch_dir);
+    if (argc == 1)
         return run();
-    }
     print_usage();
     return 2;
 }

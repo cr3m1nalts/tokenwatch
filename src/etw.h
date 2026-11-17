@@ -40,4 +40,7 @@ void etw_stop(void);
 /* Reads a string property by name via TDH into buf (cch characters incl. NUL). */
 BOOL etw_get_wstr(PEVENT_RECORD rec, const wchar_t *name, wchar_t *buf, size_t cch);
 
+/* Reads a 32-bit integer property by name via TDH. */
+BOOL etw_get_u32(PEVENT_RECORD rec, const wchar_t *name, DWORD *out);
+
 #endif

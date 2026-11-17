@@ -75,6 +75,10 @@ DWORD etw_start(etw_callback cb, void *ctx)
                         TRACE_LEVEL_INFORMATION, KF_KEYWORD_CREATE, 0, 0, NULL);
     if (rc != ERROR_SUCCESS)
         goto fail;
+    rc = EnableTraceEx2(g_session, &KERNEL_PROCESS_PROVIDER, EVENT_CONTROL_CODE_ENABLE_PROVIDER,
+                        TRACE_LEVEL_INFORMATION, KP_KEYWORD_PROCESS, 0, 0, NULL);
+    if (rc != ERROR_SUCCESS)
+        goto fail;
 
     ZeroMemory(&log, sizeof(log));
     log.LoggerName = SESSION_NAME;
@@ -123,14 +127,26 @@ void etw_stop(void)
     }
 }
 
+static void init_desc(PROPERTY_DATA_DESCRIPTOR *d, const wchar_t *name)
+{
+    d->PropertyName = (ULONGLONG)(ULONG_PTR)name;
+    d->ArrayIndex = ULONG_MAX;
+    d->Reserved = 0;
+}
+
+BOOL etw_get_u32(PEVENT_RECORD rec, const wchar_t *name, DWORD *out)
+{
+    PROPERTY_DATA_DESCRIPTOR d;
+    init_desc(&d, name);
+    return TdhGetProperty(rec, 0, NULL, 1, &d, sizeof(*out), (PBYTE)out) == ERROR_SUCCESS;
+}
+
 BOOL etw_get_wstr(PEVENT_RECORD rec, const wchar_t *name, wchar_t *buf, size_t cch)
 {
     PROPERTY_DATA_DESCRIPTOR d;
     ULONG size = 0;
 
-    d.PropertyName = (ULONGLONG)(ULONG_PTR)name;
-    d.ArrayIndex = ULONG_MAX;
-    d.Reserved = 0;
+    init_desc(&d, name);
 
     if (cch == 0 || TdhGetPropertySize(rec, 0, NULL, 1, &d, &size) != ERROR_SUCCESS)
         return FALSE;

@@ -5,4 +5,9 @@
 
 #include <windows.h>
 
+#include "detect.h"
+
+/* Console: [ORTA] açtı  C:\...\x.exe (pid 1234) -> chrome: C:\...\Cookies */
+void alert_emit(const decision *d, DWORD pid, const wchar_t *exe, const wchar_t *path);
+
 #endif

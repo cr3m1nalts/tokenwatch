@@ -5,4 +5,39 @@
 
 #include <windows.h>
 
+#define RULE_MAX_ALLOW 3
+
+typedef struct {
+    const wchar_t *name;
+    wchar_t prefix[MAX_PATH];             /* expanded, normalized; empty for the decoy rule */
+    const wchar_t *const *leaves;         /* NULL-terminated; NULL = every file */
+    wchar_t allow[RULE_MAX_ALLOW][MAX_PATH]; /* expanded allowed exe directory prefixes */
+    int allow_count;
+    BOOL is_decoy;
+} rule;
+
+/* Expands the built-in table, drops rules whose prefix does not exist,
+   loads decoy paths from %ProgramData%\TokenWatch\decoys.txt. */
+void rules_init(void);
+
+/* Test hooks: start from an empty table, then add entries. */
+void rules_clear(void);
+void rules_add(const wchar_t *name, const wchar_t *prefix, const wchar_t *const *leaves,
+               const wchar_t *allow);
+void rules_add_decoy(const wchar_t *path);
+
+int rules_count(void);
+const rule *rules_get(int i);
+int rules_decoy_count(void);
+
+/* Rule protecting path, or NULL. path must be a normalized DOS path. */
+const rule *rules_match(const wchar_t *path);
+
+/* TRUE if the process may touch files of r: global allow list or r's own allow prefixes.
+   exe may be NULL when unknown. */
+BOOL rules_allowed(const rule *r, DWORD pid, const wchar_t *exe);
+
+/* Process id of this tool (global allow list). Defaults to GetCurrentProcessId(). */
+void rules_set_self_pid(DWORD pid);
+
 #endif
