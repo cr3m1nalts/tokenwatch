@@ -8,6 +8,7 @@
 
 #define MAX_RULES 16
 #define MAX_DECOYS 64
+#define MAX_EXTRA_GLOBAL 16
 #define SYSTEM_PID 4
 
 static const wchar_t *const BROWSER_LEAVES[] = {
@@ -31,6 +32,10 @@ static const rule_guide GUIDE_TELEGRAM = {
     L"Telegram", L"Ayarlar → Cihazlar → Diğer tüm oturumları sonlandır." };
 static const rule_guide GUIDE_STEAM = {
     L"Steam", L"Steam Guard → Diğer tüm cihazların yetkisini kaldır, ardından şifrenizi değiştirin." };
+
+static const rule_guide GUIDE_GENERIC = {
+    L"Diğer uygulama",
+    L"Bu uygulamada açık tüm oturumları kapatın ve şifrenizi değiştirin." };
 
 static const rule_guide *const ALL_GUIDES[] = {
     &GUIDE_BROWSER, &GUIDE_DISCORD, &GUIDE_TELEGRAM, &GUIDE_STEAM };
@@ -71,9 +76,13 @@ typedef struct {
     const wchar_t *const *exes;
 } global_template;
 
+/* exes == NULL: any exe under dir. Only admin-writable folders belong here. */
 static const global_template GLOBAL_ALLOW[] = {
     { L"%ProgramData%\\Microsoft\\Windows Defender\\Platform", DEFENDER_EXES },
     { L"%SystemRoot%\\System32", SEARCH_EXES },
+    /* Seen in the M6 30-minute run: NortonSvc/NortonUI read Edge "Local State" and
+       "Login Data" (password manager / browser protection). */
+    { L"%ProgramFiles%\\Norton", NULL },
 };
 
 static rule g_rules[MAX_RULES];
@@ -82,7 +91,10 @@ static rule g_decoy_rule;
 static wchar_t g_decoys[MAX_DECOYS][MAX_PATH];
 static int g_decoy_count;
 static wchar_t g_global_dirs[ARRAYSIZE(GLOBAL_ALLOW)][MAX_PATH];
+static wchar_t g_extra_global[MAX_EXTRA_GLOBAL][MAX_PATH]; /* from rules.ini [global] */
+static int g_extra_global_count;
 static DWORD g_self_pid;
+static rules_sig_check g_sig_check;
 
 static BOOL expand(const wchar_t *tmpl, wchar_t *out)
 {
@@ -101,6 +113,7 @@ void rules_clear(void)
     ZeroMemory(&g_decoy_rule, sizeof(g_decoy_rule));
     g_decoy_rule.name = L"tuzak";
     g_decoy_rule.is_decoy = TRUE;
+    g_extra_global_count = 0;
     if (!g_self_pid)
         g_self_pid = GetCurrentProcessId();
 }
@@ -108,6 +121,161 @@ void rules_clear(void)
 void rules_set_self_pid(DWORD pid)
 {
     g_self_pid = pid;
+}
+
+void rules_set_signature_check(rules_sig_check fn)
+{
+    g_sig_check = fn;
+}
+
+/* ---- rules.ini --------------------------------------------------------- */
+
+static BOOL is_absolute(const wchar_t *p)
+{
+    return ((p[0] >= L'A' && p[0] <= L'Z') || (p[0] >= L'a' && p[0] <= L'z')) &&
+           p[1] == L':' && p[2] == L'\\';
+}
+
+static wchar_t *trim(wchar_t *s)
+{
+    wchar_t *end;
+    while (*s == L' ' || *s == L'\t')
+        s++;
+    end = s + wcslen(s);
+    while (end > s && (end[-1] == L' ' || end[-1] == L'\t'))
+        *--end = L'\0';
+    return s;
+}
+
+/* Splits s in place on ';'. Returns the number of non-empty parts. */
+static int split_list(wchar_t *s, wchar_t **parts, int max)
+{
+    int n = 0;
+    wchar_t *ctx = NULL, *tok;
+    for (tok = wcstok_s(s, L";", &ctx); tok && n < max; tok = wcstok_s(NULL, L";", &ctx)) {
+        tok = trim(tok);
+        if (*tok)
+            parts[n++] = tok;
+    }
+    return n;
+}
+
+static BOOL expand_absolute(const wchar_t *tmpl, wchar_t *out, const wchar_t *section)
+{
+    if (!expand(tmpl, out) || !is_absolute(out)) {
+        fwprintf(stderr, L"rules.ini [%ls]: geçersiz yol: %ls\n", section, tmpl);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static void add_allow_list(rule *r, const wchar_t *section, const wchar_t *path)
+{
+    wchar_t buf[2048];
+    wchar_t *parts[RULE_MAX_ALLOW];
+    int i, n;
+    GetPrivateProfileStringW(section, L"allow", L"", buf, ARRAYSIZE(buf), path);
+    n = split_list(buf, parts, RULE_MAX_ALLOW);
+    for (i = 0; i < n; i++) {
+        if (r->allow_count >= RULE_MAX_ALLOW) {
+            fwprintf(stderr, L"rules.ini [%ls]: en fazla %d izin\n", section, RULE_MAX_ALLOW);
+            return;
+        }
+        if (expand_absolute(parts[i], r->allow[r->allow_count], section))
+            r->allow_count++;
+    }
+}
+
+static rule *find_rule(const wchar_t *name)
+{
+    int i;
+    for (i = 0; i < g_rule_count; i++)
+        if (paths_equal(g_rules[i].name, name))
+            return &g_rules[i];
+    return NULL;
+}
+
+static BOOL apply_rule_section(const wchar_t *section, const wchar_t *name, const wchar_t *path)
+{
+    wchar_t prefix[MAX_PATH];
+    wchar_t *parts[RULE_MAX_LEAVES];
+    rule *r;
+    int i, n;
+
+    if (!*name || find_rule(name) || g_rule_count >= MAX_RULES) {
+        fwprintf(stderr, L"rules.ini [%ls]: ad boş, tekrar eden ya da kural sınırı dolu\n", section);
+        return FALSE;
+    }
+    GetPrivateProfileStringW(section, L"prefix", L"", prefix, MAX_PATH, path);
+    r = &g_rules[g_rule_count];
+    ZeroMemory(r, sizeof(*r));
+    if (!expand_absolute(prefix, r->prefix, section))
+        return FALSE;
+    if (GetFileAttributesW(r->prefix) == INVALID_FILE_ATTRIBUTES) {
+        fwprintf(stderr, L"rules.ini [%ls]: klasör yok, atlandı: %ls\n", section, r->prefix);
+        return FALSE;
+    }
+    if (!paths_copy(r->name_buf, ARRAYSIZE(r->name_buf), name))
+        return FALSE;
+    r->name = r->name_buf;
+    r->guide = &GUIDE_GENERIC;
+
+    GetPrivateProfileStringW(section, L"leaves", L"", r->leaf_buf, ARRAYSIZE(r->leaf_buf), path);
+    n = split_list(r->leaf_buf, parts, RULE_MAX_LEAVES);
+    if (n == 0 || (n == 1 && wcscmp(parts[0], L"*") == 0)) {
+        r->leaves = NULL; /* every file under prefix */
+    } else {
+        for (i = 0; i < n; i++)
+            r->leaf_ptrs[i] = parts[i];
+        r->leaf_ptrs[n] = NULL;
+        r->leaves = r->leaf_ptrs;
+    }
+    add_allow_list(r, section, path);
+    g_rule_count++;
+    return TRUE;
+}
+
+static BOOL apply_global_section(const wchar_t *section, const wchar_t *path)
+{
+    wchar_t buf[4096];
+    wchar_t *parts[MAX_EXTRA_GLOBAL];
+    int i, n;
+    GetPrivateProfileStringW(section, L"allow", L"", buf, ARRAYSIZE(buf), path);
+    n = split_list(buf, parts, MAX_EXTRA_GLOBAL);
+    for (i = 0; i < n && g_extra_global_count < MAX_EXTRA_GLOBAL; i++)
+        if (expand_absolute(parts[i], g_extra_global[g_extra_global_count], section))
+            g_extra_global_count++;
+    return n > 0;
+}
+
+int rules_load_ini(const wchar_t *path)
+{
+    wchar_t names[4096];
+    const wchar_t *sec;
+    int applied = 0;
+
+    if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES)
+        return 0;
+    if (!GetPrivateProfileSectionNamesW(names, ARRAYSIZE(names), path))
+        return 0;
+    for (sec = names; *sec; sec += wcslen(sec) + 1) {
+        if (_wcsnicmp(sec, L"rule ", 5) == 0) {
+            applied += apply_rule_section(sec, sec + 5, path);
+        } else if (_wcsnicmp(sec, L"allow ", 6) == 0) {
+            rule *r = find_rule(sec + 6);
+            if (r) {
+                add_allow_list(r, sec, path);
+                applied++;
+            } else {
+                fwprintf(stderr, L"rules.ini [%ls]: böyle etkin bir kural yok\n", sec);
+            }
+        } else if (_wcsicmp(sec, L"global") == 0) {
+            applied += apply_global_section(sec, path);
+        } else {
+            fwprintf(stderr, L"rules.ini: bilinmeyen bölüm [%ls]\n", sec);
+        }
+    }
+    return applied;
 }
 
 void rules_add(const wchar_t *name, const wchar_t *prefix, const wchar_t *const *leaves,
@@ -185,6 +353,11 @@ void rules_init(void)
                 r->allow_count++;
         g_rule_count++;
     }
+    {
+        wchar_t ini[MAX_PATH];
+        if (expand(L"%ProgramData%\\TokenWatch\\rules.ini", ini) && rules_load_ini(ini) > 0)
+            wprintf(L"rules.ini uygulandı: %ls\n", ini);
+    }
     load_decoys();
 }
 
@@ -227,6 +400,10 @@ static BOOL globally_allowed(DWORD pid, const wchar_t *exe)
     for (i = 0; i < ARRAYSIZE(GLOBAL_ALLOW); i++)
         if (g_global_dirs[i][0] && paths_match(exe, g_global_dirs[i], GLOBAL_ALLOW[i].exes))
             return TRUE;
+    /* rules.ini entries: an exact exe path or a folder. */
+    for (i = 0; i < (size_t)g_extra_global_count; i++)
+        if (paths_under_dir(exe, g_extra_global[i]))
+            return TRUE;
     return FALSE;
 }
 
@@ -239,6 +416,6 @@ BOOL rules_allowed(const rule *r, DWORD pid, const wchar_t *exe)
         return FALSE;
     for (i = 0; i < r->allow_count; i++)
         if (paths_match(exe, r->allow[i], NULL))
-            return TRUE;
+            return g_sig_check ? g_sig_check(exe) : TRUE;
     return FALSE;
 }

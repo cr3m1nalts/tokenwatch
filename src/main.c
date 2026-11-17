@@ -124,6 +124,20 @@ static void print_rules(void)
 }
 
 /* Main thread: waits for stop, unexpected session end, queued alerts and tray messages. */
+#define LOST_CHECK_MS 10000
+
+static void check_lost(void)
+{
+    static ULONG last_events, last_buffers;
+    ULONG events, buffers;
+    if (!etw_lost(&events, &buffers))
+        return;
+    if (events > last_events || buffers > last_buffers)
+        fwprintf(stderr, L"uyarı: ETW olay kaybı: %lu olay, %lu tampon (toplam)\n", events, buffers);
+    last_events = events;
+    last_buffers = buffers;
+}
+
 static void main_loop(void)
 {
     HANDLE waits[3];
@@ -133,7 +147,11 @@ static void main_loop(void)
     waits[1] = etw_thread();
     waits[2] = alert_queue_event();
     for (;;) {
-        DWORD r = MsgWaitForMultipleObjects(3, waits, FALSE, INFINITE, QS_ALLINPUT);
+        DWORD r = MsgWaitForMultipleObjects(3, waits, FALSE, LOST_CHECK_MS, QS_ALLINPUT);
+        if (r == WAIT_TIMEOUT) {
+            check_lost();
+            continue;
+        }
         if (r == WAIT_OBJECT_0)
             break;
         if (r == WAIT_OBJECT_0 + 1) {
@@ -178,6 +196,7 @@ static int run(void)
     }
     paths_init();
     rules_init();
+    rules_set_signature_check(proc_signature_ok);
     print_rules();
     if (!alert_init()) {
         fwprintf(stderr, L"hata: %%ProgramData%%\\TokenWatch hazırlanamadı (%lu)\n", GetLastError());
@@ -185,6 +204,9 @@ static int run(void)
     }
 
     g_stop_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    /* A parent that ignores Ctrl+C passes that flag on; restore it so Ctrl+C always
+       reaches on_ctrl and the ETW session is closed cleanly. */
+    SetConsoleCtrlHandler(NULL, FALSE);
     if (!g_stop_event || !SetConsoleCtrlHandler(on_ctrl, TRUE)) {
         fwprintf(stderr, L"hata: başlatılamadı (%lu)\n", GetLastError());
         return 1;

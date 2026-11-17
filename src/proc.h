@@ -14,4 +14,8 @@ void proc_remove(DWORD pid);
 /* Exe path for pid, or NULL. Falls back to QueryFullProcessImageNameW and caches it. */
 const wchar_t *proc_lookup(DWORD pid);
 
+/* TRUE if exe has a valid Authenticode signature. Cached per path. Offline only:
+   no revocation check and no URL retrieval, so the tool never touches the network. */
+BOOL proc_signature_ok(const wchar_t *exe);
+
 #endif

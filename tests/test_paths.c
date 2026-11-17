@@ -86,12 +86,76 @@ static void test_rules(void)
     CHECK(rules_match(L"C:\\U\\elsewhere\\Cookies") == NULL);
 }
 
+static BOOL g_sig_result;
+static BOOL fake_sig(const wchar_t *exe)
+{
+    (void)exe;
+    return g_sig_result;
+}
+
+static void test_signature_hook(void)
+{
+    const rule *r;
+    rules_clear();
+    rules_add(L"discord", L"C:\\U\\discord\\leveldb", NULL, L"C:\\U\\Local\\Discord");
+    r = rules_match(L"C:\\U\\discord\\leveldb\\000003.log");
+    rules_set_signature_check(fake_sig);
+    g_sig_result = FALSE;
+    CHECK(!rules_allowed(r, 100, L"C:\\U\\Local\\Discord\\app-1\\Discord.exe"));
+    g_sig_result = TRUE;
+    CHECK(rules_allowed(r, 100, L"C:\\U\\Local\\Discord\\app-1\\Discord.exe"));
+    rules_set_signature_check(NULL);
+}
+
+static void test_ini(void)
+{
+    wchar_t dir[MAX_PATH], ini[MAX_PATH], prefix[MAX_PATH], file[MAX_PATH];
+    const rule *r;
+    FILE *f;
+
+    GetTempPathW(MAX_PATH, dir);
+    swprintf_s(prefix, MAX_PATH, L"%lstw_ini_test_%lu", dir, GetCurrentProcessId());
+    swprintf_s(ini, MAX_PATH, L"%ls.ini", prefix);
+    CreateDirectoryW(prefix, NULL);
+
+    rules_clear();
+    rules_add(L"chrome", L"C:\\U\\Chrome\\User Data", BROWSER, L"C:\\PF\\Chrome");
+    CHECK(_wfopen_s(&f, ini, L"w") == 0 && f);
+    if (!f)
+        return;
+    fwprintf(f, L"[rule myapp]\nprefix=%ls\nleaves=token.db; session.json\nallow=C:\\PF\\MyApp\n\n"
+                L"[allow chrome]\nallow=C:\\PF\\Backup;relative\\bad\n\n"
+                L"[global]\nallow=C:\\Tools\\backup.exe\n\n[rule nope]\nprefix=C:\\does\\not\\exist\n",
+             prefix);
+    fclose(f);
+
+    CHECK(rules_load_ini(ini) == 3);
+    swprintf_s(file, MAX_PATH, L"%ls\\sub\\token.db", prefix);
+    r = rules_match(file);
+    CHECK(r && wcscmp(r->name, L"myapp") == 0);
+    CHECK(r && r->guide != NULL);
+    CHECK(r && rules_allowed(r, 100, L"C:\\PF\\MyApp\\myapp.exe"));
+    swprintf_s(file, MAX_PATH, L"%ls\\other.txt", prefix);
+    CHECK(rules_match(file) == NULL);
+
+    r = rules_match(L"C:\\U\\Chrome\\User Data\\Default\\Cookies");
+    CHECK(r && r->allow_count == 2); /* relative path rejected */
+    CHECK(r && rules_allowed(r, 100, L"C:\\PF\\Backup\\b.exe"));
+    CHECK(r && rules_allowed(r, 100, L"C:\\Tools\\backup.exe"));
+    CHECK(r && !rules_allowed(r, 100, L"C:\\Tools\\backup2.exe"));
+
+    DeleteFileW(ini);
+    RemoveDirectoryW(prefix);
+}
+
 int main(void)
 {
     test_nt_to_dos();
     test_normalize();
     test_match();
     test_rules();
+    test_signature_hook();
+    test_ini();
     if (g_failed) {
         printf("%d check(s) failed\n", g_failed);
         return 1;

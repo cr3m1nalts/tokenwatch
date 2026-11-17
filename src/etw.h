@@ -37,7 +37,11 @@ HANDLE etw_thread(void);
 /* Stops the session, closes the trace, waits for the thread. Safe to call twice. */
 void etw_stop(void);
 
-/* Reads a string property by name via TDH into buf (cch characters incl. NUL). */
+/* Events dropped by the session so far (EventsLost + RealTimeBuffersLost). */
+BOOL etw_lost(ULONG *events, ULONG *buffers);
+
+/* Reads a string property into buf (cch characters incl. NUL). Uses the cached offset
+   when the string follows only fixed-size fields, TDH otherwise. name: string literal. */
 BOOL etw_get_wstr(PEVENT_RECORD rec, const wchar_t *name, wchar_t *buf, size_t cch);
 
 /* Reads a fixed-size field (pointer or integer, zero-extended) through a cached offset.

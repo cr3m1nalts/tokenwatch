@@ -192,6 +192,8 @@ static int intype_size(USHORT intype, int ptr_size)
     }
 }
 
+#define SIZE_WSTR (-2) /* null-terminated UTF-16 string, rest of the payload */
+
 static void resolve_offset(PEVENT_RECORD rec, offset_entry *e)
 {
     BYTE stack_buf[4096];
@@ -207,46 +209,52 @@ static void resolve_offset(PEVENT_RECORD rec, offset_entry *e)
     for (i = 0; i < info->TopLevelPropertyCount; i++) {
         const EVENT_PROPERTY_INFO *p = &info->EventPropertyInfoArray[i];
         const wchar_t *pname = (const wchar_t *)(stack_buf + p->NameOffset);
+        USHORT intype = p->nonStructType.InType;
         int sz;
         if (p->Flags & (PropertyStruct | PropertyParamLength | PropertyParamCount))
             return;
-        sz = intype_size(p->nonStructType.InType, ptr_size);
-        if (sz < 0)
-            return;
         if (wcscmp(pname, e->name) == 0) {
-            e->offset = offset;
-            e->size = sz;
+            sz = intype == TDH_INTYPE_UNICODESTRING ? SIZE_WSTR : intype_size(intype, ptr_size);
+            if (sz != -1) {
+                e->offset = offset;
+                e->size = sz;
+            }
             return;
         }
+        sz = intype_size(intype, ptr_size);
+        if (sz < 0)
+            return; /* variable-size field before the target: fall back to TDH */
         offset += sz;
     }
 }
 
-BOOL etw_get_fixed(PEVENT_RECORD rec, const wchar_t *name, ULONG64 *out)
+static offset_entry *cached_offset(PEVENT_RECORD rec, const wchar_t *name)
 {
     const EVENT_DESCRIPTOR *d = &rec->EventHeader.EventDescriptor;
-    offset_entry *e = NULL;
+    offset_entry *e;
     int i;
 
     for (i = 0; i < g_offset_count; i++) {
-        offset_entry *c = &g_offsets[i];
-        if (c->id == d->Id && c->version == d->Version && c->name == name &&
-            IsEqualGUID(&c->provider, &rec->EventHeader.ProviderId)) {
-            e = c;
-            break;
-        }
+        e = &g_offsets[i];
+        if (e->id == d->Id && e->version == d->Version && e->name == name &&
+            IsEqualGUID(&e->provider, &rec->EventHeader.ProviderId))
+            return e;
     }
-    if (!e) {
-        if (g_offset_count >= OFFSET_CACHE_MAX)
-            return FALSE;
-        e = &g_offsets[g_offset_count++];
-        e->provider = rec->EventHeader.ProviderId;
-        e->id = d->Id;
-        e->version = d->Version;
-        e->name = name;
-        resolve_offset(rec, e);
-    }
-    if (e->offset < 0 || e->offset + e->size > rec->UserDataLength)
+    if (g_offset_count >= OFFSET_CACHE_MAX)
+        return NULL;
+    e = &g_offsets[g_offset_count++];
+    e->provider = rec->EventHeader.ProviderId;
+    e->id = d->Id;
+    e->version = d->Version;
+    e->name = name;
+    resolve_offset(rec, e);
+    return e;
+}
+
+BOOL etw_get_fixed(PEVENT_RECORD rec, const wchar_t *name, ULONG64 *out)
+{
+    offset_entry *e = cached_offset(rec, name);
+    if (!e || e->offset < 0 || e->size <= 0 || e->offset + e->size > rec->UserDataLength)
         return FALSE;
     *out = 0;
     CopyMemory(out, (const BYTE *)rec->UserData + e->offset, e->size);
@@ -260,19 +268,58 @@ BOOL etw_get_u32(PEVENT_RECORD rec, const wchar_t *name, DWORD *out)
     return TdhGetProperty(rec, 0, NULL, 1, &d, sizeof(*out), (PBYTE)out) == ERROR_SUCCESS;
 }
 
+/* Copies a UTF-16 string that starts at a known offset; the payload may be unaligned. */
+static BOOL copy_wstr_at(PEVENT_RECORD rec, int offset, wchar_t *buf, size_t cch)
+{
+    const BYTE *p = (const BYTE *)rec->UserData + offset;
+    size_t avail = (rec->UserDataLength - (size_t)offset) / sizeof(wchar_t);
+    size_t i;
+    for (i = 0; i < avail; i++) {
+        wchar_t c;
+        if (i + 1 >= cch)
+            return FALSE;
+        CopyMemory(&c, p + i * sizeof(wchar_t), sizeof(c));
+        buf[i] = c;
+        if (c == L'\0')
+            return TRUE;
+    }
+    if (i >= cch)
+        return FALSE;
+    buf[i] = L'\0'; /* unterminated at end of payload */
+    return TRUE;
+}
+
 BOOL etw_get_wstr(PEVENT_RECORD rec, const wchar_t *name, wchar_t *buf, size_t cch)
 {
     PROPERTY_DATA_DESCRIPTOR d;
     ULONG size = 0;
+    offset_entry *e = cached_offset(rec, name);
+
+    if (cch == 0)
+        return FALSE;
+    if (e && e->offset >= 0 && e->size == SIZE_WSTR && e->offset <= rec->UserDataLength)
+        return copy_wstr_at(rec, e->offset, buf, cch);
 
     init_desc(&d, name);
-
-    if (cch == 0 || TdhGetPropertySize(rec, 0, NULL, 1, &d, &size) != ERROR_SUCCESS)
+    if (TdhGetPropertySize(rec, 0, NULL, 1, &d, &size) != ERROR_SUCCESS)
         return FALSE;
     if (size > (cch - 1) * sizeof(wchar_t))
         return FALSE;
     if (TdhGetProperty(rec, 0, NULL, 1, &d, size, (PBYTE)buf) != ERROR_SUCCESS)
         return FALSE;
     buf[size / sizeof(wchar_t)] = L'\0';
+    return TRUE;
+}
+
+BOOL etw_lost(ULONG *events, ULONG *buffers)
+{
+    session_props p;
+    if (!g_session)
+        return FALSE;
+    init_props(&p);
+    if (ControlTraceW(g_session, NULL, &p.props, EVENT_TRACE_CONTROL_QUERY) != ERROR_SUCCESS)
+        return FALSE;
+    *events = p.props.EventsLost;
+    *buffers = p.props.RealTimeBuffersLost;
     return TRUE;
 }
