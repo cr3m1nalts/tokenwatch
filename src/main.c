@@ -49,7 +49,7 @@ static void dispatch(tw_event *ev)
 {
     decision d = detect_event(ev);
     if (d.sev != SEV_NONE)
-        alert_emit(&d, ev->pid, ev->exe, d.path);
+        alert_emit(&d, ev->pid, ev->exe);
 }
 
 static void on_file_create(PEVENT_RECORD rec, tw_event *ev)
@@ -122,14 +122,66 @@ static void print_rules(void)
     wprintf(L"  tuzak dosyası: %d\n", rules_decoy_count());
 }
 
+/* Main thread: waits for stop, unexpected session end, queued alerts and tray messages. */
+static void main_loop(void)
+{
+    HANDLE waits[3];
+    MSG msg;
+
+    waits[0] = g_stop_event;
+    waits[1] = etw_thread();
+    waits[2] = alert_queue_event();
+    for (;;) {
+        DWORD r = MsgWaitForMultipleObjects(3, waits, FALSE, INFINITE, QS_ALLINPUT);
+        if (r == WAIT_OBJECT_0)
+            break;
+        if (r == WAIT_OBJECT_0 + 1) {
+            fwprintf(stderr, L"uyarı: ETW oturumu beklenmedik şekilde kapandı\n");
+            break;
+        }
+        if (r == WAIT_OBJECT_0 + 2)
+            alert_drain();
+        else if (r == WAIT_OBJECT_0 + 3) {
+            while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        } else {
+            fwprintf(stderr, L"hata: bekleme başarısız (%lu)\n", GetLastError());
+            break;
+        }
+    }
+}
+
+static BOOL is_elevated(void)
+{
+    HANDLE tok;
+    TOKEN_ELEVATION el;
+    DWORD n = 0;
+    BOOL ok;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok))
+        return FALSE;
+    ok = GetTokenInformation(tok, TokenElevation, &el, sizeof(el), &n) && el.TokenIsElevated;
+    CloseHandle(tok);
+    return ok;
+}
+
 static int run(void)
 {
     DWORD rc;
-    HANDLE waits[2];
 
+    /* Check first, so a non-elevated run creates nothing under %ProgramData%. */
+    if (!is_elevated()) {
+        fwprintf(stderr, L"hata: yönetici yetkisi gerekli. Terminali yönetici olarak açın.\n");
+        return 1;
+    }
     paths_init();
     rules_init();
     print_rules();
+    if (!alert_init()) {
+        fwprintf(stderr, L"hata: %%ProgramData%%\\TokenWatch hazırlanamadı (%lu)\n", GetLastError());
+        return 1;
+    }
 
     g_stop_event = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (!g_stop_event || !SetConsoleCtrlHandler(on_ctrl, TRUE)) {
@@ -138,23 +190,21 @@ static int run(void)
     }
 
     rc = etw_start(on_event, NULL);
-    if (rc == ERROR_ACCESS_DENIED) {
-        fwprintf(stderr, L"hata: yönetici yetkisi gerekli. Terminali yönetici olarak açın.\n");
-        return 1;
-    }
     if (rc != ERROR_SUCCESS) {
-        fwprintf(stderr, L"hata: ETW oturumu açılamadı (%lu)\n", rc);
+        if (rc == ERROR_ACCESS_DENIED)
+            fwprintf(stderr, L"hata: yönetici yetkisi gerekli. Terminali yönetici olarak açın.\n");
+        else
+            fwprintf(stderr, L"hata: ETW oturumu açılamadı (%lu)\n", rc);
+        alert_shutdown();
         return 1;
     }
     wprintf(L"izleniyor (çıkmak için Ctrl+C)\n");
     fflush(stdout);
 
-    waits[0] = g_stop_event;
-    waits[1] = etw_thread();
-    if (WaitForMultipleObjects(2, waits, FALSE, INFINITE) == WAIT_OBJECT_0 + 1)
-        fwprintf(stderr, L"uyarı: ETW oturumu beklenmedik şekilde kapandı\n");
-
+    main_loop();
     etw_stop();
+    alert_drain();
+    alert_shutdown();
     wprintf(L"oturum kapatıldı\n");
     return 0;
 }

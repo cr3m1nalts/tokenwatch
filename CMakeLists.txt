@@ -15,25 +15,25 @@ add_library(twcore STATIC
   src/paths.c
   src/rules.c
   src/detect.c
+  src/alert.c
 )
+target_link_libraries(twcore PUBLIC shell32 user32)
 
 add_executable(tokenwatch
   src/main.c
   src/etw.c
   src/proc.c
-  src/alert.c
   src/decoy.c
   src/procguard.c
 )
 target_compile_definitions(tokenwatch PRIVATE TW_VERSION=L"${PROJECT_VERSION}")
-target_link_libraries(tokenwatch PRIVATE twcore advapi32 tdh shell32 user32 wintrust)
+target_link_libraries(tokenwatch PRIVATE twcore advapi32 tdh wintrust)
 
 add_executable(fake_reader tools/fake_reader.c)
 
 enable_testing()
-add_executable(test_paths tests/test_paths.c)
-target_link_libraries(test_paths PRIVATE twcore)
-add_test(NAME test_paths COMMAND test_paths)
-add_executable(test_detect tests/test_detect.c)
-target_link_libraries(test_detect PRIVATE twcore)
-add_test(NAME test_detect COMMAND test_detect)
+foreach(t test_paths test_detect test_alert)
+  add_executable(${t} tests/${t}.c)
+  target_link_libraries(${t} PRIVATE twcore)
+  add_test(NAME ${t} COMMAND ${t})
+endforeach()

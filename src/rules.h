@@ -7,8 +7,15 @@
 
 #define RULE_MAX_ALLOW 3
 
+/* Response steps shown after a high severity alert (guide page and console). */
+typedef struct {
+    const wchar_t *title;
+    const wchar_t *text;
+} rule_guide;
+
 typedef struct {
     const wchar_t *name;
+    const rule_guide *guide;              /* NULL for the decoy rule */
     wchar_t prefix[MAX_PATH];             /* expanded, normalized; empty for the decoy rule */
     const wchar_t *const *leaves;         /* NULL-terminated; NULL = every file */
     wchar_t allow[RULE_MAX_ALLOW][MAX_PATH]; /* expanded allowed exe directory prefixes */
@@ -36,6 +43,12 @@ const rule *rules_match(const wchar_t *path);
 /* TRUE if the process may touch files of r: global allow list or r's own allow prefixes.
    exe may be NULL when unknown. */
 BOOL rules_allowed(const rule *r, DWORD pid, const wchar_t *exe);
+
+/* Response guide of r, or NULL (decoy). */
+const rule_guide *rules_guide(const rule *r);
+
+/* Every distinct guide, for decoy hits. Returns the count written to out. */
+int rules_all_guides(const rule_guide **out, int max);
 
 /* Process id of this tool (global allow list). Defaults to GetCurrentProcessId(). */
 void rules_set_self_pid(DWORD pid);

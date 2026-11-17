@@ -17,29 +17,48 @@ static const wchar_t *const FIREFOX_LEAVES[] = {
 static const wchar_t *const STEAM_LEAVES[] = {
     L"loginusers.vdf", L"config.vdf", NULL };
 
+/* Menu paths must be rechecked against the current apps before release (plan 4.5.1). */
+static const rule_guide GUIDE_BROWSER = {
+    L"Tarayıcı",
+    L"Tarayıcıda kayıtlı tüm şifreleri çalınmış sayın. Önce e-posta hesabınızın, sonra diğer "
+    L"hesaplarınızın şifresini değiştirin ve tüm cihazlardan çıkış yapın. "
+    L"Google: Hesap → Güvenlik → Cihazlarınız. Microsoft: Hesap → Güvenlik → Her yerden çıkış yap." };
+static const rule_guide GUIDE_DISCORD = {
+    L"Discord",
+    L"Şifrenizi değiştirin (bu, tüm oturum token'larını geçersiz kılar), ardından "
+    L"Ayarlar → Cihazlar bölümünden tanımadığınız cihazları çıkarın." };
+static const rule_guide GUIDE_TELEGRAM = {
+    L"Telegram", L"Ayarlar → Cihazlar → Diğer tüm oturumları sonlandır." };
+static const rule_guide GUIDE_STEAM = {
+    L"Steam", L"Steam Guard → Diğer tüm cihazların yetkisini kaldır, ardından şifrenizi değiştirin." };
+
+static const rule_guide *const ALL_GUIDES[] = {
+    &GUIDE_BROWSER, &GUIDE_DISCORD, &GUIDE_TELEGRAM, &GUIDE_STEAM };
+
 typedef struct {
     const wchar_t *name;
+    const rule_guide *guide;
     const wchar_t *prefix;
     const wchar_t *const *leaves;
     const wchar_t *allow[RULE_MAX_ALLOW];
 } rule_template;
 
 static const rule_template DEFAULT_RULES[] = {
-    { L"chrome", L"%LOCALAPPDATA%\\Google\\Chrome\\User Data", BROWSER_LEAVES,
+    { L"chrome", &GUIDE_BROWSER, L"%LOCALAPPDATA%\\Google\\Chrome\\User Data", BROWSER_LEAVES,
       { L"%ProgramFiles%\\Google\\Chrome\\Application" } },
-    { L"edge", L"%LOCALAPPDATA%\\Microsoft\\Edge\\User Data", BROWSER_LEAVES,
+    { L"edge", &GUIDE_BROWSER, L"%LOCALAPPDATA%\\Microsoft\\Edge\\User Data", BROWSER_LEAVES,
       { L"%ProgramFiles(x86)%\\Microsoft\\Edge\\Application",
         L"%ProgramFiles(x86)%\\Microsoft\\EdgeWebView",
         L"%ProgramFiles(x86)%\\Microsoft\\EdgeUpdate" } },
-    { L"brave", L"%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data", BROWSER_LEAVES,
-      { L"%ProgramFiles%\\BraveSoftware\\Brave-Browser\\Application" } },
-    { L"firefox", L"%APPDATA%\\Mozilla\\Firefox\\Profiles", FIREFOX_LEAVES,
+    { L"brave", &GUIDE_BROWSER, L"%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data",
+      BROWSER_LEAVES, { L"%ProgramFiles%\\BraveSoftware\\Brave-Browser\\Application" } },
+    { L"firefox", &GUIDE_BROWSER, L"%APPDATA%\\Mozilla\\Firefox\\Profiles", FIREFOX_LEAVES,
       { L"%ProgramFiles%\\Mozilla Firefox" } },
-    { L"discord", L"%APPDATA%\\discord\\Local Storage\\leveldb", NULL,
+    { L"discord", &GUIDE_DISCORD, L"%APPDATA%\\discord\\Local Storage\\leveldb", NULL,
       { L"%LOCALAPPDATA%\\Discord" } },
-    { L"telegram", L"%APPDATA%\\Telegram Desktop\\tdata", NULL,
+    { L"telegram", &GUIDE_TELEGRAM, L"%APPDATA%\\Telegram Desktop\\tdata", NULL,
       { L"%APPDATA%\\Telegram Desktop" } },
-    { L"steam", L"%ProgramFiles(x86)%\\Steam\\config", STEAM_LEAVES,
+    { L"steam", &GUIDE_STEAM, L"%ProgramFiles(x86)%\\Steam\\config", STEAM_LEAVES,
       { L"%ProgramFiles(x86)%\\Steam" } },
 };
 
@@ -159,6 +178,7 @@ void rules_init(void)
             GetFileAttributesW(r->prefix) == INVALID_FILE_ATTRIBUTES)
             continue; /* not installed: skip silently */
         r->name = t->name;
+        r->guide = t->guide;
         r->leaves = t->leaves;
         for (j = 0; j < RULE_MAX_ALLOW && t->allow[j]; j++)
             if (expand(t->allow[j], r->allow[r->allow_count]))
@@ -166,6 +186,19 @@ void rules_init(void)
         g_rule_count++;
     }
     load_decoys();
+}
+
+const rule_guide *rules_guide(const rule *r)
+{
+    return r->guide;
+}
+
+int rules_all_guides(const rule_guide **out, int max)
+{
+    int i, n = 0;
+    for (i = 0; i < (int)ARRAYSIZE(ALL_GUIDES) && n < max; i++)
+        out[n++] = ALL_GUIDES[i];
+    return n;
 }
 
 int rules_count(void) { return g_rule_count; }
