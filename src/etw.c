@@ -2,6 +2,7 @@
 
 #include <limits.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <tdh.h>
 #include <wchar.h>
 
@@ -13,6 +14,9 @@ const GUID KERNEL_FILE_PROVIDER =
 /* {22FB2CD6-0E7B-422B-A0C7-2FAD1FD0E716} */
 const GUID KERNEL_PROCESS_PROVIDER =
     { 0x22fb2cd6, 0x0e7b, 0x422b, { 0xa0, 0xc7, 0x2f, 0xad, 0x1f, 0xd0, 0xe7, 0x16 } };
+/* {E02A841C-75A3-4FA7-AFC8-AE09CF9B7F23} */
+const GUID KERNEL_AUDIT_API_PROVIDER =
+    { 0xe02a841c, 0x75a3, 0x4fa7, { 0xaf, 0xc8, 0xae, 0x09, 0xcf, 0x9b, 0x7f, 0x23 } };
 
 typedef struct {
     EVENT_TRACE_PROPERTIES props;
@@ -53,23 +57,23 @@ static DWORD WINAPI trace_thread(LPVOID arg)
     return ProcessTrace(&g_trace, 1, NULL, NULL);
 }
 
-/* Close (14) is only published under the broad FILEIO keyword, which also carries
-   writes, queries, renames and more. An event ID filter keeps just 12, 14 and 15. */
-static ULONG enable_kernel_file(void)
+/* Enables provider with an event ID filter: only the listed IDs reach the session. */
+#define MAX_FILTER_IDS 4
+static ULONG enable_filtered(const GUID *provider, ULONGLONG keywords, const USHORT *ids,
+                             USHORT count)
 {
-    static const USHORT ids[] = { KF_EVENT_CREATE, KF_EVENT_CLOSE, KF_EVENT_READ };
-    BYTE buf[offsetof(EVENT_FILTER_EVENT_ID, Events) + sizeof(ids)];
+    BYTE buf[offsetof(EVENT_FILTER_EVENT_ID, Events) + MAX_FILTER_IDS * sizeof(USHORT)];
     EVENT_FILTER_EVENT_ID *f = (EVENT_FILTER_EVENT_ID *)buf;
     EVENT_FILTER_DESCRIPTOR desc;
     ENABLE_TRACE_PARAMETERS params;
 
     ZeroMemory(buf, sizeof(buf));
     f->FilterIn = TRUE;
-    f->Count = ARRAYSIZE(ids);
-    CopyMemory(f->Events, ids, sizeof(ids));
+    f->Count = count;
+    CopyMemory(f->Events, ids, count * sizeof(USHORT));
 
     desc.Ptr = (ULONGLONG)(ULONG_PTR)buf;
-    desc.Size = sizeof(buf);
+    desc.Size = (ULONG)(offsetof(EVENT_FILTER_EVENT_ID, Events) + count * sizeof(USHORT));
     desc.Type = EVENT_FILTER_TYPE_EVENT_ID;
 
     ZeroMemory(&params, sizeof(params));
@@ -77,9 +81,18 @@ static ULONG enable_kernel_file(void)
     params.EnableFilterDesc = &desc;
     params.FilterDescCount = 1;
 
-    return EnableTraceEx2(g_session, &KERNEL_FILE_PROVIDER, EVENT_CONTROL_CODE_ENABLE_PROVIDER,
-                          TRACE_LEVEL_INFORMATION,
-                          KF_KEYWORD_CREATE | KF_KEYWORD_READ | KF_KEYWORD_FILEIO, 0, 0, &params);
+    return EnableTraceEx2(g_session, provider, EVENT_CONTROL_CODE_ENABLE_PROVIDER,
+                          TRACE_LEVEL_INFORMATION, keywords, 0, 0, &params);
+}
+
+/* Close (14) is only published under the broad FILEIO keyword, which also carries
+   writes, queries, renames and more. The filter keeps just 12, 14 and 15. */
+static ULONG enable_kernel_file(void)
+{
+    static const USHORT ids[] = { KF_EVENT_CREATE, KF_EVENT_CLOSE, KF_EVENT_READ };
+    return enable_filtered(&KERNEL_FILE_PROVIDER,
+                           KF_KEYWORD_CREATE | KF_KEYWORD_READ | KF_KEYWORD_FILEIO, ids,
+                           ARRAYSIZE(ids));
 }
 
 DWORD etw_start(etw_callback cb, void *ctx)
@@ -108,6 +121,13 @@ DWORD etw_start(etw_callback cb, void *ctx)
                         TRACE_LEVEL_INFORMATION, KP_KEYWORD_PROCESS, 0, 0, NULL);
     if (rc != ERROR_SUCCESS)
         goto fail;
+    {
+        static const USHORT audit_ids[] = { KA_EVENT_OPEN_PROCESS };
+        /* M7a is optional: without it file monitoring still works. */
+        if (enable_filtered(&KERNEL_AUDIT_API_PROVIDER, 0, audit_ids, ARRAYSIZE(audit_ids)) !=
+            ERROR_SUCCESS)
+            fwprintf(stderr, L"uyarı: süreç erişim izleme açılamadı; enjeksiyon tespiti kapalı\n");
+    }
 
     ZeroMemory(&log, sizeof(log));
     log.LoggerName = SESSION_NAME;

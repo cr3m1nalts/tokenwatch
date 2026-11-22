@@ -36,6 +36,24 @@ static void test_nt_to_dos(void)
     CHECK(!paths_nt_to_dos(L"\\Device\\HarddiskVolume1\\long", out, 5));
 }
 
+static void test_shadow_raw(void)
+{
+    const wchar_t *rest = paths_shadow_rest(L"\\Device\\HarddiskVolumeShadowCopy12\\Users\\a\\x");
+    CHECK(rest && wcscmp(rest, L"\\Users\\a\\x") == 0);
+    CHECK(!paths_shadow_rest(L"\\Device\\HarddiskVolumeShadowCopy12"));
+    CHECK(!paths_shadow_rest(L"\\Device\\HarddiskVolume1\\Users"));
+    CHECK(!paths_shadow_rest(L"\\Device\\HarddiskVolumeShadowCopy\\Users"));
+
+    CHECK(paths_is_raw_device(L"\\Device\\HarddiskVolume3"));
+    CHECK(paths_is_raw_device(L"\\device\\harddiskvolumeshadowcopy2"));
+    CHECK(paths_is_raw_device(L"\\Device\\Harddisk0\\DR0"));
+    CHECK(!paths_is_raw_device(L"\\Device\\HarddiskVolume3\\"));
+    CHECK(!paths_is_raw_device(L"\\Device\\HarddiskVolume3\\Users"));
+    CHECK(!paths_is_raw_device(L"\\Device\\HarddiskVolumeShadowCopy2\\Users"));
+    CHECK(!paths_is_raw_device(L"\\Device\\Harddisk0\\Partition1"));
+    CHECK(!paths_is_raw_device(L""));
+}
+
 static void test_normalize(void)
 {
     wchar_t p[MAX_PATH] = L"C:/Users/a/";
@@ -148,9 +166,28 @@ static void test_ini(void)
     RemoveDirectoryW(prefix);
 }
 
+/* System32 entries of the global list must not match user-writable subfolders. */
+static void test_global_system32_depth(void)
+{
+    static const wchar_t *const LEAVES[] = { L"Cookies", NULL };
+    wchar_t ok[MAX_PATH], planted[MAX_PATH];
+    const rule *r;
+
+    rules_init(); /* expands the global list from the real %SystemRoot% */
+    rules_add(L"t", L"C:\\U\\T", LEAVES, L"C:\\PF\\T");
+    r = rules_get(rules_count() - 1);
+    ExpandEnvironmentStringsW(L"%SystemRoot%\\System32\\SearchIndexer.exe", ok, MAX_PATH);
+    ExpandEnvironmentStringsW(L"%SystemRoot%\\System32\\spool\\drivers\\color\\SearchIndexer.exe",
+                              planted, MAX_PATH);
+    CHECK(rules_allowed(r, 100, ok));
+    CHECK(!rules_allowed(r, 100, planted));
+}
+
 int main(void)
 {
+    test_global_system32_depth();
     test_nt_to_dos();
+    test_shadow_raw();
     test_normalize();
     test_match();
     test_rules();

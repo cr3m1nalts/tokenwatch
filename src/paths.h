@@ -14,6 +14,14 @@ void paths_add_drive(const wchar_t *letter, const wchar_t *device);
 /* \Device\HarddiskVolume3\Users\x -> C:\Users\x. FALSE if no drive matches or out is too small. */
 BOOL paths_nt_to_dos(const wchar_t *nt, wchar_t *out, size_t cch);
 
+/* \Device\HarddiskVolumeShadowCopy3\Users\x -> pointer to "\Users\x" inside nt.
+   NULL if nt is not a path inside a shadow copy. */
+const wchar_t *paths_shadow_rest(const wchar_t *nt);
+
+/* TRUE for a raw volume or disk open: \Device\HarddiskVolumeN or
+   \Device\HarddiskVolumeShadowCopyN with nothing after it, or \Device\HarddiskN\DRn. */
+BOOL paths_is_raw_device(const wchar_t *nt);
+
 /* Forward slashes to backslashes, trailing backslashes removed (except "C:\"). In place. */
 void paths_normalize(wchar_t *path);
 

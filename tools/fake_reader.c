@@ -13,13 +13,25 @@ int wmain(int argc, wchar_t **argv)
     char buf[4096];
     DWORD got = 0;
 
+    if (argc == 3 && wcscmp(argv[1], L"--open-process") == 0) {
+        /* M7a check: open with write access, write nothing, close. */
+        DWORD pid = wcstoul(argv[2], NULL, 10);
+        h = OpenProcess(PROCESS_VM_WRITE, FALSE, pid);
+        if (!h) {
+            fwprintf(stderr, L"open process failed: %lu\n", GetLastError());
+            return 1;
+        }
+        CloseHandle(h);
+        wprintf(L"pid %lu opened process %lu with PROCESS_VM_WRITE\n", GetCurrentProcessId(), pid);
+        return 0;
+    }
     if (argc == 3 && wcscmp(argv[1], L"--read") == 0) {
         do_read = TRUE;
         path = argv[2];
     } else if (argc == 2) {
         path = argv[1];
     } else {
-        fwprintf(stderr, L"usage: fake_reader [--read] <decoy file>\n");
+        fwprintf(stderr, L"usage: fake_reader [--read] <decoy file> | --open-process <pid>\n");
         return 2;
     }
 

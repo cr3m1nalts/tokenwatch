@@ -29,6 +29,34 @@ static BOOL WINAPI on_ctrl(DWORD type)
     return TRUE;
 }
 
+static void dispatch(tw_event *ev)
+{
+    decision d = detect_event(ev);
+    if (d.sev != SEV_NONE)
+        alert_emit(&d, ev->pid, ev->exe);
+}
+
+/* M7b: a protected process started; check its command line for a debugging port. */
+static void check_start(DWORD pid, const wchar_t *exe, PEVENT_RECORD rec)
+{
+    tw_event ev;
+    DWORD parent = 0;
+
+    if (!rules_owner(exe))
+        return;
+    ZeroMemory(&ev, sizeof(ev));
+    ev.type = EV_PROC_START;
+    ev.time_ms = GetTickCount64();
+    ev.path = exe;
+    ev.cmdline = procguard_cmdline(pid);
+    /* The alert names the parent: it chose the arguments. */
+    if (etw_get_u32(rec, L"ParentProcessID", &parent)) {
+        ev.pid = parent;
+        ev.exe = proc_lookup(parent);
+    }
+    dispatch(&ev);
+}
+
 static void on_process_event(PEVENT_RECORD rec)
 {
     DWORD pid;
@@ -39,18 +67,41 @@ static void on_process_event(PEVENT_RECORD rec)
         return;
     if (id == KP_EVENT_PROCESS_START) {
         if (etw_get_wstr(rec, L"ImageName", nt, ARRAYSIZE(nt)) &&
-            paths_nt_to_dos(nt, dos, ARRAYSIZE(dos)))
+            paths_nt_to_dos(nt, dos, ARRAYSIZE(dos))) {
             proc_add(pid, dos);
+            check_start(pid, dos, rec);
+        }
     } else if (id == KP_EVENT_PROCESS_STOP) {
         proc_remove(pid);
     }
 }
 
-static void dispatch(tw_event *ev)
+/* M7a: some process opened another; cheap mask check first, most opens are queries. */
+static void on_audit_event(PEVENT_RECORD rec)
 {
-    decision d = detect_event(ev);
-    if (d.sev != SEV_NONE)
-        alert_emit(&d, ev->pid, ev->exe);
+    tw_event ev;
+    ULONG64 target = 0, access = 0, status = 0;
+
+    if (rec->EventHeader.EventDescriptor.Id != KA_EVENT_OPEN_PROCESS ||
+        !etw_get_fixed(rec, L"DesiredAccess", &access) ||
+        !(access & (DETECT_INJECT_ACCESS | PROCESS_DUP_HANDLE | PROCESS_VM_READ)) ||
+        !etw_get_fixed(rec, L"TargetProcessId", &target))
+        return;
+    /* Denied opens give the caller nothing. */
+    if (etw_get_fixed(rec, L"ReturnCode", &status) && status != 0)
+        return;
+    ZeroMemory(&ev, sizeof(ev));
+    ev.type = EV_PROC_OPEN;
+    ev.pid = rec->EventHeader.ProcessId;
+    if (ev.pid == (DWORD)target)
+        return;
+    ev.time_ms = GetTickCount64();
+    ev.access = (DWORD)access;
+    ev.path = proc_lookup((DWORD)target);
+    if (!rules_owner(ev.path))
+        return;
+    ev.exe = proc_lookup(ev.pid);
+    dispatch(&ev);
 }
 
 static void on_file_create(PEVENT_RECORD rec, tw_event *ev)
@@ -59,8 +110,20 @@ static void on_file_create(PEVENT_RECORD rec, tw_event *ev)
     ULONG64 options = 0;
     BOOL protected_path;
 
-    if (!etw_get_wstr(rec, L"FileName", nt, ARRAYSIZE(nt)) ||
-        !paths_nt_to_dos(nt, dos, ARRAYSIZE(dos)))
+    if (!etw_get_wstr(rec, L"FileName", nt, ARRAYSIZE(nt)))
+        nt[0] = L'\0';
+    /* M7c: shadow copy paths have no drive letter; raw devices have no file path. */
+    if (paths_is_raw_device(nt) || paths_shadow_rest(nt)) {
+        const wchar_t *rest = paths_shadow_rest(nt);
+        if (rest ? !rules_match_shadow(rest) : !rules_raw_disk_enabled())
+            return;
+        ev->type = rest ? EV_SHADOW_OPEN : EV_RAW_OPEN;
+        ev->path = rest ? rest : nt;
+        ev->exe = proc_lookup(ev->pid);
+        dispatch(ev);
+        return;
+    }
+    if (!nt[0] || !paths_nt_to_dos(nt, dos, ARRAYSIZE(dos)))
         dos[0] = L'\0';
     protected_path = dos[0] && rules_match(dos);
     /* Unprotected opens matter only if they reuse a tracked file_object. */
@@ -109,6 +172,8 @@ static void on_event(PEVENT_RECORD rec, void *ctx)
         on_process_event(rec);
     else if (IsEqualGUID(&h->ProviderId, &KERNEL_FILE_PROVIDER))
         on_file_event(rec);
+    else if (IsEqualGUID(&h->ProviderId, &KERNEL_AUDIT_API_PROVIDER))
+        on_audit_event(rec);
 }
 
 static void print_rules(void)

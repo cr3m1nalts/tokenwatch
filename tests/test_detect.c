@@ -128,8 +128,89 @@ static void test_aging(void)
     CHECK(!detect_tracks(0x8));
 }
 
+static severity send_proc(event_type t, DWORD pid, const wchar_t *exe, const wchar_t *target,
+                          DWORD access, const wchar_t *cmdline)
+{
+    tw_event ev;
+    ZeroMemory(&ev, sizeof(ev));
+    ev.type = t;
+    ev.pid = pid;
+    ev.exe = exe;
+    ev.path = target;
+    ev.access = access;
+    ev.cmdline = cmdline;
+    ev.time_ms = 1000;
+    return detect_event(&ev).sev;
+}
+
+static void test_process_access(void)
+{
+    setup();
+    /* Chrome opening its own child is normal. */
+    CHECK(send_proc(EV_PROC_OPEN, 10, CHROME, CHROME, PROCESS_VM_WRITE, NULL) == SEV_NONE);
+    CHECK(send_proc(EV_PROC_OPEN, 20, STEALER, CHROME, PROCESS_VM_WRITE | PROCESS_VM_READ, NULL) ==
+          SEV_YUKSEK);
+    setup();
+    CHECK(send_proc(EV_PROC_OPEN, 20, STEALER, CHROME, PROCESS_DUP_HANDLE, NULL) == SEV_YUKSEK);
+    setup();
+    CHECK(send_proc(EV_PROC_OPEN, 20, STEALER, CHROME, PROCESS_VM_READ, NULL) == SEV_ORTA);
+    /* Another protected app (signed, own install dir) reading memory stays quiet... */
+    rules_add(L"discord", L"C:\\U\\discord", NULL, L"C:\\U\\Local\\Discord");
+    CHECK(send_proc(EV_PROC_OPEN, 30, L"C:\\U\\Local\\Discord\\Discord.exe", CHROME,
+                    PROCESS_VM_READ, NULL) == SEV_NONE);
+    /* ...but injection from it is still high. */
+    CHECK(send_proc(EV_PROC_OPEN, 30, L"C:\\U\\Local\\Discord\\Discord.exe", CHROME,
+                    PROCESS_VM_WRITE, NULL) == SEV_YUKSEK);
+    setup();
+    CHECK(send_proc(EV_PROC_OPEN, 20, STEALER, CHROME, PROCESS_QUERY_LIMITED_INFORMATION, NULL) ==
+          SEV_NONE);
+    /* Target is not a protected process. */
+    CHECK(send_proc(EV_PROC_OPEN, 20, STEALER, L"C:\\Windows\\notepad.exe", PROCESS_VM_WRITE,
+                    NULL) == SEV_NONE);
+}
+
+static void test_debug_port_start(void)
+{
+    setup();
+    CHECK(send_proc(EV_PROC_START, 20, STEALER, CHROME, 0,
+                    L"chrome.exe --remote-debugging-port=9222 --headless") == SEV_YUKSEK);
+    setup();
+    CHECK(send_proc(EV_PROC_START, 20, STEALER, CHROME, 0, L"chrome.exe --remote-debugging-pipe") ==
+          SEV_YUKSEK);
+    setup();
+    CHECK(send_proc(EV_PROC_START, 20, STEALER, CHROME, 0, L"chrome.exe --type=renderer") ==
+          SEV_NONE);
+    /* Children started by the browser inherit the flag. */
+    CHECK(send_proc(EV_PROC_START, 10, CHROME, CHROME, 0,
+                    L"chrome.exe --type=renderer --remote-debugging-port=9222") == SEV_NONE);
+    /* A browser relaunching itself (e.g. elevated -> unelevated) keeps the flag: alert. */
+    setup();
+    CHECK(send_proc(EV_PROC_START, 10, CHROME, CHROME, 0,
+                    L"chrome.exe --remote-debugging-port=9222") == SEV_YUKSEK);
+    /* A bundled Chromium outside the rule's install path is not covered. */
+    CHECK(send_proc(EV_PROC_START, 20, STEALER, L"C:\\tools\\chromium\\chrome.exe", 0,
+                    L"chrome.exe --remote-debugging-port=9222") == SEV_NONE);
+}
+
+static void test_shadow_and_raw(void)
+{
+    setup();
+    /* Even the browser itself has no reason to read through a shadow copy. */
+    CHECK(send_proc(EV_SHADOW_OPEN, 10, CHROME,
+                    L"\\U\\Chrome\\User Data\\Default\\Network\\Cookies", 0, NULL) == SEV_YUKSEK);
+    CHECK(send_proc(EV_SHADOW_OPEN, 20, STEALER, L"\\U\\Opera Stable\\Login Data", 0, NULL) ==
+          SEV_YUKSEK);
+    CHECK(send_proc(EV_SHADOW_OPEN, 20, STEALER, L"\\U\\Chrome\\User Data\\Default\\History", 0,
+                    NULL) == SEV_NONE);
+    CHECK(send_proc(EV_RAW_OPEN, 20, STEALER, L"\\Device\\HarddiskVolume3", 0, NULL) == SEV_ORTA);
+    CHECK(send_proc(EV_RAW_OPEN, 4, NULL, L"\\Device\\HarddiskVolume3", 0, NULL) == SEV_NONE);
+}
+
 int main(void)
 {
+    test_process_access();
+    test_debug_port_start();
+    test_shadow_and_raw();
     test_allowed_silent();
     test_open_then_read();
     test_duplicated_handle_read();

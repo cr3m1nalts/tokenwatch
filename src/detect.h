@@ -8,7 +8,18 @@
 #include "rules.h"
 
 typedef enum { SEV_NONE = 0, SEV_ORTA, SEV_YUKSEK } severity;
-typedef enum { EV_CREATE, EV_READ, EV_CLOSE } event_type;
+typedef enum {
+    EV_CREATE,
+    EV_READ,
+    EV_CLOSE,
+    EV_SHADOW_OPEN, /* path: file inside a shadow copy, without the volume ("\Users\...") */
+    EV_RAW_OPEN,    /* raw volume or disk opened; path: NT device name */
+    EV_PROC_OPEN,   /* pid/exe opened target (path = target exe) with access */
+    EV_PROC_START   /* pid/exe (the parent) started path with cmdline */
+} event_type;
+
+/* Process access rights (winnt.h) that matter for M7a. */
+#define DETECT_INJECT_ACCESS (PROCESS_VM_WRITE | PROCESS_CREATE_THREAD | PROCESS_VM_OPERATION)
 
 #define DETECT_TABLE_MAX 4096
 #define DETECT_AGE_MS (10ULL * 60 * 1000)
@@ -19,8 +30,10 @@ typedef struct {
     DWORD pid;
     ULONG64 file_object;
     BOOL is_directory;
-    const wchar_t *path; /* normalized DOS path; Create only */
+    const wchar_t *path; /* normalized DOS path for Create; see event_type for the others */
     const wchar_t *exe;  /* resolved exe path or NULL */
+    DWORD access;        /* EV_PROC_OPEN: desired access mask */
+    const wchar_t *cmdline; /* EV_PROC_START: command line or NULL */
     ULONG64 time_ms;     /* monotonic milliseconds */
 } tw_event;
 

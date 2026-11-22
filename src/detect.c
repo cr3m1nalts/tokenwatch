@@ -177,6 +177,42 @@ decision detect_event(const tw_event *ev)
         if (i >= 0)
             remove_file(i);
         return none;
+
+    case EV_SHADOW_OPEN:
+        /* No browser reads its profile through a shadow copy: only the global list is quiet. */
+        r = ev->path ? rules_match_shadow(ev->path) : NULL;
+        if (!r || rules_allowed(rules_raw_disk(), ev->pid, ev->exe))
+            return none;
+        return make(ev, r, SEV_YUKSEK, L"gölge kopyadan açtı", ev->path);
+
+    case EV_RAW_OPEN:
+        if (rules_allowed(rules_raw_disk(), ev->pid, ev->exe))
+            return none;
+        return make(ev, rules_raw_disk(), SEV_ORTA, L"ham diski açtı", ev->path);
+
+    case EV_PROC_OPEN:
+        r = rules_owner(ev->path);
+        if (!r || rules_proc_access_allowed(r, ev->pid, ev->exe))
+            return none;
+        if (ev->access & DETECT_INJECT_ACCESS)
+            return make(ev, r, SEV_YUKSEK, L"enjeksiyon girişimi", ev->path);
+        if (ev->access & PROCESS_DUP_HANDLE)
+            return make(ev, r, SEV_YUKSEK, L"tanıtıcı kopyalama", ev->path);
+        if ((ev->access & PROCESS_VM_READ) && !rules_trusted_reader(ev->exe))
+            return make(ev, r, SEV_ORTA, L"bellek okuma", ev->path);
+        return none;
+
+    case EV_PROC_START:
+        r = rules_owner(ev->path);
+        if (!r || !ev->cmdline ||
+            (!wcsstr(ev->cmdline, L"--remote-debugging-port") &&
+             !wcsstr(ev->cmdline, L"--remote-debugging-pipe")))
+            return none;
+        /* Chromium passes the flag on to its children (--type=renderer, gpu-process...);
+           the browser process itself already alerted. */
+        if (wcsstr(ev->cmdline, L"--type="))
+            return none;
+        return make(ev, r, SEV_YUKSEK, L"hata ayıklama portuyla başlattı", ev->path);
     }
     return none;
 }

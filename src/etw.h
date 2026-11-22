@@ -22,8 +22,14 @@
 #define KP_EVENT_PROCESS_STOP  2
 #define KP_KEYWORD_PROCESS     0x0000000000000010ULL
 
+/* Microsoft-Windows-Kernel-Audit-API-Calls: event 5 is a process open
+   (TargetProcessId, DesiredAccess, ReturnCode); the caller is the event header pid.
+   The provider defines no keywords. Verified via Get-WinEvent -ListProvider, 2026-11-22. */
+#define KA_EVENT_OPEN_PROCESS 5
+
 extern const GUID KERNEL_FILE_PROVIDER;
 extern const GUID KERNEL_PROCESS_PROVIDER;
+extern const GUID KERNEL_AUDIT_API_PROVIDER;
 
 typedef void (*etw_callback)(PEVENT_RECORD rec, void *ctx);
 

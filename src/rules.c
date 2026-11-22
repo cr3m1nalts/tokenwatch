@@ -64,7 +64,8 @@ static const rule_template DEFAULT_RULES[] = {
     { L"telegram", &GUIDE_TELEGRAM, L"%APPDATA%\\Telegram Desktop\\tdata", NULL,
       { L"%APPDATA%\\Telegram Desktop" } },
     { L"steam", &GUIDE_STEAM, L"%ProgramFiles(x86)%\\Steam\\config", STEAM_LEAVES,
-      { L"%ProgramFiles(x86)%\\Steam" } },
+      /* steamservice.exe lives in Common Files (seen duplicating steam.exe handles, M7 run). */
+      { L"%ProgramFiles(x86)%\\Steam", L"%ProgramFiles(x86)%\\Common Files\\Steam" } },
 };
 
 /* Global allow list: (directory, exe names). Directories are admin-writable only. */
@@ -74,25 +75,45 @@ static const wchar_t *const SEARCH_EXES[] = { L"SearchIndexer.exe", L"SearchProt
 typedef struct {
     const wchar_t *dir;
     const wchar_t *const *exes;
+    BOOL direct; /* exe must sit directly in dir, not in a subfolder */
 } global_template;
 
-/* exes == NULL: any exe under dir. Only admin-writable folders belong here. */
+/* exes == NULL: any exe under dir. Only admin-writable folders belong here; for System32
+   use direct, since some subfolders (spool\drivers\color) are user-writable. */
 static const global_template GLOBAL_ALLOW[] = {
     { L"%ProgramData%\\Microsoft\\Windows Defender\\Platform", DEFENDER_EXES },
-    { L"%SystemRoot%\\System32", SEARCH_EXES },
+    { L"%SystemRoot%\\System32", SEARCH_EXES, TRUE },
     /* Seen in the M6 30-minute run: NortonSvc/NortonUI read Edge "Local State" and
        "Login Data" (password manager / browser protection). */
     { L"%ProgramFiles%\\Norton", NULL },
 };
 
+/* Extra allow list for foreign access to protected processes only (M7a). Exact paths:
+   some System32 subfolders (spool\drivers\color) are user-writable. */
+static const wchar_t *const PROC_ACCESS_EXES[] = {
+    L"%SystemRoot%\\System32\\csrss.exe", L"%SystemRoot%\\System32\\lsass.exe",
+    L"%SystemRoot%\\System32\\services.exe", L"%SystemRoot%\\System32\\svchost.exe",
+    L"%SystemRoot%\\System32\\taskmgr.exe",
+    /* Seen in the M7 test run: WMI and the shell read process memory for status. */
+    L"%SystemRoot%\\System32\\wbem\\WmiPrvSE.exe", L"%SystemRoot%\\explorer.exe",
+    /* Software Protection service: duplicated an msedge.exe handle in the M7 30-minute run. */
+    L"%SystemRoot%\\System32\\sppsvc.exe" };
+
 static rule g_rules[MAX_RULES];
 static int g_rule_count;
 static rule g_decoy_rule;
+static rule g_raw_rule;
+static wchar_t g_proc_access[ARRAYSIZE(PROC_ACCESS_EXES)][MAX_PATH];
+/* Admin-writable install roots for trusted memory readers. %SystemRoot% is left out:
+   a signed tool (procdump) could be dropped into user-writable Windows\Temp. */
+static const wchar_t *const TRUSTED_READER_DIRS[] = { L"%ProgramFiles%", L"%ProgramFiles(x86)%" };
+static wchar_t g_reader_dirs[ARRAYSIZE(TRUSTED_READER_DIRS)][MAX_PATH];
 static wchar_t g_decoys[MAX_DECOYS][MAX_PATH];
 static int g_decoy_count;
 static wchar_t g_global_dirs[ARRAYSIZE(GLOBAL_ALLOW)][MAX_PATH];
 static wchar_t g_extra_global[MAX_EXTRA_GLOBAL][MAX_PATH]; /* from rules.ini [global] */
 static int g_extra_global_count;
+static BOOL g_raw_disk; /* rules.ini [global] raw_disk=1 */
 static DWORD g_self_pid;
 static rules_sig_check g_sig_check;
 
@@ -113,7 +134,10 @@ void rules_clear(void)
     ZeroMemory(&g_decoy_rule, sizeof(g_decoy_rule));
     g_decoy_rule.name = L"tuzak";
     g_decoy_rule.is_decoy = TRUE;
+    ZeroMemory(&g_raw_rule, sizeof(g_raw_rule));
+    g_raw_rule.name = L"ham disk";
     g_extra_global_count = 0;
+    g_raw_disk = FALSE;
     if (!g_self_pid)
         g_self_pid = GetCurrentProcessId();
 }
@@ -245,7 +269,10 @@ static BOOL apply_global_section(const wchar_t *section, const wchar_t *path)
     for (i = 0; i < n && g_extra_global_count < MAX_EXTRA_GLOBAL; i++)
         if (expand_absolute(parts[i], g_extra_global[g_extra_global_count], section))
             g_extra_global_count++;
-    return n > 0;
+    /* Off by default: in the M7 run dozens of short-lived processes opened the volume
+       and the Create event carries no access mask to tell queries from reads. */
+    g_raw_disk = GetPrivateProfileIntW(section, L"raw_disk", 0, path) != 0;
+    return n > 0 || g_raw_disk;
 }
 
 int rules_load_ini(const wchar_t *path)
@@ -334,6 +361,12 @@ void rules_init(void)
     int j;
 
     rules_clear();
+    for (i = 0; i < ARRAYSIZE(PROC_ACCESS_EXES); i++)
+        if (!expand(PROC_ACCESS_EXES[i], g_proc_access[i]))
+            g_proc_access[i][0] = L'\0';
+    for (i = 0; i < ARRAYSIZE(TRUSTED_READER_DIRS); i++)
+        if (!expand(TRUSTED_READER_DIRS[i], g_reader_dirs[i]))
+            g_reader_dirs[i][0] = L'\0';
     for (i = 0; i < ARRAYSIZE(GLOBAL_ALLOW); i++)
         if (!expand(GLOBAL_ALLOW[i].dir, g_global_dirs[i]))
             g_global_dirs[i][0] = L'\0';
@@ -390,6 +423,41 @@ const rule *rules_match(const wchar_t *path)
     return NULL;
 }
 
+const rule *rules_match_shadow(const wchar_t *rest)
+{
+    int i;
+    /* Rule paths are "X:\..."; compare without the drive letter. */
+    for (i = 0; i < g_decoy_count; i++)
+        if (paths_equal(rest, g_decoys[i] + 2))
+            return &g_decoy_rule;
+    for (i = 0; i < g_rule_count; i++)
+        if (paths_match(rest, g_rules[i].prefix + 2, g_rules[i].leaves))
+            return &g_rules[i];
+    return NULL;
+}
+
+const rule *rules_owner(const wchar_t *exe)
+{
+    int i, j;
+    if (!exe)
+        return NULL;
+    for (i = 0; i < g_rule_count; i++)
+        for (j = 0; j < g_rules[i].allow_count; j++)
+            if (paths_match(exe, g_rules[i].allow[j], NULL))
+                return &g_rules[i];
+    return NULL;
+}
+
+const rule *rules_raw_disk(void)
+{
+    return &g_raw_rule;
+}
+
+BOOL rules_raw_disk_enabled(void)
+{
+    return g_raw_disk;
+}
+
 static BOOL globally_allowed(DWORD pid, const wchar_t *exe)
 {
     size_t i;
@@ -398,7 +466,8 @@ static BOOL globally_allowed(DWORD pid, const wchar_t *exe)
     if (!exe)
         return FALSE;
     for (i = 0; i < ARRAYSIZE(GLOBAL_ALLOW); i++)
-        if (g_global_dirs[i][0] && paths_match(exe, g_global_dirs[i], GLOBAL_ALLOW[i].exes))
+        if (g_global_dirs[i][0] && paths_match(exe, g_global_dirs[i], GLOBAL_ALLOW[i].exes) &&
+            (!GLOBAL_ALLOW[i].direct || !wcschr(exe + wcslen(g_global_dirs[i]) + 1, L'\\')))
             return TRUE;
     /* rules.ini entries: an exact exe path or a folder. */
     for (i = 0; i < (size_t)g_extra_global_count; i++)
@@ -418,4 +487,28 @@ BOOL rules_allowed(const rule *r, DWORD pid, const wchar_t *exe)
         if (paths_match(exe, r->allow[i], NULL))
             return g_sig_check ? g_sig_check(exe) : TRUE;
     return FALSE;
+}
+
+BOOL rules_proc_access_allowed(const rule *r, DWORD pid, const wchar_t *exe)
+{
+    size_t i;
+    if (rules_allowed(r, pid, exe))
+        return TRUE;
+    for (i = 0; exe && i < ARRAYSIZE(g_proc_access); i++)
+        if (g_proc_access[i][0] && paths_equal(exe, g_proc_access[i]))
+            return TRUE;
+    return FALSE;
+}
+
+BOOL rules_trusted_reader(const wchar_t *exe)
+{
+    size_t i;
+    BOOL placed;
+    if (!exe)
+        return FALSE;
+    /* A protected app's own exe (Discord, Steam...), or anything under Program Files. */
+    placed = rules_owner(exe) != NULL;
+    for (i = 0; !placed && i < ARRAYSIZE(g_reader_dirs); i++)
+        placed = g_reader_dirs[i][0] && paths_under_dir(exe, g_reader_dirs[i]);
+    return placed && (g_sig_check ? g_sig_check(exe) : TRUE);
 }

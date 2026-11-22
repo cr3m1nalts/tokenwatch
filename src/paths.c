@@ -141,6 +141,37 @@ BOOL paths_nt_to_dos(const wchar_t *nt, wchar_t *out, size_t cch)
     return FALSE;
 }
 
+/* Skips "<prefix><digits>" at the start of s; returns the rest, or NULL. */
+static const wchar_t *skip_numbered(const wchar_t *s, const wchar_t *prefix)
+{
+    size_t n = wcslen(prefix);
+    if (!prefix_ci(s, prefix, n) || !iswdigit(s[n]))
+        return NULL;
+    for (s += n; iswdigit(*s); s++)
+        ;
+    return s;
+}
+
+const wchar_t *paths_shadow_rest(const wchar_t *nt)
+{
+    const wchar_t *rest = skip_numbered(nt, L"\\Device\\HarddiskVolumeShadowCopy");
+    return rest && rest[0] == L'\\' && rest[1] ? rest : NULL;
+}
+
+BOOL paths_is_raw_device(const wchar_t *nt)
+{
+    const wchar_t *rest = skip_numbered(nt, L"\\Device\\HarddiskVolumeShadowCopy");
+    if (!rest)
+        rest = skip_numbered(nt, L"\\Device\\HarddiskVolume");
+    if (rest)
+        return *rest == L'\0';
+    rest = skip_numbered(nt, L"\\Device\\Harddisk");
+    if (!rest)
+        return FALSE;
+    rest = skip_numbered(rest, L"\\DR");
+    return rest && *rest == L'\0';
+}
+
 void paths_normalize(wchar_t *path)
 {
     size_t n;

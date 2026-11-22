@@ -49,9 +49,29 @@ int rules_decoy_count(void);
 /* Rule protecting path, or NULL. path must be a normalized DOS path. */
 const rule *rules_match(const wchar_t *path);
 
+/* Rule for a path inside a shadow copy, given without the volume ("\Users\..."). */
+const rule *rules_match_shadow(const wchar_t *rest);
+
+/* Rule whose allowed exe prefixes contain exe ("protected process"), or NULL. */
+const rule *rules_owner(const wchar_t *exe);
+
+/* Pseudo rule for raw volume/disk opens (no guide). */
+const rule *rules_raw_disk(void);
+
+/* Raw disk alerts are off unless rules.ini has [global] raw_disk=1. */
+BOOL rules_raw_disk_enabled(void);
+
 /* TRUE if the process may touch files of r: global allow list, or r's own allow prefixes
    with a valid signature (when a checker is set). exe may be NULL when unknown. */
 BOOL rules_allowed(const rule *r, DWORD pid, const wchar_t *exe);
+
+/* rules_allowed plus System32 processes that routinely open others (csrss, lsass,
+   services, svchost, taskmgr). For foreign access to protected processes only. */
+BOOL rules_proc_access_allowed(const rule *r, DWORD pid, const wchar_t *exe);
+
+/* TRUE if a pure memory read by exe needs no alert: a signed exe of a protected app, or a
+   signed exe under Program Files. Stealers usually run from AppData, Downloads or Temp. */
+BOOL rules_trusted_reader(const wchar_t *exe);
 
 /* Signature checker for per-rule allowed exes: their folders (Discord, Telegram) are
    user-writable. NULL (default) disables the check, e.g. in unit tests. */
