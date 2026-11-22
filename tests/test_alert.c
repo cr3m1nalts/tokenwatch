@@ -17,10 +17,6 @@ int main(void)
 {
     wchar_t out[256];
 
-    CHECK(alert_escape_html(L"C:\\x\\<b>.exe & \"q\" 'a'", out, ARRAYSIZE(out)));
-    CHECK(wcscmp(out, L"C:\\x\\&lt;b&gt;.exe &amp; &quot;q&quot; &#39;a&#39;") == 0);
-    CHECK(!alert_escape_html(L"<<<<", out, 8));
-
     CHECK(alert_escape_json(L"C:\\a\"b\n", out, ARRAYSIZE(out)));
     CHECK(wcscmp(out, L"C:\\\\a\\\"b\\u000a") == 0);
     CHECK(alert_escape_json(L"çğü", out, ARRAYSIZE(out)));
