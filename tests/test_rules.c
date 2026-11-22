@@ -1,0 +1,233 @@
+#include <stdio.h>
+#include <wchar.h>
+
+#include "../src/paths.h"
+#include "../src/rules.h"
+
+static int g_failed;
+
+#define CHECK(cond)                                                     \
+    do {                                                                \
+        if (!(cond)) {                                                  \
+            printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);      \
+            g_failed++;                                                 \
+        }                                                               \
+    } while (0)
+
+static const wchar_t *const BROWSER[] = { L"Cookies", L"Login Data", NULL };
+static const wchar_t *const EDGE_COOKIES = L"C:\\U\\Edge\\User Data\\Default\\Cookies";
+static const wchar_t *const EXE_X = L"C:\\Users\\Öykü\\app\\x.exe";
+static const wchar_t *const EXE_Y = L"C:\\Users\\Öykü\\app\\y.exe";
+
+static wchar_t g_ini[MAX_PATH];
+
+/* Empty table with edge (and optionally discord) rules and a fresh temp rules.ini. */
+static void setup(BOOL with_discord)
+{
+    wchar_t dir[MAX_PATH];
+    GetTempPathW(MAX_PATH, dir);
+    swprintf_s(g_ini, MAX_PATH, L"%lstw_rules_test_%lu.ini", dir, GetCurrentProcessId());
+    DeleteFileW(g_ini);
+    rules_clear();
+    rules_set_ini_path(g_ini);
+    rules_add(L"edge", L"C:\\U\\Edge\\User Data", BROWSER, L"C:\\PF\\Edge");
+    if (with_discord)
+        rules_add(L"discord", L"C:\\U\\discord\\leveldb", NULL, L"C:\\PF\\Discord");
+}
+
+/* Same rules, rebuilt from the file only. */
+static void reload(BOOL with_discord)
+{
+    rules_clear();
+    rules_add(L"edge", L"C:\\U\\Edge\\User Data", BROWSER, L"C:\\PF\\Edge");
+    if (with_discord)
+        rules_add(L"discord", L"C:\\U\\discord\\leveldb", NULL, L"C:\\PF\\Discord");
+    rules_load_ini(g_ini);
+}
+
+static const rule *find(const wchar_t *name)
+{
+    int i;
+    for (i = 0; i < rules_count(); i++)
+        if (wcscmp(rules_get(i)->name, name) == 0)
+            return rules_get(i);
+    return NULL;
+}
+
+static void test_allow_roundtrip(void)
+{
+    rules_user_allow ua[8];
+    const rule *r;
+
+    setup(FALSE);
+    r = find(L"edge");
+    CHECK(rules_allow_app(L"edge", EXE_X) == ERROR_SUCCESS);
+    CHECK(rules_allowed(r, 100, EXE_X));
+    CHECK(!rules_allowed(r, 100, EXE_Y));
+
+    reload(FALSE);
+    r = find(L"edge");
+    CHECK(rules_allowed(r, 100, EXE_X));
+    CHECK(rules_user_allows(ua, 8) == 1);
+    CHECK(wcscmp(ua[0].rule, L"edge") == 0);
+    CHECK(wcscmp(ua[0].path, EXE_X) == 0);
+    DeleteFileW(g_ini);
+}
+
+static void test_allow_only_that_app(void)
+{
+    setup(TRUE);
+    CHECK(rules_allow_app(L"edge", EXE_X) == ERROR_SUCCESS);
+    CHECK(rules_allowed(find(L"edge"), 100, EXE_X));
+    CHECK(!rules_allowed(find(L"discord"), 100, EXE_X));
+    CHECK(rules_allow_app(L"nope", EXE_X) == ERROR_NOT_FOUND);
+    DeleteFileW(g_ini);
+}
+
+static void test_allow_no_duplicate(void)
+{
+    rules_user_allow ua[8];
+    setup(FALSE);
+    CHECK(rules_allow_app(L"edge", EXE_X) == ERROR_SUCCESS);
+    CHECK(rules_allow_app(L"edge", EXE_X) == ERROR_SUCCESS);
+    CHECK(rules_user_allows(ua, 8) == 1);
+    CHECK(find(L"edge")->allow_count == 2);
+    DeleteFileW(g_ini);
+}
+
+static void test_unallow(void)
+{
+    rules_user_allow ua[8];
+    setup(FALSE);
+    CHECK(rules_allow_app(L"edge", EXE_X) == ERROR_SUCCESS);
+    CHECK(rules_unallow(L"edge", EXE_X) == ERROR_SUCCESS);
+    CHECK(!rules_allowed(find(L"edge"), 100, EXE_X));
+    reload(FALSE);
+    CHECK(!rules_allowed(find(L"edge"), 100, EXE_X));
+    CHECK(rules_user_allows(ua, 8) == 0);
+
+    /* global entry */
+    {
+        FILE *f;
+        CHECK(_wfopen_s(&f, g_ini, L"w") == 0 && f);
+        if (f) {
+            fwprintf(f, L"[global]\nallow=C:\\Tools\\a.exe;C:\\Tools\\b.exe\n");
+            fclose(f);
+        }
+    }
+    reload(FALSE);
+    CHECK(rules_allowed(find(L"edge"), 100, L"C:\\Tools\\a.exe"));
+    CHECK(rules_user_allows(ua, 8) == 2 && ua[0].rule[0] == 0);
+    CHECK(rules_unallow(NULL, L"C:\\Tools\\a.exe") == ERROR_SUCCESS);
+    CHECK(!rules_allowed(find(L"edge"), 100, L"C:\\Tools\\a.exe"));
+    CHECK(rules_allowed(find(L"edge"), 100, L"C:\\Tools\\b.exe"));
+    reload(FALSE);
+    CHECK(!rules_allowed(find(L"edge"), 100, L"C:\\Tools\\a.exe"));
+    CHECK(rules_user_allows(ua, 8) == 1);
+    DeleteFileW(g_ini);
+}
+
+static void test_ansi_file_rejects_non_ascii(void)
+{
+    char before[256], after[256];
+    size_t nb, na;
+    FILE *f;
+
+    setup(FALSE);
+    CHECK(_wfopen_s(&f, g_ini, L"wb") == 0 && f);
+    if (!f)
+        return;
+    fputs("[global]\nallow=C:\\Tools\n", f);
+    fclose(f);
+    CHECK(_wfopen_s(&f, g_ini, L"rb") == 0 && f);
+    if (!f)
+        return;
+    nb = fread(before, 1, sizeof(before), f);
+    fclose(f);
+
+    CHECK(rules_allow_app(L"edge", EXE_X) == ERROR_NO_UNICODE_TRANSLATION);
+    CHECK(rules_allow_app(L"edge", L"C:\\Tools\\ok.exe") == ERROR_SUCCESS);
+    CHECK(rules_unallow(L"edge", L"C:\\Tools\\ok.exe") == ERROR_SUCCESS);
+
+    CHECK(_wfopen_s(&f, g_ini, L"rb") == 0 && f);
+    if (!f)
+        return;
+    na = fread(after, 1, sizeof(after), f);
+    fclose(f);
+    /* the failed call changed nothing; the ASCII round trip leaves the entry-free section gone */
+    CHECK(nb > 0 && na > 0 && before[0] == '[' && after[0] == '[');
+    DeleteFileW(g_ini);
+
+    /* exact bytes after a rejected call on a fresh ANSI file */
+    CHECK(_wfopen_s(&f, g_ini, L"wb") == 0 && f);
+    if (!f)
+        return;
+    fputs("[global]\nallow=C:\\Tools\n", f);
+    fclose(f);
+    CHECK(rules_allow_app(L"edge", EXE_X) == ERROR_NO_UNICODE_TRANSLATION);
+    CHECK(_wfopen_s(&f, g_ini, L"rb") == 0 && f);
+    if (!f)
+        return;
+    na = fread(after, 1, sizeof(after), f);
+    fclose(f);
+    CHECK(na == nb && memcmp(before, after, nb) == 0);
+    DeleteFileW(g_ini);
+}
+
+static void test_disable_rule(void)
+{
+    const wchar_t *owner_exe = L"C:\\PF\\Edge\\msedge.exe";
+
+    setup(FALSE);
+    CHECK(rules_match(EDGE_COOKIES) != NULL);
+    CHECK(rules_owner(owner_exe) != NULL);
+    CHECK(rules_set_enabled(L"edge", FALSE) == ERROR_SUCCESS);
+    CHECK(rules_match(EDGE_COOKIES) == NULL);
+    CHECK(rules_owner(owner_exe) == NULL);
+    CHECK(find(L"edge")->disabled);
+
+    reload(FALSE);
+    CHECK(rules_match(EDGE_COOKIES) == NULL);
+    CHECK(rules_owner(owner_exe) == NULL);
+
+    CHECK(rules_set_enabled(L"edge", TRUE) == ERROR_SUCCESS);
+    CHECK(rules_match(EDGE_COOKIES) != NULL);
+    CHECK(rules_owner(owner_exe) != NULL);
+    reload(FALSE);
+    CHECK(rules_match(EDGE_COOKIES) != NULL);
+
+    CHECK(rules_set_enabled(L"no such rule", FALSE) == ERROR_NOT_FOUND);
+    CHECK(rules_builtin_count() > 0 && wcscmp(rules_builtin_name(0), L"chrome") == 0);
+    DeleteFileW(g_ini);
+}
+
+static void test_raw_disk_toggle(void)
+{
+    setup(FALSE);
+    CHECK(!rules_raw_disk_enabled());
+    CHECK(rules_set_raw_disk(TRUE) == ERROR_SUCCESS);
+    CHECK(rules_raw_disk_enabled());
+    reload(FALSE);
+    CHECK(rules_raw_disk_enabled());
+    CHECK(rules_set_raw_disk(FALSE) == ERROR_SUCCESS);
+    reload(FALSE);
+    CHECK(!rules_raw_disk_enabled());
+    DeleteFileW(g_ini);
+}
+
+int main(void)
+{
+    test_allow_roundtrip();
+    test_allow_only_that_app();
+    test_allow_no_duplicate();
+    test_unallow();
+    test_ansi_file_rejects_non_ascii();
+    test_disable_rule();
+    test_raw_disk_toggle();
+    if (g_failed) {
+        printf("%d check(s) failed\n", g_failed);
+        return 1;
+    }
+    printf("test_rules: all passed\n");
+    return 0;
+}

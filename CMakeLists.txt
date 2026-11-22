@@ -32,7 +32,7 @@ target_link_libraries(tokenwatch PRIVATE twcore advapi32 tdh wintrust)
 add_executable(fake_reader tools/fake_reader.c)
 
 enable_testing()
-foreach(t test_paths test_detect test_alert test_decoy)
+foreach(t test_paths test_detect test_alert test_decoy test_rules)
   add_executable(${t} tests/${t}.c)
   target_link_libraries(${t} PRIVATE twcore)
   add_test(NAME ${t} COMMAND ${t})
