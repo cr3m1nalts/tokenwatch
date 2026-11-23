@@ -25,7 +25,8 @@ BOOL theme_taskbar_dark(void);
 
 /* Dark title bar, Mica and rounded corners. Failures (Windows 10) are ignored. */
 void theme_apply_window(HWND top);
-/* DarkMode_Explorer (DarkMode_CFD for a ComboBox) when dark and supported, else Explorer. */
+/* DarkMode_Explorer (DarkMode_CFD for a ComboBox, DarkMode_ItemsView for a header) when dark
+   and supported, else Explorer. */
 void theme_apply_control(HWND ctl);
 
 enum { TW_FONT_BODY, TW_FONT_SMALL, TW_FONT_TITLE, TW_FONT_SECTION, TW_FONT_ICON, TW_FONT_COUNT };

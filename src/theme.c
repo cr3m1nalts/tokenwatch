@@ -184,8 +184,12 @@ void theme_apply_control(HWND ctl)
         SetWindowTheme(ctl, L"Explorer", NULL);
         return;
     }
-    if (GetClassNameW(ctl, cls, ARRAYSIZE(cls)) && CompareStringOrdinal(cls, -1, L"ComboBox", -1, TRUE) == CSTR_EQUAL)
+    if (!GetClassNameW(ctl, cls, ARRAYSIZE(cls)))
+        cls[0] = 0;
+    if (CompareStringOrdinal(cls, -1, L"ComboBox", -1, TRUE) == CSTR_EQUAL)
         SetWindowTheme(ctl, L"DarkMode_CFD", NULL);
+    else if (CompareStringOrdinal(cls, -1, L"SysHeader32", -1, TRUE) == CSTR_EQUAL)
+        SetWindowTheme(ctl, L"DarkMode_ItemsView", NULL); /* dark header with light text */
     else
         SetWindowTheme(ctl, L"DarkMode_Explorer", NULL);
 }
@@ -225,49 +229,63 @@ static BOOL family_exists(const wchar_t *face)
     return found;
 }
 
-/* First installed family of a, b; else Segoe UI. */
-static const wchar_t *pick_face(const wchar_t *a, const wchar_t *b)
+/* First installed family of faces[0..n-1]; else Segoe UI. Names longer than 31 characters
+   are matched as GDI lists them: truncated to LF_FACESIZE - 1 (family_exists truncates too). */
+static const wchar_t *pick_face(const wchar_t *const *faces, int n)
 {
-    if (family_exists(a))
-        return a;
-    if (b && family_exists(b))
-        return b;
+    int i;
+    for (i = 0; i < n; i++)
+        if (family_exists(faces[i]))
+            return faces[i];
     return L"Segoe UI";
 }
 
 static HFONT create_font(int role, UINT dpi)
 {
+    /* Semibold: the real semibold family first, then the regular family at weight 600. */
+    static const wchar_t *const text[] = { L"Segoe UI Variable Text" };
+    static const wchar_t *const title[] = { L"Segoe UI Variable Display Semibold", L"Segoe UI Variable Display",
+                                            L"Segoe UI Semibold" };
+    static const wchar_t *const section[] = { L"Segoe UI Variable Text Semibold", L"Segoe UI Variable Text",
+                                              L"Segoe UI Semibold" };
+    static const wchar_t *const icon[] = { L"Segoe Fluent Icons", L"Segoe MDL2 Assets" };
+    LOGFONTW lf;
     const wchar_t *face;
     int px, weight = FW_NORMAL;
     switch (role) {
     case TW_FONT_BODY:
-        face = pick_face(L"Segoe UI Variable Text", NULL);
+        face = pick_face(text, ARRAYSIZE(text));
         px = 14;
         break;
     case TW_FONT_SMALL:
-        face = pick_face(L"Segoe UI Variable Text", NULL);
+        face = pick_face(text, ARRAYSIZE(text));
         px = 12;
         break;
     case TW_FONT_TITLE:
-        face = pick_face(L"Segoe UI Variable Display", NULL);
+        face = pick_face(title, ARRAYSIZE(title));
         px = 28;
         weight = FW_SEMIBOLD;
         break;
     case TW_FONT_SECTION:
-        face = pick_face(L"Segoe UI Variable Text", NULL);
+        face = pick_face(section, ARRAYSIZE(section));
         px = 14;
         weight = FW_SEMIBOLD;
         break;
     case TW_FONT_ICON:
-        face = pick_face(L"Segoe Fluent Icons", L"Segoe MDL2 Assets");
+        face = pick_face(icon, ARRAYSIZE(icon));
         px = 16;
         break;
     default:
         return NULL;
     }
-    return CreateFontW(-MulDiv(px, (int)dpi, 96), 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                       OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE,
-                       face);
+    ZeroMemory(&lf, sizeof(lf));
+    lf.lfHeight = -MulDiv(px, (int)dpi, 96);
+    lf.lfWeight = weight; /* the semibold families are registered at 600 too: no synthesis */
+    lf.lfCharSet = DEFAULT_CHARSET;
+    lf.lfQuality = CLEARTYPE_QUALITY;
+    lf.lfPitchAndFamily = DEFAULT_PITCH | FF_DONTCARE;
+    lstrcpynW(lf.lfFaceName, face, LF_FACESIZE);
+    return CreateFontIndirectW(&lf);
 }
 
 HFONT theme_font(int role, UINT dpi)
@@ -316,20 +334,25 @@ void theme_fonts_reset(void)
 enum { PAINT_NONE, PAINT_D2D, PAINT_GDI };
 static int g_mode;
 static HDC g_dc;
+static HWND g_paint_wnd; /* window of the painted DC (NULL for a memory DC) */
 
 BOOL theme_paint_begin(HDC dc, const RECT *rc)
 {
     g_dc = dc;
+    g_paint_wnd = WindowFromDC(dc);
     g_mode = tw_d2d_begin(dc, rc) ? PAINT_D2D : PAINT_GDI;
     return g_mode == PAINT_D2D;
 }
 
 void theme_paint_end(void)
 {
-    if (g_mode == PAINT_D2D)
-        tw_d2d_end(); /* a lost target is recreated on the next begin */
+    /* A lost target is recreated on the next begin; this frame's shapes are lost, so the
+       window is painted again. */
+    if (g_mode == PAINT_D2D && tw_d2d_end() && g_paint_wnd)
+        InvalidateRect(g_paint_wnd, NULL, FALSE);
     g_mode = PAINT_NONE;
     g_dc = NULL;
+    g_paint_wnd = NULL;
 }
 
 void theme_shutdown(void)

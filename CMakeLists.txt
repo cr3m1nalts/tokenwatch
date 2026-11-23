@@ -11,6 +11,11 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_compile_definitions(UNICODE _UNICODE WIN32_LEAN_AND_MEAN)
 add_compile_options(/W4 /WX /utf-8)
+# d2d.cpp is the only C++ file: no C++ exceptions or RTTI (no C++ runtime beyond vcruntime).
+# The defaults are removed so the per-file /EHs-c- /GR- do not trigger D9025 override warnings.
+string(REPLACE "/EHsc" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
+string(REPLACE "/GR" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
+set_source_files_properties(src/d2d.cpp PROPERTIES COMPILE_OPTIONS "/EHs-c-;/GR-")
 
 # ETW-independent logic, shared by the tool and the unit tests.
 add_library(twcore STATIC
