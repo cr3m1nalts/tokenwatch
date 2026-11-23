@@ -183,8 +183,34 @@ static void test_global_system32_depth(void)
     CHECK(!rules_allowed(r, 100, planted));
 }
 
+/* Attacker-chosen exe and folder names must not fake lines or reorder text on screen. */
+static void test_display(void)
+{
+    wchar_t out[64];
+
+    paths_display(out, ARRAYSIZE(out), L"C:\\Users\\Öykü\\a b.exe");
+    CHECK(wcscmp(out, L"C:\\Users\\Öykü\\a b.exe") == 0);
+
+    paths_display(out, ARRAYSIZE(out), L"x\r\nİmza: imza geçerli\t\x7f");
+    CHECK(wcscmp(out, L"x\xFFFD\xFFFDİmza: imza geçerli\xFFFD\xFFFD") == 0);
+
+    /* U+202E "abc" -> visually "cba"; every embedding/override/isolate control goes. */
+    paths_display(out, ARRAYSIZE(out), L"\x202A\x202B\x202C\x202D\x202E" L"exe.txt\x2066\x2067\x2068\x2069");
+    CHECK(wcscmp(out, L"\xFFFD\xFFFD\xFFFD\xFFFD\xFFFD" L"exe.txt\xFFFD\xFFFD\xFFFD\xFFFD") == 0);
+    /* Neighbours stay. */
+    paths_display(out, ARRAYSIZE(out), L"\x2029\x202F\x2065\x206A");
+    CHECK(wcscmp(out, L"\x2029\x202F\x2065\x206A") == 0);
+
+    /* Too long: truncated, still terminated, no crash. */
+    paths_display(out, 4, L"abcdef");
+    CHECK(wcscmp(out, L"abc") == 0);
+    paths_display(out, 1, L"abc");
+    CHECK(out[0] == 0);
+}
+
 int main(void)
 {
+    test_display();
     test_global_system32_depth();
     test_nt_to_dos();
     test_shadow_raw();

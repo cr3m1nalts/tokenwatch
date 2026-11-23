@@ -137,6 +137,16 @@ static const wchar_t *base_name(const wchar_t *path)
     return p ? p + 1 : path;
 }
 
+/* Exe, file and folder names are chosen by whoever made them (possibly the stealer), as is
+   everything read back from events.jsonl: every such text goes through paths_display
+   before it reaches the screen. The original stays as it is for comparing and storing. */
+static void set_cell(HWND list, int row, int col, const wchar_t *text)
+{
+    wchar_t d[MAX_PATH * 2];
+    paths_display(d, ARRAYSIZE(d), text);
+    ListView_SetItemText(list, row, col, d);
+}
+
 /* Appends s to buf (capacity cap), turning lone \n into \r\n. Truncates silently. */
 static void append_text(wchar_t *buf, size_t cap, const wchar_t *s)
 {
@@ -206,23 +216,25 @@ static BOOL allow_blocked(const alert_rec *a)
 static BOOL append_detail(wchar_t *text, size_t cap, const wchar_t *exe, DWORD pid, const wchar_t *file,
                           BOOL check_sig)
 {
-    wchar_t line[MAX_PATH * 3];
+    wchar_t line[MAX_PATH * 3], exe_d[MAX_PATH], file_d[MAX_PATH * 2];
     BOOL unsigned_exe = FALSE;
 
+    paths_display(exe_d, ARRAYSIZE(exe_d), exe);
+    paths_display(file_d, ARRAYSIZE(file_d), file);
     if (!exe[0]) {
         append_text(text, cap, L"Program: bilinmiyor\r\n");
     } else {
         unsigned_exe = check_sig && !exe_signed(exe);
         if (check_sig) {
-            if (paths_format(line, ARRAYSIZE(line), L"Program: %ls\r\nPID: %lu\r\nİmza: %ls\r\n", exe,
+            if (paths_format(line, ARRAYSIZE(line), L"Program: %ls\r\nPID: %lu\r\nİmza: %ls\r\n", exe_d,
                              (unsigned long)pid, unsigned_exe ? L"imzasız" : L"imza geçerli"))
                 append_text(text, cap, line);
-        } else if (paths_format(line, ARRAYSIZE(line), L"Program: %ls\r\nPID: %lu\r\n", exe,
+        } else if (paths_format(line, ARRAYSIZE(line), L"Program: %ls\r\nPID: %lu\r\n", exe_d,
                                 (unsigned long)pid)) {
             append_text(text, cap, line);
         }
     }
-    if (file[0] && paths_format(line, ARRAYSIZE(line), L"Dosya/hedef: %ls\r\n", file))
+    if (file[0] && paths_format(line, ARRAYSIZE(line), L"Dosya/hedef: %ls\r\n", file_d))
         append_text(text, cap, line);
     return unsigned_exe;
 }
@@ -309,7 +321,7 @@ static void refresh_alerts(const alert_rec *keep)
         SendMessageW(list, LVM_INSERTITEMW, 0, (LPARAM)&it);
         ListView_SetItemText(list, i, 1, (LPWSTR)severity_name(a->sev));
         ListView_SetItemText(list, i, 2, what);
-        ListView_SetItemText(list, i, 3, (LPWSTR)base_name(a->exe));
+        set_cell(list, i, 3, base_name(a->exe));
     }
     SendMessageW(list, WM_SETREDRAW, TRUE, 0);
     g_refreshing = FALSE;
@@ -531,12 +543,14 @@ static void refresh_rules(void)
     g_allow_n = rules_user_allows(g_allow, RULES_ALLOW_MAX);
     for (i = 0; i < g_allow_n; i++) {
         LVITEMW it;
+        wchar_t path_d[MAX_PATH];
+        paths_display(path_d, ARRAYSIZE(path_d), g_allow[i].path); /* g_allow keeps the original */
         ZeroMemory(&it, sizeof(it));
         it.mask = LVIF_TEXT;
         it.iItem = i;
-        it.pszText = g_allow[i].path;
+        it.pszText = path_d;
         SendMessageW(al, LVM_INSERTITEMW, 0, (LPARAM)&it);
-        ListView_SetItemText(al, i, 1, g_allow[i].rule[0] ? g_allow[i].rule : L"tümü");
+        set_cell(al, i, 1, g_allow[i].rule[0] ? g_allow[i].rule : L"tümü");
     }
     SendMessageW(al, WM_SETREDRAW, TRUE, 0);
 
@@ -742,11 +756,11 @@ static void refresh_history(BOOL reload)
         it.pszText = t;
         it.lParam = (LPARAM)i;
         SendMessageW(list, LVM_INSERTITEMW, 0, (LPARAM)&it);
-        ListView_SetItemText(list, row, 1, (LPWSTR)e->sev);
-        ListView_SetItemText(list, row, 2, (LPWSTR)e->action);
-        ListView_SetItemText(list, row, 3, (LPWSTR)base_name(e->exe));
-        ListView_SetItemText(list, row, 4, (LPWSTR)e->rule);
-        ListView_SetItemText(list, row, 5, (LPWSTR)e->file);
+        set_cell(list, row, 1, e->sev);
+        set_cell(list, row, 2, e->action);
+        set_cell(list, row, 3, base_name(e->exe));
+        set_cell(list, row, 4, e->rule);
+        set_cell(list, row, 5, e->file);
         row++;
     }
     SendMessageW(list, WM_SETREDRAW, TRUE, 0);
@@ -759,7 +773,7 @@ static void show_history_detail(void)
     int row = list ? ListView_GetNextItem(list, -1, LVNI_SELECTED) : -1;
     LVITEMW it;
     const history_entry *e;
-    wchar_t line[MAX_PATH * 3];
+    wchar_t line[MAX_PATH * 3], sev[16], action[64], rule[64];
 
     if (row < 0)
         return;
@@ -769,8 +783,11 @@ static void show_history_detail(void)
     if (!SendMessageW(list, LVM_GETITEMW, 0, (LPARAM)&it) || it.lParam < 0 || it.lParam >= g_hist_n)
         return;
     e = &g_hist[it.lParam];
+    paths_display(sev, ARRAYSIZE(sev), e->sev);
+    paths_display(action, ARRAYSIZE(action), e->action);
+    paths_display(rule, ARRAYSIZE(rule), e->rule);
     text[0] = 0;
-    if (paths_format(line, ARRAYSIZE(line), L"%ls: %ls\r\nKural: %ls\r\n", e->sev, e->action, e->rule))
+    if (paths_format(line, ARRAYSIZE(line), L"%ls: %ls\r\nKural: %ls\r\n", sev, action, rule))
         append_text(text, ARRAYSIZE(text), line);
     append_detail(text, ARRAYSIZE(text), e->exe, e->pid, e->file, FALSE); /* past event: no signature of today's binary */
     MessageBoxW(g_main, text, L"Olay ayrıntısı", MB_OK | MB_ICONINFORMATION);

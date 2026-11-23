@@ -213,14 +213,16 @@ static void update_tip(void)
 
 static void show_balloon(const alert_rec *a)
 {
+    wchar_t name[MAX_PATH];
     if (!g_tray)
         return;
+    paths_display(name, ARRAYSIZE(name), base_name(a->exe)); /* attacker-chosen file name */
     g_nid.uFlags = NIF_INFO;
     g_nid.dwInfoFlags = NIIF_WARNING;
     wcscpy_s(g_nid.szInfoTitle, ARRAYSIZE(g_nid.szInfoTitle), L"TokenWatch — şüpheli erişim");
     /* Truncation is fine for the balloon text. */
     paths_format(g_nid.szInfo, ARRAYSIZE(g_nid.szInfo), L"%ls, %ls verisini %ls. Ayrıntılar için tıklayın.",
-               a->exe[0] ? base_name(a->exe) : L"Bilinmeyen süreç", a->rule->name, a->action);
+               a->exe[0] ? name : L"Bilinmeyen süreç", a->rule->name, a->action);
     Shell_NotifyIconW(NIM_MODIFY, &g_nid);
 }
 
