@@ -15,18 +15,37 @@ if ($base -eq [IO.Path]::GetPathRoot($base).TrimEnd('\') -or $protected -contain
     exit 1
 }
 $marker = '.tw-uitest-marker'
+$twDir = "$env:ProgramData\TokenWatch"
+$ini = "$twDir\rules.ini"
+$jsonl = "$twDir\events.jsonl"
+# The real rules.ini is kept on DISK (bak = its bytes, none = it did not exist), so it can be
+# restored even if the console window is closed and no finally block runs.
+$bak = "$twDir\rules.ini.uitest-bak"
+$none = "$twDir\rules.ini.uitest-none"
+function Restore-Ini {
+    if (Test-Path -LiteralPath $bak) {
+        [IO.File]::WriteAllBytes($ini, [IO.File]::ReadAllBytes($bak))
+        Remove-Item -LiteralPath $bak -Force
+    } elseif (Test-Path -LiteralPath $none) {
+        if (Test-Path -LiteralPath $ini) { Remove-Item -LiteralPath $ini -Force }
+        Remove-Item -LiteralPath $none -Force
+    }
+}
+try {
+    if (-not (Test-Path -LiteralPath $twDir)) { New-Item -ItemType Directory -Path $twDir -ErrorAction Stop | Out-Null }
+    Restore-Ini # left over from an interrupted earlier run
+    if (Test-Path -LiteralPath $ini) { [IO.File]::WriteAllBytes($bak, [IO.File]::ReadAllBytes($ini)) }
+    else { Set-Content -LiteralPath $none -Value 'yok' -ErrorAction Stop }
+} catch {
+    Write-Host "rules.ini yedeklenemedi veya eski yedek geri yuklenemedi, test baslatilmadi: $_" -ForegroundColor Red
+    exit 1
+}
 $Work = Join-Path $base ('tw-uitest-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Path $Work -ErrorAction Stop | Out-Null
 Set-Content -LiteralPath (Join-Path $Work $marker) -Value 'tokenwatch uitest' -ErrorAction Stop
 $res = "$Work\results.txt"
-$twDir = "$env:ProgramData\TokenWatch"
-$ini = "$twDir\rules.ini"
-$jsonl = "$twDir\events.jsonl"
-# The user's real rules.ini is restored byte for byte in the finally block below.
-$iniBackup = if (Test-Path -LiteralPath $ini) { [IO.File]::ReadAllBytes($ini) } else { $null }
 $p = $null
 try {
-if (-not (Test-Path -LiteralPath $twDir)) { New-Item -ItemType Directory -Path $twDir | Out-Null }
 Write-Host "Calisma klasoru: $Work" -ForegroundColor DarkGray
 
 function Ask($id, $q) {
@@ -174,15 +193,15 @@ Read-Host "Enter"
 } finally {
     # Runs on normal end, Ctrl+C, exception and early exit.
     if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; $p.WaitForExit(5000) | Out-Null }
-    try {
-        if ($null -ne $iniBackup) { [IO.File]::WriteAllBytes($ini, $iniBackup) }
-        elseif (Test-Path -LiteralPath $ini) { Remove-Item -LiteralPath $ini -Force }
-        Write-Host 'rules.ini eski haline getirildi.' -ForegroundColor DarkGray
-    } catch { Write-Host "UYARI: rules.ini geri yuklenemedi: $ini ($_)" -ForegroundColor Red }
+    try { Restore-Ini; Write-Host 'rules.ini eski haline getirildi.' -ForegroundColor DarkGray }
+    catch { Write-Host "UYARI: rules.ini geri yuklenemedi, yedek duruyor: $bak ($_)" -ForegroundColor Red }
     # Delete only the folder this run created, and only if its marker is still there.
     if ((Split-Path -Leaf $Work) -like 'tw-uitest-*' -and (Test-Path -LiteralPath (Join-Path $Work $marker))) {
         Copy-Item -LiteralPath $res -Destination "$base\$(Split-Path -Leaf $Work).results.txt" -ErrorAction SilentlyContinue
-        Remove-Item -LiteralPath $Work -Recurse -Force -ErrorAction SilentlyContinue
+        # An elevated recursive delete could follow a planted junction/symlink: leave such a folder alone.
+        if (Get-ChildItem -LiteralPath $Work -Recurse -Force -Attributes ReparsePoint -ErrorAction SilentlyContinue) {
+            Write-Host "UYARI: $Work icinde baglanti noktasi (junction/symlink) var, klasor silinmedi." -ForegroundColor Red
+        } else { Remove-Item -LiteralPath $Work -Recurse -Force -ErrorAction SilentlyContinue }
         Write-Host "Sonuclar: $base\$(Split-Path -Leaf $Work).results.txt" -ForegroundColor DarkGray
     }
 }
