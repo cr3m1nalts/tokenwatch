@@ -287,8 +287,87 @@ static void test_allow_rejects_bad_path(void)
     DeleteFileW(g_ini);
 }
 
+static void write_ini(const wchar_t *text)
+{
+    FILE *f;
+    CHECK(_wfopen_s(&f, g_ini, L"w") == 0 && f);
+    if (f) {
+        fputws(text, f);
+        fclose(f);
+    }
+}
+
+/* [allow X] for a rule that is not loaded (app not installed) is listed in the window,
+   so Kaldır must remove it from the file. */
+static void test_unallow_unloaded_rule(void)
+{
+    rules_user_allow ua[8];
+    setup(FALSE);
+    write_ini(L"[allow ghost]\nallow=C:\\Tools\\g.exe\n");
+    reload(FALSE);
+    CHECK(rules_user_allows(ua, 8) == 1);
+    CHECK(rules_unallow(L"ghost", L"C:\\Tools\\other.exe") == ERROR_NOT_FOUND);
+    CHECK(rules_user_allows(ua, 8) == 1);
+    CHECK(rules_unallow(L"ghost", L"C:\\Tools\\g.exe") == ERROR_SUCCESS);
+    CHECK(rules_user_allows(ua, 8) == 0);
+    DeleteFileW(g_ini);
+}
+
+/* A path listed twice in the file: removing it removes every copy, in file and memory. */
+static void test_unallow_duplicates(void)
+{
+    rules_user_allow ua[8];
+    setup(FALSE);
+    write_ini(L"[allow edge]\nallow=C:\\Tools\\x.exe;C:\\Tools\\y.exe;c:\\tools\\x.exe\n");
+    reload(FALSE);
+    CHECK(rules_allowed(find(L"edge"), 100, L"C:\\Tools\\x.exe"));
+    CHECK(rules_unallow(L"edge", L"C:\\Tools\\x.exe") == ERROR_SUCCESS);
+    CHECK(!rules_allowed(find(L"edge"), 100, L"C:\\Tools\\x.exe"));
+    CHECK(rules_allowed(find(L"edge"), 100, L"C:\\Tools\\y.exe"));
+    CHECK(rules_user_allows(ua, 8) == 1 && wcscmp(ua[0].path, L"C:\\Tools\\y.exe") == 0);
+    reload(FALSE);
+    CHECK(!rules_allowed(find(L"edge"), 100, L"C:\\Tools\\x.exe"));
+    DeleteFileW(g_ini);
+}
+
+/* A list longer than list_edit can hold must not be rewritten (entries would be lost). */
+static void test_long_list_not_truncated(void)
+{
+    static wchar_t text[8192];
+    wchar_t got[8192], item[32];
+    int i;
+
+    setup(FALSE);
+    swprintf_s(text, ARRAYSIZE(text), L"[rule-off]\nnames=");
+    for (i = 0; i < 130; i++) {
+        swprintf_s(item, ARRAYSIZE(item), L"%lsn%d", i ? L";" : L"", i);
+        wcscat_s(text, ARRAYSIZE(text), item);
+    }
+    wcscat_s(text, ARRAYSIZE(text), L"\n[allow edge]\nallow=");
+    for (i = 0; i < 130; i++) {
+        swprintf_s(item, ARRAYSIZE(item), L"%lsC:\\T\\e%d.exe", i ? L";" : L"", i);
+        wcscat_s(text, ARRAYSIZE(text), item);
+    }
+    wcscat_s(text, ARRAYSIZE(text), L"\n");
+    write_ini(text);
+
+    CHECK(rules_set_enabled(L"edge", FALSE) != ERROR_SUCCESS);
+    GetPrivateProfileStringW(L"rule-off", L"names", L"", got, ARRAYSIZE(got), g_ini);
+    CHECK(wcsstr(got, L";n129") != NULL);
+    CHECK(wcsstr(got, L"edge") == NULL);
+
+    CHECK(rules_unallow(L"edge", L"C:\\T\\e0.exe") != ERROR_SUCCESS);
+    GetPrivateProfileStringW(L"allow edge", L"allow", L"", got, ARRAYSIZE(got), g_ini);
+    CHECK(wcsncmp(got, L"C:\\T\\e0.exe;", 11) == 0);
+    CHECK(wcsstr(got, L"e129.exe") != NULL);
+    DeleteFileW(g_ini);
+}
+
 int main(void)
 {
+    test_unallow_unloaded_rule();
+    test_unallow_duplicates();
+    test_long_list_not_truncated();
     test_allow_roundtrip();
     test_allow_only_that_app();
     test_allow_no_duplicate();

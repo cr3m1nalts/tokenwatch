@@ -664,15 +664,16 @@ static BOOL same_entry(const wchar_t *a, const wchar_t *b)
     return paths_equal(na, nb);
 }
 
-/* Adds item to / removes it from the ';' list section/key in rules.ini. Caller holds the
-   exclusive lock. Nothing is written when the list would not change; *changed (optional)
-   tells whether it did. */
+/* Adds item to / removes every copy of it from the ';' list section/key in rules.ini.
+   Caller holds the exclusive lock. Nothing is written when the list would not change;
+   *changed (optional) tells whether it did. A list too long to be read back whole is never
+   rewritten (ERROR_BUFFER_OVERFLOW): that would drop its tail. */
 static DWORD list_edit(const wchar_t *section, const wchar_t *key, const wchar_t *item, BOOL add,
                        BOOL *changed)
 {
     wchar_t buf[LIST_CCH], joined[LIST_CCH];
-    wchar_t *parts[MAX_LIST_PARTS];
-    int i, n, at = -1;
+    wchar_t *parts[MAX_LIST_PARTS + 1];
+    int i, k, n, found = 0;
     size_t len = 0;
     DWORD e;
 
@@ -684,18 +685,25 @@ static DWORD list_edit(const wchar_t *section, const wchar_t *key, const wchar_t
     if (e != ERROR_SUCCESS)
         return e;
     if (GetPrivateProfileStringW(section, key, L"", buf, LIST_CCH, g_ini) >= LIST_CCH - 1)
-        return ERROR_INSUFFICIENT_BUFFER;
-    n = split_list(buf, parts, MAX_LIST_PARTS - 1);
-    for (i = 0; i < n; i++)
+        return ERROR_BUFFER_OVERFLOW;
+    n = split_list(buf, parts, MAX_LIST_PARTS + 1);
+    if (n > MAX_LIST_PARTS)
+        return ERROR_BUFFER_OVERFLOW;
+    for (i = k = 0; i < n; i++) {
         if (same_entry(parts[i], item))
-            at = i;
-    if (add ? at >= 0 : at < 0)
+            found++;
+        else
+            parts[k++] = parts[i];
+    }
+    if (add ? found > 0 : found == 0)
         return ERROR_SUCCESS;
-    if (add)
+    if (add) {
+        if (n >= MAX_LIST_PARTS)
+            return ERROR_INSUFFICIENT_BUFFER;
         parts[n++] = (wchar_t *)item;
-    else
-        for (n--; at < n; at++)
-            parts[at] = parts[at + 1];
+    } else {
+        n = k;
+    }
     joined[0] = L'\0';
     for (i = 0; i < n; i++) {
         size_t l = wcslen(parts[i]);
@@ -769,13 +777,11 @@ DWORD rules_unallow(const wchar_t *rule_name, const wchar_t *exe)
 
     AcquireSRWLockExclusive(&g_lock);
     if (rule_name) {
+        /* No loaded rule for an [allow X] whose app is not installed: the entry still goes
+           from the file, there is just nothing in memory. */
         r = find_rule(rule_name);
-        if (!r) {
-            ReleaseSRWLockExclusive(&g_lock);
-            return ERROR_NOT_FOUND;
-        }
-        list = r->allow;
-        count = &r->allow_count;
+        list = r ? r->allow : NULL;
+        count = r ? &r->allow_count : NULL;
     } else {
         list = g_extra_global;
         count = &g_extra_global_count;
@@ -783,14 +789,16 @@ DWORD rules_unallow(const wchar_t *rule_name, const wchar_t *exe)
     e = list_edit(rule_name ? section : L"global", L"allow", path, FALSE, &removed);
     if (e == ERROR_SUCCESS && !removed)
         e = ERROR_NOT_FOUND; /* not a rules.ini entry (e.g. built-in dir): memory stays */
-    if (e == ERROR_SUCCESS)
-        for (i = 0; i < *count; i++)
-            if (same_entry(list[i], path)) { /* path may still hold %VAR% */
-                for (; i + 1 < *count; i++)
-                    wmemcpy(list[i], list[i + 1], MAX_PATH);
-                (*count)--;
-                break;
+    if (e == ERROR_SUCCESS && list) {
+        int k = 0;
+        for (i = 0; i < *count; i++) /* every copy; path may still hold %VAR% */
+            if (!same_entry(list[i], path)) {
+                if (k != i)
+                    wmemcpy(list[k], list[i], MAX_PATH);
+                k++;
             }
+        *count = k;
+    }
     ReleaseSRWLockExclusive(&g_lock);
     return e;
 }

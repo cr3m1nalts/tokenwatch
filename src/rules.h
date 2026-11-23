@@ -93,6 +93,7 @@ void rules_set_self_pid(DWORD pid);
    exclusive one, so the ETW thread may keep reading. Writers also update rules.ini.
    Return ERROR_SUCCESS or: ERROR_NOT_FOUND (no such rule), ERROR_NO_UNICODE_TRANSLATION
    (rules.ini is ANSI and the value is not ASCII), ERROR_INSUFFICIENT_BUFFER (list full),
+   ERROR_BUFFER_OVERFLOW (a rules.ini list too long to rewrite safely; edit it by hand),
    otherwise GetLastError() of the failed write. */
 
 /* rules.ini location. rules_init sets it; rules_clear keeps it. */
@@ -101,7 +102,9 @@ void rules_set_ini_path(const wchar_t *path);
 /* Lets exe (exact path or folder) touch the files of rule_name: [allow <rule_name>] allow=. */
 DWORD rules_allow_app(const wchar_t *rule_name, const wchar_t *exe);
 
-/* Removes such an entry from rules.ini and memory. rule_name NULL = [global] allow=. */
+/* Removes every copy of such an entry from rules.ini and memory. rule_name NULL = [global]
+   allow=. Works for an [allow X] whose rule is not loaded (file only). ERROR_NOT_FOUND when
+   rules.ini has no such entry. */
 DWORD rules_unallow(const wchar_t *rule_name, const wchar_t *exe);
 
 /* rules.ini allow entries, as written. rule[0] == 0: global. Returns the count. */

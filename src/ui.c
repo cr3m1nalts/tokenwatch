@@ -341,6 +341,8 @@ static void error_box(HWND owner, DWORD err)
         text = L"Kural bulunamadı.";
     else if (err == ERROR_INSUFFICIENT_BUFFER)
         text = L"Bu kural için izin listesi dolu.";
+    else if (err == ERROR_BUFFER_OVERFLOW)
+        text = L"rules.ini'deki liste çok uzun; dosyayı elle düzenleyin.";
     else if (err == ERROR_INVALID_PARAMETER)
         text = L"Geçersiz yol: tam bir dosya yolu olmalı ve % işareti içermemeli.";
     else if (!paths_format(m, ARRAYSIZE(m), L"rules.ini yazılamadı (hata %lu).", (unsigned long)err))
