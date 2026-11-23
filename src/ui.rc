@@ -34,7 +34,7 @@ FONT 9, "Segoe UI"
 BEGIN
     LTEXT   "", IDC_ABOUT_VERSION, 8, 8, 284, 10
     LTEXT   "TokenWatch, tarayıcı ve uygulama kimlik bilgisi dosyalarına yetkisiz erişimi izleyen yerel bir güvenlik aracıdır.", IDC_ABOUT_DESC, 8, 22, 284, 22
-    LTEXT   "Tamamen yerel çalışır: ağ kodu, sunucu ve telemetri yoktur. Kayıtlar yalnızca %ProgramData%\TokenWatch klasöründe tutulur.", -1, 8, 48, 284, 22
+    LTEXT   "Tamamen yerel çalışır: ağ kodu, sunucu ve telemetri yoktur. Kayıtlar yalnızca %ProgramData%\\TokenWatch klasöründe tutulur.", -1, 8, 48, 284, 22
     LTEXT   "", IDC_ABOUT_STATUS, 8, 76, 284, 44
     EDITTEXT IDC_ABOUT_SOURCE, 8, 126, 284, 34, ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_TABSTOP
 END
