@@ -376,7 +376,7 @@ static INT_PTR CALLBACK confirm_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
     return FALSE;
 }
 
-static void error_box(HWND owner, DWORD err)
+static void error_box(HWND owner, const wchar_t *title, DWORD err)
 {
     wchar_t m[256];
     const wchar_t *text = m;
@@ -393,7 +393,7 @@ static void error_box(HWND owner, DWORD err)
         text = L"Geçersiz yol: tam bir dosya yolu olmalı ve % işareti içermemeli.";
     else if (!paths_format(m, ARRAYSIZE(m), L"rules.ini yazılamadı (hata %lu).", (unsigned long)err))
         text = L"rules.ini yazılamadı.";
-    MessageBoxW(owner, text, L"İzin verilemedi", MB_OK | MB_ICONERROR);
+    MessageBoxW(owner, text, title, MB_OK | MB_ICONERROR);
 }
 
 static void on_allow(void)
@@ -413,7 +413,7 @@ static void on_allow(void)
     if (r == IDOK) {
         err = rules_allow_app(a.rule->name, a.exe);
         if (err != ERROR_SUCCESS) {
-            error_box(g_main, err);
+            error_box(g_main, L"İzin verilemedi", err);
         } else {
             i = find_unread(&a); /* indices shift if alerts arrived meanwhile */
             if (i >= 0)
@@ -593,7 +593,7 @@ static void on_remove_allow(void)
         return;
     err = rules_unallow(g_allow[i].rule[0] ? g_allow[i].rule : NULL, g_allow[i].path);
     if (err != ERROR_SUCCESS)
-        error_box(g_main, err);
+        error_box(g_main, L"İzin kaldırılamadı", err);
     refresh_rules();
 }
 
@@ -615,7 +615,7 @@ static void on_rule_toggled(HWND list, const NMLISTVIEW *nm)
     ListView_GetItemText(list, nm->iItem, 0, name, ARRAYSIZE(name));
     err = rules_set_enabled(name, newi == 2);
     if (err != ERROR_SUCCESS) {
-        error_box(g_main, err);
+        error_box(g_main, L"Ayar kaydedilemedi", err);
         PostMessageW(g_child[TAB_RULES], WM_RULES_REFRESH, 0, 0); /* not inside the notification */
     }
 }
@@ -683,7 +683,7 @@ static INT_PTR CALLBACK rules_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         if (LOWORD(wp) == IDC_RULES_RAWDISK && HIWORD(wp) == BN_CLICKED) {
             DWORD err = rules_set_raw_disk(IsDlgButtonChecked(dlg, IDC_RULES_RAWDISK) == BST_CHECKED);
             if (err != ERROR_SUCCESS) {
-                error_box(g_main, err);
+                error_box(g_main, L"Ayar kaydedilemedi", err);
                 refresh_rules();
             }
             return TRUE;

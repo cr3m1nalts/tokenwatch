@@ -8,7 +8,7 @@
 #define RULE_MAX_ALLOW 8
 #define RULE_MAX_LEAVES 16
 
-/* Response steps shown after a high severity alert (guide page and console). */
+/* Response steps shown after a high severity alert (window detail pane and console). */
 typedef struct {
     const wchar_t *title;
     const wchar_t *text;
