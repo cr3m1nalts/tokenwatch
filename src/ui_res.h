@@ -29,4 +29,10 @@
 #define IDC_HIST_WEEK    421
 #define IDC_HIST_LIST    422
 
+#define IDC_RULES_ALLOW_LABEL 430
+#define IDC_RULES_ALLOW_LIST  431
+#define IDC_RULES_REMOVE      432
+#define IDC_RULES_LIST        433
+#define IDC_RULES_RAWDISK     434
+
 #endif
