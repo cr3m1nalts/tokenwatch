@@ -235,6 +235,37 @@ static void test_unallow_expands_env(void)
     DeleteFileW(g_ini);
 }
 
+static void test_unallow_raw_env_form(void)
+{
+    rules_user_allow ua[8];
+    FILE *f;
+
+    setup(FALSE);
+    _wputenv_s(L"TW_T7_DIR", L"C:\\Tools");
+    CHECK(_wfopen_s(&f, g_ini, L"w") == 0 && f);
+    if (!f)
+        return;
+    fwprintf(f, L"[allow edge]\nallow=%%TW_T7_DIR%%\\x.exe\n");
+    fclose(f);
+    reload(FALSE);
+    CHECK(rules_user_allows(ua, 8) == 1 && wcschr(ua[0].path, L'%'));
+    CHECK(rules_unallow(L"edge", ua[0].path) == ERROR_SUCCESS);
+    CHECK(!rules_allowed(find(L"edge"), 100, L"C:\\Tools\\x.exe"));
+    CHECK(rules_user_allows(ua, 8) == 0);
+    DeleteFileW(g_ini);
+}
+
+static void test_allow_builtin_dir_then_unallow(void)
+{
+    setup(FALSE);
+    CHECK(rules_allow_app(L"edge", L"C:\\PF\\Edge") == ERROR_SUCCESS);
+    rules_unallow(L"edge", L"C:\\PF\\Edge");
+    CHECK(rules_allowed(find(L"edge"), 100, L"C:\\PF\\Edge\\msedge.exe"));
+    reload(FALSE);
+    CHECK(rules_allowed(find(L"edge"), 100, L"C:\\PF\\Edge\\msedge.exe"));
+    DeleteFileW(g_ini);
+}
+
 static void test_unallow_keeps_builtin_dir(void)
 {
     setup(FALSE);
@@ -266,6 +297,8 @@ int main(void)
     test_disable_rule();
     test_raw_disk_toggle();
     test_unallow_expands_env();
+    test_unallow_raw_env_form();
+    test_allow_builtin_dir_then_unallow();
     test_unallow_keeps_builtin_dir();
     test_allow_rejects_bad_path();
     if (g_failed) {

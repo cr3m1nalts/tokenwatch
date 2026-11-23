@@ -737,11 +737,14 @@ DWORD rules_allow_app(const wchar_t *rule_name, const wchar_t *exe)
         BOOL known = FALSE;
         for (i = 0; i < r->allow_count; i++)
             known = known || paths_equal(r->allow[i], path);
-        if (!known && r->allow_count >= RULE_MAX_ALLOW) {
+        if (known) {
+            e = ERROR_SUCCESS; /* already allowed (rules.ini entry or built-in dir): write nothing,
+                                  so a later unallow cannot drop a built-in allow */
+        } else if (r->allow_count >= RULE_MAX_ALLOW) {
             e = ERROR_INSUFFICIENT_BUFFER;
         } else {
             e = list_edit(section, L"allow", path, TRUE, NULL);
-            if (e == ERROR_SUCCESS && !known)
+            if (e == ERROR_SUCCESS)
                 paths_copy(r->allow[r->allow_count++], MAX_PATH, path);
         }
     }
@@ -782,7 +785,7 @@ DWORD rules_unallow(const wchar_t *rule_name, const wchar_t *exe)
         e = ERROR_NOT_FOUND; /* not a rules.ini entry (e.g. built-in dir): memory stays */
     if (e == ERROR_SUCCESS)
         for (i = 0; i < *count; i++)
-            if (paths_equal(list[i], path)) {
+            if (same_entry(list[i], path)) { /* path may still hold %VAR% */
                 for (; i + 1 < *count; i++)
                     wmemcpy(list[i], list[i + 1], MAX_PATH);
                 (*count)--;
