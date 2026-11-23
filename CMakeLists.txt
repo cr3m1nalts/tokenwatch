@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(tokenwatch VERSION 0.1.0 LANGUAGES C RC)
+project(tokenwatch VERSION 0.1.0 LANGUAGES C CXX RC)
 
 if(NOT MSVC)
   message(FATAL_ERROR "TokenWatch requires MSVC (Visual Studio Build Tools).")
@@ -7,6 +7,8 @@ endif()
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_compile_definitions(UNICODE _UNICODE WIN32_LEAN_AND_MEAN)
 add_compile_options(/W4 /WX /utf-8)
 
@@ -29,6 +31,7 @@ add_executable(tokenwatch
   src/procguard.c
   src/ui.c
   src/theme.c
+  src/d2d.cpp
   src/ui.rc
   src/tokenwatch.manifest
 )
@@ -49,7 +52,7 @@ add_executable(test_proc tests/test_proc.c src/proc.c)
 target_link_libraries(test_proc PRIVATE twcore wintrust)
 add_test(NAME test_proc COMMAND test_proc)
 
-# theme.c needs Direct2D, DWM and uxtheme, so it is not part of twcore.
-add_executable(test_theme tests/test_theme.c src/theme.c)
+# theme.c (+ its C++ Direct2D wrapper) needs Direct2D, DWM and uxtheme, so it is not part of twcore.
+add_executable(test_theme tests/test_theme.c src/theme.c src/d2d.cpp)
 target_link_libraries(test_theme PRIVATE twcore d2d1 dwmapi uxtheme)
 add_test(NAME test_theme COMMAND test_theme)

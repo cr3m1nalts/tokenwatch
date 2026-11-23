@@ -1,6 +1,6 @@
 #include "theme.h"
 
-#include <d2d1.h>
+#include "d2d.h"
 #include <dwmapi.h>
 #include <uxtheme.h>
 
@@ -311,187 +311,40 @@ void theme_fonts_reset(void)
     }
 }
 
-/* ---------- Direct2D through vtable slots ----------
-   The SDK's d2d1.h declares the D2D interfaces for C++ only; in C it gives opaque types.
-   Methods are therefore called by vtable slot, in the declaration order of d2d1.h
-   (IUnknown 0-2, ID2D1Resource::GetFactory 3, ...). Only methods returning HRESULT,
-   void or scalars are used (struct returns differ between the C and C++ ABIs). */
-
-typedef void(STDMETHODCALLTYPE *vfn)(void);
-#define VT(obj, slot) ((*(vfn **)(obj))[slot])
-
-/* IUnknown */
-#define SLOT_RELEASE 2
-/* ID2D1Factory : IUnknown */
-#define SLOT_FACTORY_CREATE_PATH_GEOMETRY 10
-#define SLOT_FACTORY_CREATE_DC_RENDER_TARGET 16
-/* ID2D1RenderTarget : ID2D1Resource */
-#define SLOT_RT_CREATE_SOLID_COLOR_BRUSH 8
-#define SLOT_RT_DRAW_ROUNDED_RECTANGLE 18
-#define SLOT_RT_FILL_ROUNDED_RECTANGLE 19
-#define SLOT_RT_FILL_ELLIPSE 21
-#define SLOT_RT_FILL_GEOMETRY 23
-#define SLOT_RT_SET_ANTIALIAS_MODE 32
-#define SLOT_RT_BEGIN_DRAW 48
-#define SLOT_RT_END_DRAW 49
-/* ID2D1DCRenderTarget : ID2D1RenderTarget */
-#define SLOT_DCRT_BIND_DC 57
-/* ID2D1PathGeometry : ID2D1Geometry : ID2D1Resource */
-#define SLOT_PATH_OPEN 17
-/* ID2D1GeometrySink : ID2D1SimplifiedGeometrySink : IUnknown */
-#define SLOT_SINK_BEGIN_FIGURE 5
-#define SLOT_SINK_END_FIGURE 8
-#define SLOT_SINK_CLOSE 9
-#define SLOT_SINK_ADD_LINE 10
-
-typedef ULONG(STDMETHODCALLTYPE *release_fn)(void *);
-typedef HRESULT(STDMETHODCALLTYPE *create_path_geometry_fn)(void *, void **);
-typedef HRESULT(STDMETHODCALLTYPE *create_dc_rt_fn)(void *, const D2D1_RENDER_TARGET_PROPERTIES *, void **);
-typedef HRESULT(STDMETHODCALLTYPE *create_brush_fn)(void *, const D2D1_COLOR_F *, const D2D1_BRUSH_PROPERTIES *,
-                                                    void **);
-typedef void(STDMETHODCALLTYPE *draw_rrect_fn)(void *, const D2D1_ROUNDED_RECT *, void *, FLOAT, void *);
-typedef void(STDMETHODCALLTYPE *fill_rrect_fn)(void *, const D2D1_ROUNDED_RECT *, void *);
-typedef void(STDMETHODCALLTYPE *fill_ellipse_fn)(void *, const D2D1_ELLIPSE *, void *);
-typedef void(STDMETHODCALLTYPE *fill_geometry_fn)(void *, void *, void *, void *);
-typedef void(STDMETHODCALLTYPE *set_aa_fn)(void *, D2D1_ANTIALIAS_MODE);
-typedef void(STDMETHODCALLTYPE *begin_draw_fn)(void *);
-typedef HRESULT(STDMETHODCALLTYPE *end_draw_fn)(void *, D2D1_TAG *, D2D1_TAG *);
-typedef HRESULT(STDMETHODCALLTYPE *bind_dc_fn)(void *, HDC, const RECT *);
-typedef HRESULT(STDMETHODCALLTYPE *path_open_fn)(void *, void **);
-typedef void(STDMETHODCALLTYPE *sink_begin_fn)(void *, D2D1_POINT_2F, D2D1_FIGURE_BEGIN);
-typedef void(STDMETHODCALLTYPE *sink_end_fn)(void *, D2D1_FIGURE_END);
-typedef HRESULT(STDMETHODCALLTYPE *sink_close_fn)(void *);
-typedef void(STDMETHODCALLTYPE *sink_line_fn)(void *, D2D1_POINT_2F);
-
-static const GUID TW_IID_ID2D1Factory = { 0x06152247, 0x6f50, 0x465a,
-                                          { 0x92, 0x45, 0x11, 0x8b, 0xfd, 0x3b, 0x60, 0x07 } };
-
-static void com_release(void **p)
-{
-    if (*p) {
-        ((release_fn)VT(*p, SLOT_RELEASE))(*p);
-        *p = NULL;
-    }
-}
-
-static void *g_factory;   /* ID2D1Factory */
-static void *g_target;    /* ID2D1DCRenderTarget */
-static BOOL g_d2d_failed; /* D2D1CreateFactory failed once: GDI from then on */
+/* ---------- painting: Direct2D (d2d.cpp) or GDI ---------- */
 
 enum { PAINT_NONE, PAINT_D2D, PAINT_GDI };
 static int g_mode;
 static HDC g_dc;
-static POINT g_origin;
-
-static BOOL ensure_target(void)
-{
-    D2D1_RENDER_TARGET_PROPERTIES p;
-    if (g_target)
-        return TRUE;
-    if (g_d2d_failed)
-        return FALSE;
-    if (!g_factory &&
-        FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &TW_IID_ID2D1Factory, NULL, &g_factory))) {
-        g_factory = NULL;
-        g_d2d_failed = TRUE;
-        return FALSE;
-    }
-    ZeroMemory(&p, sizeof(p));
-    p.type = D2D1_RENDER_TARGET_TYPE_DEFAULT;
-    p.pixelFormat.format = DXGI_FORMAT_B8G8R8A8_UNORM;
-    p.pixelFormat.alphaMode = D2D1_ALPHA_MODE_IGNORE;
-    p.dpiX = 96.0f; /* one DIP = one pixel; callers pass pixel coordinates */
-    p.dpiY = 96.0f;
-    p.usage = D2D1_RENDER_TARGET_USAGE_GDI_COMPATIBLE;
-    p.minLevel = D2D1_FEATURE_LEVEL_DEFAULT;
-    if (FAILED(((create_dc_rt_fn)VT(g_factory, SLOT_FACTORY_CREATE_DC_RENDER_TARGET))(g_factory, &p, &g_target))) {
-        g_target = NULL;
-        return FALSE;
-    }
-    ((set_aa_fn)VT(g_target, SLOT_RT_SET_ANTIALIAS_MODE))(g_target, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-    return TRUE;
-}
 
 BOOL theme_paint_begin(HDC dc, const RECT *rc)
 {
     g_dc = dc;
-    g_origin.x = rc->left;
-    g_origin.y = rc->top;
-    g_mode = PAINT_GDI;
-    if (!ensure_target())
-        return FALSE;
-    if (FAILED(((bind_dc_fn)VT(g_target, SLOT_DCRT_BIND_DC))(g_target, dc, rc)))
-        return FALSE;
-    ((begin_draw_fn)VT(g_target, SLOT_RT_BEGIN_DRAW))(g_target);
-    g_mode = PAINT_D2D;
-    return TRUE;
+    g_mode = tw_d2d_begin(dc, rc) ? PAINT_D2D : PAINT_GDI;
+    return g_mode == PAINT_D2D;
 }
 
 void theme_paint_end(void)
 {
-    if (g_mode == PAINT_D2D) {
-        HRESULT hr = ((end_draw_fn)VT(g_target, SLOT_RT_END_DRAW))(g_target, NULL, NULL);
-        if (FAILED(hr)) /* D2DERR_RECREATE_TARGET and the rest: a new target next paint */
-            com_release(&g_target);
-    }
+    if (g_mode == PAINT_D2D)
+        tw_d2d_end(); /* a lost target is recreated on the next begin */
     g_mode = PAINT_NONE;
     g_dc = NULL;
 }
 
 void theme_shutdown(void)
 {
-    com_release(&g_target);
-    com_release(&g_factory);
+    tw_d2d_shutdown();
     g_mode = PAINT_NONE;
     g_dc = NULL;
     theme_fonts_reset();
-}
-
-/* ---------- primitives (Direct2D or GDI) ---------- */
-
-static D2D1_COLOR_F d2d_color(COLORREF c)
-{
-    D2D1_COLOR_F f;
-    f.r = GetRValue(c) / 255.0f;
-    f.g = GetGValue(c) / 255.0f;
-    f.b = GetBValue(c) / 255.0f;
-    f.a = 1.0f;
-    return f;
-}
-
-static void *d2d_brush(COLORREF c)
-{
-    void *brush = NULL;
-    D2D1_COLOR_F f = d2d_color(c);
-    if (FAILED(((create_brush_fn)VT(g_target, SLOT_RT_CREATE_SOLID_COLOR_BRUSH))(g_target, &f, NULL, &brush)))
-        return NULL;
-    return brush;
 }
 
 /* Rounded rectangle in DC pixel coordinates; border is a 1 px line inside the edge. */
 static void prim_round(float l, float t, float r, float b, float radius, COLORREF fill, COLORREF border)
 {
     if (g_mode == PAINT_D2D) {
-        D2D1_ROUNDED_RECT rr;
-        void *brush;
-        rr.rect.left = l - (float)g_origin.x;
-        rr.rect.top = t - (float)g_origin.y;
-        rr.rect.right = r - (float)g_origin.x;
-        rr.rect.bottom = b - (float)g_origin.y;
-        rr.radiusX = rr.radiusY = radius;
-        if (fill != CLR_INVALID && (brush = d2d_brush(fill)) != NULL) {
-            ((fill_rrect_fn)VT(g_target, SLOT_RT_FILL_ROUNDED_RECTANGLE))(g_target, &rr, brush);
-            com_release(&brush);
-        }
-        if (border != CLR_INVALID && (brush = d2d_brush(border)) != NULL) {
-            rr.rect.left += 0.5f;
-            rr.rect.top += 0.5f;
-            rr.rect.right -= 0.5f;
-            rr.rect.bottom -= 0.5f;
-            rr.radiusX = rr.radiusY = radius > 0.5f ? radius - 0.5f : 0.0f;
-            ((draw_rrect_fn)VT(g_target, SLOT_RT_DRAW_ROUNDED_RECTANGLE))(g_target, &rr, brush, 1.0f, NULL);
-            com_release(&brush);
-        }
+        tw_d2d_round(l, t, r, b, radius, fill, border);
     } else if (g_mode == PAINT_GDI) {
         HBRUSH br = fill != CLR_INVALID ? CreateSolidBrush(fill) : NULL;
         HPEN pen = border != CLR_INVALID ? CreatePen(PS_SOLID, 1, border) : NULL;
@@ -510,53 +363,25 @@ static void prim_round(float l, float t, float r, float b, float radius, COLORRE
 
 static void prim_ellipse(float cx, float cy, float rad, COLORREF fill)
 {
-    if (g_mode == PAINT_D2D) {
-        D2D1_ELLIPSE e;
-        void *brush = d2d_brush(fill);
-        if (!brush)
-            return;
-        e.point.x = cx - (float)g_origin.x;
-        e.point.y = cy - (float)g_origin.y;
-        e.radiusX = e.radiusY = rad;
-        ((fill_ellipse_fn)VT(g_target, SLOT_RT_FILL_ELLIPSE))(g_target, &e, brush);
-        com_release(&brush);
-    } else {
+    if (g_mode == PAINT_D2D)
+        tw_d2d_ellipse(cx, cy, rad, fill);
+    else
         prim_round(cx - rad, cy - rad, cx + rad, cy + rad, rad, fill, CLR_INVALID);
-    }
 }
 
-static void prim_triangle(const D2D1_POINT_2F pts[3], COLORREF fill)
+/* xy = x0, y0, x1, y1, x2, y2 */
+static void prim_triangle(const float xy[6], COLORREF fill)
 {
     if (g_mode == PAINT_D2D) {
-        void *path = NULL, *sink = NULL, *brush = NULL;
-        D2D1_POINT_2F p;
-        int i;
-        if (FAILED(((create_path_geometry_fn)VT(g_factory, SLOT_FACTORY_CREATE_PATH_GEOMETRY))(g_factory, &path)))
-            return;
-        if (SUCCEEDED(((path_open_fn)VT(path, SLOT_PATH_OPEN))(path, &sink))) {
-            p.x = pts[0].x - (float)g_origin.x;
-            p.y = pts[0].y - (float)g_origin.y;
-            ((sink_begin_fn)VT(sink, SLOT_SINK_BEGIN_FIGURE))(sink, p, D2D1_FIGURE_BEGIN_FILLED);
-            for (i = 1; i < 3; i++) {
-                p.x = pts[i].x - (float)g_origin.x;
-                p.y = pts[i].y - (float)g_origin.y;
-                ((sink_line_fn)VT(sink, SLOT_SINK_ADD_LINE))(sink, p);
-            }
-            ((sink_end_fn)VT(sink, SLOT_SINK_END_FIGURE))(sink, D2D1_FIGURE_END_CLOSED);
-            if (SUCCEEDED(((sink_close_fn)VT(sink, SLOT_SINK_CLOSE))(sink)) && (brush = d2d_brush(fill)) != NULL)
-                ((fill_geometry_fn)VT(g_target, SLOT_RT_FILL_GEOMETRY))(g_target, path, brush, NULL);
-            com_release(&brush);
-            com_release(&sink);
-        }
-        com_release(&path);
+        tw_d2d_triangle(xy, fill);
     } else if (g_mode == PAINT_GDI) {
         POINT gp[3];
         HBRUSH br = CreateSolidBrush(fill);
         HGDIOBJ ob = SelectObject(g_dc, br), op = SelectObject(g_dc, GetStockObject(NULL_PEN));
         int i;
         for (i = 0; i < 3; i++) {
-            gp[i].x = (LONG)(pts[i].x + 0.5f);
-            gp[i].y = (LONG)(pts[i].y + 0.5f);
+            gp[i].x = (LONG)(xy[2 * i] + 0.5f);
+            gp[i].y = (LONG)(xy[2 * i + 1] + 0.5f);
         }
         Polygon(g_dc, gp, 3);
         SelectObject(g_dc, ob);
@@ -598,14 +423,14 @@ void theme_draw_badge(const RECT *r, COLORREF fill)
     float bar = w * 0.12f, top, mid;
     COLORREF mark;
     if (fill == RGB(0xFF, 0xB9, 0x00)) {
-        D2D1_POINT_2F pts[3];
-        pts[0].x = cx;
-        pts[0].y = t + 1.0f;
-        pts[1].x = rt - 1.0f;
-        pts[1].y = b - 1.0f;
-        pts[2].x = l + 1.0f;
-        pts[2].y = b - 1.0f;
-        prim_triangle(pts, fill);
+        float xy[6];
+        xy[0] = cx;
+        xy[1] = t + 1.0f;
+        xy[2] = rt - 1.0f;
+        xy[3] = b - 1.0f;
+        xy[4] = l + 1.0f;
+        xy[5] = b - 1.0f;
+        prim_triangle(xy, fill);
         mark = RGB(0x1A, 0x1A, 0x1A);
         top = t + h * 0.36f;
         mid = t + h * 0.68f;
