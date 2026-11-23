@@ -372,6 +372,11 @@ void theme_paint_end(void)
     g_paint_wnd = NULL;
 }
 
+void theme_paint_retry(void)
+{
+    g_d2d_lost = 0;
+}
+
 void theme_shutdown(void)
 {
     tw_d2d_shutdown();

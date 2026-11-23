@@ -43,6 +43,9 @@ void theme_fill_round(const RECT *r, float radius, COLORREF fill, COLORREF borde
 void theme_draw_toggle(const RECT *r, BOOL on, BOOL enabled);
 void theme_draw_badge(const RECT *r, COLORREF fill);
 void theme_paint_end(void);
+/* Direct2D falls back to GDI after repeated target loss; this tries Direct2D again
+   (display change, window shown again; theme_refresh does it too). */
+void theme_paint_retry(void);
 
 /* 2 px rounded frame in the accent color (GDI). */
 void theme_draw_focus(HDC dc, const RECT *r);

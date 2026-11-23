@@ -4,6 +4,7 @@
 
 #include "etw.h"
 #include "paths.h"
+#include "rules.h"
 #include "status.h"
 #include "theme.h"
 #include "ui_res.h"
@@ -16,14 +17,18 @@
 
 /* Geometry in DIP. */
 #define S_TOP 4
-#define S_HERO_H 72
+#define S_HERO_H 64
 #define S_PAD 16       /* card inner margin */
 #define S_EYE 40
 #define S_NOTE_GAP 8   /* hero card to the restricted note */
-#define S_SEC_H 42     /* section title with its gaps: 16 above, 20 text, 6 below */
-#define S_ROW_H 56
+#define S_SEC_ABOVE 12 /* section title line: 12 above, 20 text, 4 below */
+#define S_SEC_TEXT 20
+#define S_SEC_H (S_SEC_ABOVE + S_SEC_TEXT + 4)
+#define S_ROW_H 40     /* five rows fit the default 860x620 window, also when restricted */
 #define S_GAP 4
-#define S_MORE_H 28
+#define S_MORE_H 24
+#define S_MORE_PAD 6
+#define MON_ROWS 3
 #define S_DOT 10
 #define S_BTN_W 60     /* "Gör" */
 #define S_BTN_H 28
@@ -37,13 +42,12 @@ static wchar_t g_row_text[STATUS_ROWS][MAX_PATH + 256];
 static wchar_t g_row_sub[STATUS_ROWS][64];
 static int g_rows_n; /* rows copied (<= STATUS_ROWS) */
 static int g_unread; /* all unread */
-static wchar_t g_head[128], g_sub[160], g_lost[32];
+static wchar_t g_head[128], g_sub[160], g_lost[32], g_decoys[16];
 static BOOL g_restricted, g_audit_on;
 
 /* Placement from layout_status, used by the paint code (page client pixels). */
 static struct {
-    RECT hero, note, sec_alerts, sec_mon, mon[2];
-    int shown; /* rows on screen: fewer than g_rows_n when the page is too short */
+    RECT hero, note, sec_alerts, sec_mon, mon[MON_ROWS];
 } g_lay;
 
 static HICON g_eye;
@@ -105,14 +109,15 @@ static int note_height(HWND d, int w)
 
 void layout_status(HWND d)
 {
-    int w, h, m, cw, y, shown, k, more, row_step, need;
+    int w, h, m, cw, y, shown, k, row_h, step, need;
     HWND c;
 
     if (!d || !page_size(d, &w, &h))
         return;
     m = dlu_x(d, 6); /* the page title's inset */
     cw = w - 2 * m;
-    row_step = sdip(d, S_ROW_H + S_GAP);
+    row_h = sdip(d, S_ROW_H);
+    step = row_h + sdip(d, S_GAP);
 
     y = sdip(d, S_TOP);
     SetRect(&g_lay.hero, m, y, m + cw, y + sdip(d, S_HERO_H));
@@ -125,17 +130,15 @@ void layout_status(HWND d)
     }
 
     /* Up to five rows; when the page is too short for all of them, fewer (at least one) and
-       the rest go into "+N uyarı daha". */
+       the rest go into "+N uyarı daha". Exact height: no gap after the last row of a block. */
     shown = g_rows_n;
     for (;;) {
-        more = g_unread > shown;
-        need = y + (g_rows_n ? sdip(d, S_SEC_H) + shown * row_step + (more ? sdip(d, S_MORE_H) : 0) : 0) +
-               sdip(d, S_SEC_H) + 2 * row_step;
+        need = y + (shown ? sdip(d, S_SEC_H) + shown * step - sdip(d, S_GAP) : 0) + sdip(d, S_SEC_H) +
+               MON_ROWS * step - sdip(d, S_GAP);
         if (shown <= 1 || need <= h)
             break;
         shown--;
     }
-    g_lay.shown = shown;
 
     SetRectEmpty(&g_lay.sec_alerts);
     if (g_rows_n) {
@@ -147,18 +150,20 @@ void layout_status(HWND d)
         if (!c)
             continue;
         if (k < shown) {
-            SetWindowPos(c, NULL, m, y, cw, sdip(d, S_ROW_H), SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-            y += row_step;
+            SetWindowPos(c, NULL, m, y, cw, row_h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            y += step;
         } else {
             ShowWindow(c, SW_HIDE);
         }
     }
+    /* "+N uyarı daha" sits at the right end of the section title line. */
     c = GetDlgItem(d, IDC_STATUS_MORE);
     if (c) {
         if (g_rows_n && g_unread > shown) {
             wchar_t t[64];
             SIZE sz = { 0, 0 };
             HDC dc = GetDC(d);
+            int bw, bh = sdip(d, S_MORE_H), ty = g_lay.sec_alerts.top + sdip(d, S_SEC_ABOVE);
             if (!paths_format(t, ARRAYSIZE(t), L"+%d uyarı daha", g_unread - shown))
                 t[0] = 0;
             SetWindowTextW(c, t);
@@ -168,19 +173,21 @@ void layout_status(HWND d)
                 SelectObject(dc, of);
                 ReleaseDC(d, dc);
             }
-            SetWindowPos(c, NULL, m, y, sz.cx + sdip(d, 16), sdip(d, S_MORE_H),
+            bw = sz.cx + 2 * sdip(d, S_MORE_PAD);
+            SetWindowPos(c, NULL, m + cw - bw, ty + (sdip(d, S_SEC_TEXT) - bh) / 2, bw, bh,
                          SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-            y += sdip(d, S_MORE_H);
         } else {
             ShowWindow(c, SW_HIDE);
         }
     }
+    if (shown)
+        y -= sdip(d, S_GAP);
 
     SetRect(&g_lay.sec_mon, m, y, m + cw, y + sdip(d, S_SEC_H));
     y = g_lay.sec_mon.bottom;
-    for (k = 0; k < 2; k++) {
-        SetRect(&g_lay.mon[k], m, y, m + cw, y + sdip(d, S_ROW_H));
-        y += row_step;
+    for (k = 0; k < MON_ROWS; k++) {
+        SetRect(&g_lay.mon[k], m, y, m + cw, y + row_h);
+        y += step;
     }
 }
 
@@ -218,6 +225,8 @@ void refresh_status(void)
         g_sub[0] = 0;
     if (!etw_lost(&events, &buffers) || !paths_format(g_lost, ARRAYSIZE(g_lost), L"%lu", events))
         paths_copy(g_lost, ARRAYSIZE(g_lost), L"bilinmiyor");
+    if (!paths_format(g_decoys, ARRAYSIZE(g_decoys), L"%d", rules_decoy_count()))
+        g_decoys[0] = 0;
 
     for (i = 0; i < g_rows_n; i++) { /* the row text for screen readers */
         wchar_t t[MAX_PATH + 340];
@@ -294,9 +303,12 @@ static void two_lines(HDC dc, UINT dpi, const RECT *r, int left, int right, int 
 
 static void paint_status(HWND d, HDC dc)
 {
-    static const wchar_t *const mon_title[2] = { L"Süreç erişimi izleme", L"Kaybolan olay" };
-    static const wchar_t *const mon_sub[2] = { L"Başka programların tarayıcı belleğine erişimini görür",
-                                               L"Yoğunlukta Windows'un düşürdüğü olaylar" };
+    static const wchar_t *const mon_title[MON_ROWS] = { L"Süreç erişimi izleme", L"Kaybolan olay",
+                                                        L"Tuzak dosyası" };
+    static const wchar_t *const mon_sub[MON_ROWS] = {
+        L"Başka programların tarayıcı belleğine erişimini görür", L"Yoğunlukta Windows'un düşürdüğü olaylar",
+        L"Okunduğunda her zaman uyarı veren sahte kimlik dosyaları"
+    };
     const theme_colors *c = theme_get();
     UINT dpi = GetDpiForWindow(d);
     int pad = sdip(d, S_PAD), eye = sdip(d, S_EYE), k;
@@ -307,7 +319,7 @@ static void paint_status(HWND d, HDC dc)
     theme_paint_begin(dc, &rc);
     theme_fill_round(&rc, 0.0f, c->bg, CLR_INVALID);
     theme_fill_round(&g_lay.hero, 8.0f * (float)dpi / 96.0f, c->card, c->border);
-    for (k = 0; k < 2; k++)
+    for (k = 0; k < MON_ROWS; k++)
         theme_fill_round(&g_lay.mon[k], 6.0f * (float)dpi / 96.0f, c->card, c->border);
     theme_paint_end();
 
@@ -324,17 +336,17 @@ static void paint_status(HWND d, HDC dc)
     }
     if (g_rows_n) {
         t = g_lay.sec_alerts;
-        t.top += sdip(d, 16);
-        t.bottom -= sdip(d, 6);
+        t.top += sdip(d, S_SEC_ABOVE);
+        t.bottom = t.top + sdip(d, S_SEC_TEXT);
         text_at(dc, TW_FONT_SECTION, dpi, c->text, L"Okunmamış uyarılar", &t, ONE_LINE | DT_VCENTER);
     }
     t = g_lay.sec_mon;
-    t.top += sdip(d, 16);
-    t.bottom -= sdip(d, 6);
+    t.top += sdip(d, S_SEC_ABOVE);
+    t.bottom = t.top + sdip(d, S_SEC_TEXT);
     text_at(dc, TW_FONT_SECTION, dpi, c->text, L"İzleme", &t, ONE_LINE | DT_VCENTER);
 
-    for (k = 0; k < 2; k++) {
-        const wchar_t *value = k == 0 ? (g_audit_on ? L"Açık" : L"Kapalı") : g_lost;
+    for (k = 0; k < MON_ROWS; k++) {
+        const wchar_t *value = k == 0 ? (g_audit_on ? L"Açık" : L"Kapalı") : k == 1 ? g_lost : g_decoys;
         SIZE sz = { 0, 0 };
         HGDIOBJ of = SelectObject(dc, theme_font(TW_FONT_BODY, dpi));
         GetTextExtentPoint32W(dc, value, (int)wcslen(value), &sz);
@@ -401,7 +413,7 @@ static void draw_more(const DRAWITEMSTRUCT *di)
         return;
     SetBkMode(di->hDC, TRANSPARENT);
     t = r;
-    t.left += MulDiv(8, (int)dpi, 96);
+    t.left += MulDiv(S_MORE_PAD, (int)dpi, 96);
     text_at(di->hDC, TW_FONT_BODY, dpi, c->accent, s, &t, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
     if ((di->itemState & ODS_FOCUS) && !(di->itemState & ODS_NOFOCUSRECT))
         theme_draw_focus(di->hDC, &r);

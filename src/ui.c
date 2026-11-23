@@ -571,7 +571,13 @@ static INT_PTR CALLBACK main_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         layout();
         return TRUE;
     case WM_SHOWWINDOW: /* sent before the visibility changes */
+        if (wp)
+            theme_paint_retry();
         status_sync_timer((BOOL)wp);
+        return FALSE;
+    case WM_DISPLAYCHANGE: /* e.g. after a display driver reset: try Direct2D again */
+        theme_paint_retry();
+        RedrawWindow(dlg, NULL, NULL, RDW_ALLCHILDREN | RDW_INVALIDATE | RDW_ERASE);
         return FALSE;
     case WM_TW_RELAYOUT: {
         int k;
