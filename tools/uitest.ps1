@@ -91,7 +91,13 @@ function Start-TW([string[]]$extra) {
 }
 function Read-Alert($exe) {
     $before = Lines
-    Start-Process $exe -ArgumentList "--read `"$cookies`"" -NoNewWindow -Wait
+    # A copy once vanished mid-run (cause unknown): record what is there, re-copy, keep going.
+    if (-not (Test-Path -LiteralPath $exe)) {
+        Note "EKSIK: $exe yok; klasorde: $((Get-ChildItem -LiteralPath $Work -Name) -join ', ')"
+        Copy-Item -LiteralPath "$Bin\fake_reader.exe" -Destination $exe
+    }
+    try { Start-Process $exe -ArgumentList "--read `"$cookies`"" -NoNewWindow -Wait -ErrorAction Stop }
+    catch { Note "HATA: $exe calistirilamadi: $($_.Exception.Message)"; return 0 }
     Start-Sleep 3
     (Lines) - $before
 }
