@@ -37,6 +37,9 @@ typedef void (*etw_callback)(PEVENT_RECORD rec, void *ctx);
    Returns ERROR_SUCCESS or a Win32 error (ERROR_ACCESS_DENIED when not elevated). */
 DWORD etw_start(etw_callback cb, void *ctx);
 
+/* TRUE if the optional Audit-API provider (process open monitoring) was enabled. */
+BOOL etw_audit_enabled(void);
+
 /* Handle of the ProcessTrace thread; signaled when the session ends. */
 HANDLE etw_thread(void);
 

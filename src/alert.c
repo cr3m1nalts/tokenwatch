@@ -288,6 +288,7 @@ static void show_tray_menu(HWND hwnd, int x, int y)
     cmd = (UINT)TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, x, y, 0, hwnd,
                                NULL);
     DestroyMenu(menu);
+    PostMessageW(hwnd, WM_NULL, 0, 0);
     if (cmd == 1)
         notify(ALERT_TRAY_EXIT);
 }

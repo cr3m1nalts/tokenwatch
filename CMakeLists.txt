@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(tokenwatch VERSION 0.1.0 LANGUAGES C)
+project(tokenwatch VERSION 0.1.0 LANGUAGES C RC)
 
 if(NOT MSVC)
   message(FATAL_ERROR "TokenWatch requires MSVC (Visual Studio Build Tools).")
@@ -26,9 +26,12 @@ add_executable(tokenwatch
   src/etw.c
   src/proc.c
   src/procguard.c
+  src/ui.c
+  src/ui.rc
+  src/tokenwatch.manifest
 )
 target_compile_definitions(tokenwatch PRIVATE TW_VERSION=L"${PROJECT_VERSION}")
-target_link_libraries(tokenwatch PRIVATE twcore advapi32 tdh wintrust)
+target_link_libraries(tokenwatch PRIVATE twcore advapi32 tdh wintrust comctl32 ole32)
 
 add_executable(fake_reader tools/fake_reader.c)
 

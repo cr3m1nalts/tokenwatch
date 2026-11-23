@@ -1,0 +1,40 @@
+#pragma code_page(65001)
+#include <windows.h>
+#include "ui_res.h"
+
+IDD_MAIN DIALOGEX 0, 0, 340, 240
+STYLE DS_SETFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_CLIPCHILDREN
+CAPTION "TokenWatch"
+FONT 9, "Segoe UI"
+BEGIN
+    CONTROL "", IDC_TABS, "SysTabControl32", WS_TABSTOP | WS_CLIPSIBLINGS, 7, 7, 326, 226
+END
+
+IDD_TAB_RULES DIALOGEX 0, 0, 300, 180
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
+FONT 9, "Segoe UI"
+BEGIN
+END
+
+IDD_TAB_HISTORY DIALOGEX 0, 0, 300, 180
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
+FONT 9, "Segoe UI"
+BEGIN
+END
+
+IDD_TAB_ALERTS DIALOGEX 0, 0, 300, 180
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
+FONT 9, "Segoe UI"
+BEGIN
+END
+
+IDD_TAB_ABOUT DIALOGEX 0, 0, 300, 180
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT   "", IDC_ABOUT_VERSION, 8, 8, 284, 10
+    LTEXT   "TokenWatch, tarayıcı ve uygulama kimlik bilgisi dosyalarına yetkisiz erişimi izleyen yerel bir güvenlik aracıdır.", IDC_ABOUT_DESC, 8, 22, 284, 22
+    LTEXT   "Tamamen yerel çalışır: ağ kodu, sunucu ve telemetri yoktur. Kayıtlar yalnızca %ProgramData%\TokenWatch klasöründe tutulur.", -1, 8, 48, 284, 22
+    LTEXT   "", IDC_ABOUT_STATUS, 8, 76, 284, 44
+    EDITTEXT IDC_ABOUT_SOURCE, 8, 126, 284, 34, ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_TABSTOP
+END

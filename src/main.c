@@ -11,6 +11,7 @@
 #include "proc.h"
 #include "procguard.h"
 #include "rules.h"
+#include "ui.h"
 
 #define TW_FILE_DIRECTORY_FILE 0x00000001 /* CreateOptions flag (ntifs.h) */
 
@@ -227,8 +228,10 @@ static void main_loop(void)
             alert_drain();
         else if (r == WAIT_OBJECT_0 + 3) {
             while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
-                TranslateMessage(&msg);
-                DispatchMessageW(&msg);
+                if (!ui_is_dialog_message(&msg)) {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
             }
         } else {
             fwprintf(stderr, L"hata: bekleme başarısız (%lu)\n", GetLastError());
@@ -277,14 +280,24 @@ static int run(void)
         return 1;
     }
 
+    if (!ui_init(g_stop_event))
+        fwprintf(stderr, L"uyarı: pencere oluşturulamadı (%lu); tepsi simgesi pencere açmayacak\n",
+                 GetLastError());
+
     rc = etw_start(on_event, NULL);
     if (rc != ERROR_SUCCESS) {
         if (rc == ERROR_ACCESS_DENIED)
             fwprintf(stderr, L"hata: yönetici yetkisi gerekli. Terminali yönetici olarak açın.\n");
         else
             fwprintf(stderr, L"hata: ETW oturumu açılamadı (%lu)\n", rc);
+        ui_shutdown();
         alert_shutdown();
         return 1;
+    }
+    {
+        ui_status st;
+        st.audit_ok = etw_audit_enabled();
+        ui_set_status(&st);
     }
     wprintf(L"izleniyor (çıkmak için Ctrl+C)\n");
     fflush(stdout);
@@ -292,6 +305,7 @@ static int run(void)
     main_loop();
     etw_stop();
     alert_drain();
+    ui_shutdown();
     alert_shutdown();
     wprintf(L"oturum kapatıldı\n");
     return 0;

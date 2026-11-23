@@ -46,6 +46,7 @@ void alert_drain(void);
 
 /* Main thread. Unread high-severity alerts; index 0 is the newest. */
 int alert_unread_count(void);
+/* The pointer is valid only until the next alert_mark_read or alert_drain call. */
 const alert_rec *alert_unread_get(int i);
 void alert_mark_read(int i);
 
