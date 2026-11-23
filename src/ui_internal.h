@@ -103,5 +103,6 @@ INT_PTR CALLBACK status_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp);
 /* ---- ui_about.c ---- */
 void update_about(void);
 void layout_about(HWND d);
+INT_PTR CALLBACK about_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp);
 
 #endif

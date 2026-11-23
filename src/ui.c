@@ -782,7 +782,7 @@ static void init_shell(HWND dlg)
                                         : k == TAB_ALERTS  ? alerts_proc
                                         : k == TAB_HISTORY ? history_proc
                                         : k == TAB_RULES   ? rules_proc
-                                                           : child_proc,
+                                                           : about_proc,
                                         0);
     }
     keep_dpi_layout();
