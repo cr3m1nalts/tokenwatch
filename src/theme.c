@@ -276,6 +276,11 @@ static HFONT create_font(int role, UINT dpi)
         px = 14;
         weight = FW_SEMIBOLD;
         break;
+    case TW_FONT_HERO:
+        face = pick_face(section, ARRAYSIZE(section));
+        px = 16;
+        weight = FW_SEMIBOLD;
+        break;
     case TW_FONT_ICON:
         face = pick_face(icon, ARRAYSIZE(icon));
         px = 16;

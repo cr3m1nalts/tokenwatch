@@ -172,6 +172,7 @@ void refresh_alerts(const alert_rec *keep)
     int i, n = alert_unread_count(), sel;
 
     update_nav_badge();
+    refresh_status(); /* the Status page lists the newest unread alerts too */
     if (!list)
         return;
     g_refreshing = TRUE;

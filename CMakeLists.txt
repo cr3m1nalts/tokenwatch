@@ -39,6 +39,7 @@ add_executable(tokenwatch
   src/ui_history.c
   src/ui_rules.c
   src/ui_about.c
+  src/ui_status.c
   src/theme.c
   src/d2d.cpp
   src/ui.rc

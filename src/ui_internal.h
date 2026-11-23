@@ -64,6 +64,14 @@ void refresh_rules(void);
 void layout_rules(HWND d);
 INT_PTR CALLBACK rules_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp);
 
+/* ---- ui_status.c ---- */
+/* Re-reads unread alerts, status texts and lost events; lays out and repaints the page. */
+void refresh_status(void);
+void layout_status(HWND d);
+/* Runs the 60 s refresh timer only while the window is shown on the Status page. */
+void status_sync_timer(BOOL window_shown);
+INT_PTR CALLBACK status_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp);
+
 /* ---- ui_about.c ---- */
 void update_about(void);
 void layout_about(HWND d);

@@ -29,7 +29,8 @@ void theme_apply_window(HWND top);
    and supported, else Explorer. */
 void theme_apply_control(HWND ctl);
 
-enum { TW_FONT_BODY, TW_FONT_SMALL, TW_FONT_TITLE, TW_FONT_SECTION, TW_FONT_ICON, TW_FONT_COUNT };
+/* HERO: 16 px semibold (Durum card headline). */
+enum { TW_FONT_BODY, TW_FONT_SMALL, TW_FONT_TITLE, TW_FONT_SECTION, TW_FONT_ICON, TW_FONT_HERO, TW_FONT_COUNT };
 
 /* Cached per (role, dpi); owned by the module. */
 HFONT theme_font(int role, UINT dpi);

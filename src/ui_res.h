@@ -23,7 +23,6 @@
 
 #define IDC_ABOUT_VERSION 300
 #define IDC_ABOUT_DESC    301
-#define IDC_ABOUT_STATUS  302
 #define IDC_ABOUT_SOURCE  303
 #define IDC_ABOUT_PRIVACY 304
 
@@ -46,5 +45,13 @@
 #define IDC_RULES_LIST        433
 #define IDC_RULES_RAWDISK     434
 #define IDC_RULES_PROT_LABEL  435
+
+/* Durum: owner-drawn unread alert rows (IDC_STATUS_ROW0 + i) and the "+N uyarı daha" link. */
+#define IDC_STATUS_ROW0  500
+#define IDC_STATUS_ROW1  501
+#define IDC_STATUS_ROW2  502
+#define IDC_STATUS_ROW3  503
+#define IDC_STATUS_ROW4  504
+#define IDC_STATUS_MORE  505
 
 #endif

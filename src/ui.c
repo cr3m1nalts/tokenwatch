@@ -55,7 +55,10 @@ static void show_tab(int i)
     for (k = 0; k < TAB_COUNT; k++)
         if (g_child[k])
             ShowWindow(g_child[k], k == i ? SW_SHOW : SW_HIDE);
-    if (i == TAB_ABOUT)
+    status_sync_timer(g_main && IsWindowVisible(g_main));
+    if (i == TAB_STATUS)
+        refresh_status();
+    else if (i == TAB_ABOUT)
         update_about();
     else if (i == TAB_HISTORY)
         refresh_history(TRUE);
@@ -135,7 +138,9 @@ static void layout_page(HWND d)
 {
     if (!d)
         return;
-    if (d == g_child[TAB_ALERTS])
+    if (d == g_child[TAB_STATUS])
+        layout_status(d);
+    else if (d == g_child[TAB_ALERTS])
         layout_alerts(d);
     else if (d == g_child[TAB_HISTORY])
         layout_history(d);
@@ -509,7 +514,8 @@ static void init_shell(HWND dlg)
     for (k = 0; k < TAB_COUNT; k++) {
         SendMessageW(g_nav, LB_ADDSTRING, 0, (LPARAM)g_tab_names[k]);
         g_child[k] = CreateDialogParamW(inst, MAKEINTRESOURCEW(g_tab_ids[k]), dlg,
-                                        k == TAB_ALERTS    ? alerts_proc
+                                        k == TAB_STATUS    ? status_proc
+                                        : k == TAB_ALERTS  ? alerts_proc
                                         : k == TAB_HISTORY ? history_proc
                                         : k == TAB_RULES   ? rules_proc
                                                            : child_proc,
@@ -564,6 +570,9 @@ static INT_PTR CALLBACK main_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
     case WM_SIZE:
         layout();
         return TRUE;
+    case WM_SHOWWINDOW: /* sent before the visibility changes */
+        status_sync_timer((BOOL)wp);
+        return FALSE;
     case WM_TW_RELAYOUT: {
         int k;
         layout();
@@ -649,6 +658,7 @@ static void on_tray(int event)
     case ALERT_LOGGED:
         if (history_visible())
             refresh_history(TRUE);
+        refresh_status(); /* "son olay" */
         break;
     case ALERT_NEW_HIGH: {
         alert_rec keep;
@@ -685,6 +695,15 @@ BOOL ui_is_dialog_message(MSG *msg)
         ui_select_page((g_page + (GetKeyState(VK_SHIFT) < 0 ? TAB_COUNT - 1 : 1)) % TAB_COUNT);
         return TRUE;
     }
+    /* Enter on an owner-drawn button clicks it (the dialog manager would send IDOK instead). */
+    if (msg->message == WM_KEYDOWN && msg->wParam == VK_RETURN && GetFocus() == msg->hwnd &&
+        (GetWindowLongW(msg->hwnd, GWL_STYLE) & BS_TYPEMASK) == BS_OWNERDRAW) {
+        wchar_t cls[16];
+        if (GetClassNameW(msg->hwnd, cls, ARRAYSIZE(cls)) && _wcsicmp(cls, L"Button") == 0) {
+            SendMessageW(msg->hwnd, BM_CLICK, 0, 0);
+            return TRUE;
+        }
+    }
     return IsDialogMessageW(g_main, msg);
 }
 
@@ -693,8 +712,7 @@ void ui_set_status(const ui_status *s)
     g_status = *s;
     g_status_set = TRUE;
     alert_set_restricted(!s->audit_ok);
-    if (g_main && IsWindowVisible(g_main) && g_page == TAB_ABOUT)
-        update_about();
+    refresh_status();
 }
 
 void ui_shutdown(void)
