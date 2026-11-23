@@ -30,7 +30,7 @@ static RECT g_list_card, g_sec, g_det_card;
 
 void layout_alerts(HWND d)
 {
-    int w, h, m = dlu_x(d, 6), ring = dpx(d, A_BTN_RING), bh = dpx(d, A_BTN_H), y, by, avail, lc, x, bw;
+    int w, h, m = dlu_x(d, 6), ring = dpx(d, A_BTN_RING), bh = dpx(d, A_BTN_H), y, by, avail, lc, x, bw, aw, rw, over;
     RECT r;
     if (!page_size(d, &w, &h))
         return;
@@ -50,11 +50,20 @@ void layout_alerts(HWND d)
     /* Button faces line up with the cards' edges. */
     x = m - ring;
     bw = button_width(GetDlgItem(d, IDC_ALERT_OPEN));
+    aw = button_width(GetDlgItem(d, IDC_ALERT_ALLOW));
+    rw = button_width(GetDlgItem(d, IDC_ALERT_READ));
+    /* At a narrow window the read button would reach the allow button: the two left buttons
+       give way (their faces ellipsize), not below a usable width. */
+    over = x + bw - 2 * ring + dpx(d, A_BTN_GAP) + aw + dpx(d, A_BTN_GAP) - (w - m + ring - rw);
+    if (over > 0) {
+        int minw = 2 * ring + dpx(d, 40), cut = (over + 1) / 2;
+        bw = bw - cut > minw ? bw - cut : minw;
+        aw = aw - cut > minw ? aw - cut : minw;
+    }
     put(d, IDC_ALERT_OPEN, x, by, bw, bh);
     x += bw - 2 * ring + dpx(d, A_BTN_GAP);
-    put(d, IDC_ALERT_ALLOW, x, by, button_width(GetDlgItem(d, IDC_ALERT_ALLOW)), bh);
-    bw = button_width(GetDlgItem(d, IDC_ALERT_READ));
-    put(d, IDC_ALERT_READ, w - m + ring - bw, by, bw, bh);
+    put(d, IDC_ALERT_ALLOW, x, by, aw, bh);
+    put(d, IDC_ALERT_READ, w - m + ring - rw, by, rw, bh);
     fit_last_column(GetDlgItem(d, IDC_ALERT_LIST));
     InvalidateRect(d, NULL, FALSE);
 }

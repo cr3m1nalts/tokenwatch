@@ -452,7 +452,6 @@ static LRESULT header_custom_draw(const NMHDR *h)
     const theme_colors *c = theme_get();
     UINT dpi = GetDpiForWindow(h->hwndFrom);
     RECT r = cd->rc, line;
-    HBRUSH edge;
 
     if (cd->dwDrawStage == CDDS_PREPAINT)
         return CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT;
@@ -471,11 +470,8 @@ static LRESULT header_custom_draw(const NMHDR *h)
     FillRect(cd->hdc, &r, g_card);
     line = r;
     line.top = line.bottom - 1;
-    edge = CreateSolidBrush(c->border);
-    if (edge) {
-        FillRect(cd->hdc, &line, edge);
-        DeleteObject(edge);
-    }
+    SetDCBrushColor(cd->hdc, c->border);
+    FillRect(cd->hdc, &line, (HBRUSH)GetStockObject(DC_BRUSH));
     if (cd->dwDrawStage == CDDS_ITEMPREPAINT) {
         wchar_t text[64];
         HDITEMW it;
