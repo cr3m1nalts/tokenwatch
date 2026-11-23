@@ -19,8 +19,9 @@ static HANDLE g_stop_event;
 
 static void print_usage(void)
 {
-    fwprintf(stderr, L"kullanım: tokenwatch [--version | --install-decoys | --remove-decoys]\n"
-                     L"argümansız: izlemeyi başlatır (yönetici gerekir)\n");
+    fwprintf(stderr, L"kullanım: tokenwatch [--version | --install-decoys | --remove-decoys | --no-audit]\n"
+                     L"argümansız: izlemeyi başlatır (yönetici gerekir)\n"
+                     L"--no-audit: süreç erişimi izlemesi kapalı başlatır (test için)\n");
 }
 
 static BOOL WINAPI on_ctrl(DWORD type)
@@ -322,6 +323,11 @@ int wmain(int argc, wchar_t **argv)
     }
     if (argc == 1)
         return run();
+    if (argc == 2 && wcscmp(argv[1], L"--no-audit") == 0) {
+        etw_disable_audit();
+        wprintf(L"Süreç erişimi izleme kapalı (--no-audit).\n");
+        return run();
+    }
     if (argc == 2 && (wcscmp(argv[1], L"--install-decoys") == 0 ||
                       wcscmp(argv[1], L"--remove-decoys") == 0)) {
         if (!is_elevated()) {

@@ -37,6 +37,10 @@ typedef void (*etw_callback)(PEVENT_RECORD rec, void *ctx);
    Returns ERROR_SUCCESS or a Win32 error (ERROR_ACCESS_DENIED when not elevated). */
 DWORD etw_start(etw_callback cb, void *ctx);
 
+/* Test path (--no-audit): called before etw_start, the Audit-API provider is not enabled
+   and etw_audit_enabled returns FALSE. */
+void etw_disable_audit(void);
+
 /* TRUE if the optional Audit-API provider (process open monitoring) was enabled. */
 BOOL etw_audit_enabled(void);
 

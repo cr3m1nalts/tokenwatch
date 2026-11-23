@@ -1,7 +1,7 @@
 #ifndef TW_UI_RES_H
 #define TW_UI_RES_H
 
-/* Resource ids shared by ui.rc and ui.c. Tab order = order of the IDD_TAB_* below. */
+/* Resource ids shared by ui.rc and ui.c. Page order is set in ui.c (TAB_*). */
 
 #define IDD_MAIN         100
 #define IDD_TAB_RULES    101
@@ -9,6 +9,7 @@
 #define IDD_TAB_ALERTS   103
 #define IDD_TAB_ABOUT    104
 #define IDD_ALLOW_CONFIRM 105
+#define IDD_TAB_STATUS   106
 
 #define IDI_APP                1
 #define IDI_TRAY_NORMAL_LIGHT  10
@@ -18,7 +19,7 @@
 #define IDI_TRAY_KISITLI_LIGHT 14
 #define IDI_TRAY_KISITLI_DARK  15
 
-#define IDC_TABS         200
+#define IDC_NAV          201
 
 #define IDC_ABOUT_VERSION 300
 #define IDC_ABOUT_DESC    301
