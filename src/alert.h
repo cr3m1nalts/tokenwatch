@@ -41,7 +41,10 @@ HANDLE alert_queue_event(void);
 /* Any thread (the ETW callback). Copies the alert into the queue; never blocks on I/O. */
 void alert_emit(const decision *d, DWORD pid, const wchar_t *exe);
 
-/* Main thread. Console line, events.jsonl, and for high severity: unread list + balloon. */
+/* Main thread. Console line, events.jsonl, and for high severity: unread list + balloon.
+   Also runs from the tray window on a message alert_emit posts, so alerts keep flowing
+   while a modal loop (MessageBox, dialog, tray menu) blocks main_loop. Not re-entrant:
+   a nested call makes the running one loop again instead. */
 void alert_drain(void);
 
 /* Main thread. Unread high-severity alerts; index 0 is the newest. */

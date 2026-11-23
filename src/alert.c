@@ -9,6 +9,7 @@
 #define QUEUE_MAX 256
 #define HIGH_HISTORY 32
 #define WM_TRAY (WM_APP + 1)
+#define WM_TW_DRAIN (WM_APP + 2) /* posted by alert_emit: modal loops dispatch it too */
 #define TRAY_ID 1
 
 /* Queue: filled by the ETW thread, drained by the main thread. */
@@ -24,9 +25,11 @@ static wchar_t g_jsonl[MAX_PATH];
 static alert_tray_cb g_cb;
 static alert_rec g_high[HIGH_HISTORY]; /* unread, oldest first */
 static int g_high_count;
+/* Set before the ETW thread starts, cleared after it stopped: alert_emit reads it there. */
 static HWND g_wnd;
 static NOTIFYICONDATAW g_nid;
 static BOOL g_tray;
+static BOOL g_draining, g_drain_again;
 
 /* ---- escaping ---------------------------------------------------------- */
 
@@ -97,7 +100,10 @@ HANDLE alert_queue_event(void)
 void alert_emit(const decision *d, DWORD pid, const wchar_t *exe)
 {
     alert_rec *a;
+    BOOL was_empty;
+    HWND wnd = g_wnd;
     EnterCriticalSection(&g_lock);
+    was_empty = g_len == 0;
     if (g_len == QUEUE_MAX) {
         LeaveCriticalSection(&g_lock);
         InterlockedIncrement(&g_dropped);
@@ -116,6 +122,11 @@ void alert_emit(const decision *d, DWORD pid, const wchar_t *exe)
         a->file[0] = L'\0';
     LeaveCriticalSection(&g_lock);
     SetEvent(g_queue_event);
+    /* The event only wakes main_loop. While a modal loop runs (MessageBox, the confirm
+       dialog, the tray menu) main_loop does not, but posted messages are still dispatched.
+       One message per batch: a drain empties the whole queue. */
+    if (was_empty && wnd)
+        PostMessageW(wnd, WM_TW_DRAIN, 0, 0);
 }
 
 static BOOL dequeue(alert_rec *out)
@@ -213,7 +224,7 @@ static void show_balloon(const alert_rec *a)
     Shell_NotifyIconW(NIM_MODIFY, &g_nid);
 }
 
-void alert_drain(void)
+static void drain_once(void)
 {
     alert_rec a;
     BOOL logged = FALSE;
@@ -240,6 +251,22 @@ void alert_drain(void)
     fflush(stdout);
     if (logged)
         notify(ALERT_LOGGED);
+}
+
+void alert_drain(void)
+{
+    /* A tray callback may pump messages and deliver WM_TW_DRAIN again. Never nest: note it
+       and let the running drain go round once more. */
+    if (g_draining) {
+        g_drain_again = TRUE;
+        return;
+    }
+    g_draining = TRUE;
+    do {
+        g_drain_again = FALSE;
+        drain_once();
+    } while (g_drain_again);
+    g_draining = FALSE;
 }
 
 int alert_unread_count(void)
@@ -295,6 +322,10 @@ static void show_tray_menu(HWND hwnd, int x, int y)
 
 static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
+    if (msg == WM_TW_DRAIN) {
+        alert_drain();
+        return 0;
+    }
     if (msg == WM_TRAY) {
         UINT ev = LOWORD(lp);
         if (ev == NIN_BALLOONUSERCLICK)
