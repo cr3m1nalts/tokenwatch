@@ -182,7 +182,8 @@ static BOOL allow_blocked(const alert_rec *a)
 
 /* Program / PID / signature / target lines shared by the alert pane and the history popup.
    text must be initialized. Returns TRUE when the program is unsigned. */
-static BOOL append_detail(wchar_t *text, size_t cap, const wchar_t *exe, DWORD pid, const wchar_t *file)
+static BOOL append_detail(wchar_t *text, size_t cap, const wchar_t *exe, DWORD pid, const wchar_t *file,
+                          BOOL check_sig)
 {
     wchar_t line[MAX_PATH * 3];
     BOOL unsigned_exe = FALSE;
@@ -190,10 +191,15 @@ static BOOL append_detail(wchar_t *text, size_t cap, const wchar_t *exe, DWORD p
     if (!exe[0]) {
         append_text(text, cap, L"Program: bilinmiyor\r\n");
     } else {
-        unsigned_exe = !proc_signature_ok(exe);
-        if (paths_format(line, ARRAYSIZE(line), L"Program: %ls\r\nPID: %lu\r\nİmza: %ls\r\n", exe,
-                         (unsigned long)pid, unsigned_exe ? L"imzasız" : L"imza geçerli"))
+        unsigned_exe = check_sig && !proc_signature_ok(exe);
+        if (check_sig) {
+            if (paths_format(line, ARRAYSIZE(line), L"Program: %ls\r\nPID: %lu\r\nİmza: %ls\r\n", exe,
+                             (unsigned long)pid, unsigned_exe ? L"imzasız" : L"imza geçerli"))
+                append_text(text, cap, line);
+        } else if (paths_format(line, ARRAYSIZE(line), L"Program: %ls\r\nPID: %lu\r\n", exe,
+                                (unsigned long)pid)) {
             append_text(text, cap, line);
+        }
     }
     if (file[0] && paths_format(line, ARRAYSIZE(line), L"Dosya/hedef: %ls\r\n", file))
         append_text(text, cap, line);
@@ -216,7 +222,7 @@ static void update_alert_detail(void)
         const rule_guide *gl[16];
         int n = 0, k;
 
-        unsigned_exe = append_detail(text, ARRAYSIZE(text), a.exe, a.pid, a.file);
+        unsigned_exe = append_detail(text, ARRAYSIZE(text), a.exe, a.pid, a.file, TRUE);
         append_text(text, ARRAYSIZE(text),
                     L"\r\nBu adımları mümkünse telefondan yapın: zararlı hâlâ çalışıyor olabilir.\r\n");
         if (a.rule && rules_guide(a.rule))
@@ -462,8 +468,12 @@ static void refresh_history(BOOL reload)
 
     if (!list)
         return;
-    if (reload)
+    if (reload) {
         g_hist_n = history_load(alert_jsonl_path(), g_hist, HIST_MAX);
+        for (i = 0; i < g_hist_n; i++) /* alert.c writes "<bilinmiyor>" for an unknown program */
+            if (wcscmp(g_hist[i].exe, L"<bilinmiyor>") == 0)
+                g_hist[i].exe[0] = 0;
+    }
     only_high = SendDlgItemMessageW(d, IDC_HIST_FILTER, CB_GETCURSEL, 0, 0) == 1;
     week = IsDlgButtonChecked(d, IDC_HIST_WEEK) == BST_CHECKED;
     GetSystemTimeAsFileTime(&ft);
@@ -526,7 +536,7 @@ static void show_history_detail(void)
     text[0] = 0;
     if (paths_format(line, ARRAYSIZE(line), L"%ls: %ls\r\nKural: %ls\r\n", e->sev, e->action, e->rule))
         append_text(text, ARRAYSIZE(text), line);
-    append_detail(text, ARRAYSIZE(text), e->exe, e->pid, e->file);
+    append_detail(text, ARRAYSIZE(text), e->exe, e->pid, e->file, FALSE); /* past event: no signature of today's binary */
     MessageBoxW(g_main, text, L"Olay ayrıntısı", MB_OK | MB_ICONINFORMATION);
 }
 
