@@ -5,6 +5,7 @@
 #include <wchar.h>
 
 #include "paths.h"
+#include "status.h"
 
 #define QUEUE_MAX 256
 #define HIGH_HISTORY 32
@@ -30,6 +31,10 @@ static HWND g_wnd;
 static NOTIFYICONDATAW g_nid;
 static BOOL g_tray;
 static BOOL g_draining, g_drain_again;
+static HICON g_icons[3]; /* indexed by TW_TRAY_*; owned by the caller, NULL = fallback */
+static BOOL g_restricted;
+static FILETIME g_last_logged;
+static BOOL g_has_logged;
 
 /* ---- escaping ---------------------------------------------------------- */
 
@@ -145,7 +150,7 @@ static BOOL dequeue(alert_rec *out)
 
 /* ---- sinks ------------------------------------------------------------- */
 
-static void write_jsonl(const alert_rec *a)
+static BOOL write_jsonl(const alert_rec *a)
 {
     wchar_t line[MAX_PATH * 8], file[MAX_PATH * 4], exe[MAX_PATH * 2];
     SYSTEMTIME st;
@@ -154,20 +159,21 @@ static void write_jsonl(const alert_rec *a)
     FileTimeToSystemTime(&a->when, &st);
     if (!alert_escape_json(a->file, file, ARRAYSIZE(file)) ||
         !alert_escape_json(exe_or_unknown(a), exe, ARRAYSIZE(exe)))
-        return;
+        return FALSE;
     if (!paths_format(line, ARRAYSIZE(line),
                    L"{\"zaman\":\"%04u-%02u-%02uT%02u:%02u:%02u.%03uZ\",\"önem\":\"%ls\","
                    L"\"eylem\":\"%ls\",\"kural\":\"%ls\",\"dosya\":\"%ls\",\"pid\":%lu,\"exe\":\"%ls\"}\n",
                    st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond,
                    st.wMilliseconds, severity_name(a->sev), a->action, a->rule->name, file,
                    a->pid, exe))
-        return;
+        return FALSE;
     if (_wfopen_s(&f, g_jsonl, L"ab") || !f) {
         fwprintf(stderr, L"uyarı: kayıt yazılamadı: %ls\n", g_jsonl);
-        return;
+        return FALSE;
     }
     put(f, line);
     fclose(f);
+    return TRUE;
 }
 
 static void print_console(const alert_rec *a)
@@ -195,6 +201,20 @@ static void notify(int event)
 {
     if (g_cb)
         g_cb(event);
+}
+
+/* Tray icon follows the unread count and restricted mode. No tray: nothing to do. */
+static void apply_tray_icon(void)
+{
+    HICON icon;
+    if (!g_tray)
+        return;
+    icon = g_icons[status_tray_state(g_high_count, g_restricted)];
+    if (!icon)
+        icon = LoadIconW(NULL, IDI_APPLICATION);
+    g_nid.hIcon = icon;
+    g_nid.uFlags = NIF_ICON;
+    Shell_NotifyIconW(NIM_MODIFY, &g_nid);
 }
 
 /* Tray tip follows the unread count. */
@@ -236,7 +256,10 @@ static void drain_once(void)
 
     while (dequeue(&a)) {
         print_console(&a);
-        write_jsonl(&a);
+        if (write_jsonl(&a)) {
+            g_last_logged = a.when;
+            g_has_logged = TRUE;
+        }
         logged = TRUE;
         if (a.sev != SEV_YUKSEK)
             continue;
@@ -246,6 +269,7 @@ static void drain_once(void)
         }
         g_high[g_high_count++] = a;
         update_tip();
+        apply_tray_icon();
         print_guide_console(&a);
         show_balloon(&a);
         notify(ALERT_NEW_HIGH);
@@ -291,6 +315,29 @@ void alert_mark_read(int i)
     MoveMemory(g_high + j, g_high + j + 1, sizeof(g_high[0]) * (size_t)(g_high_count - 1 - j));
     g_high_count--;
     update_tip();
+    apply_tray_icon();
+}
+
+void alert_set_tray_icons(HICON normal, HICON uyari, HICON kisitli)
+{
+    g_icons[TW_TRAY_NORMAL] = normal;
+    g_icons[TW_TRAY_UYARI] = uyari;
+    g_icons[TW_TRAY_KISITLI] = kisitli;
+    apply_tray_icon();
+}
+
+void alert_set_restricted(BOOL restricted)
+{
+    g_restricted = restricted;
+    apply_tray_icon();
+}
+
+BOOL alert_last_logged(FILETIME *out)
+{
+    if (!g_has_logged)
+        return FALSE;
+    *out = g_last_logged;
+    return TRUE;
 }
 
 void alert_set_tray_callback(alert_tray_cb cb)
@@ -361,7 +408,7 @@ static void init_tray(void)
     g_nid.uID = TRAY_ID;
     g_nid.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
     g_nid.uCallbackMessage = WM_TRAY;
-    g_nid.hIcon = LoadIconW(NULL, IDI_SHIELD);
+    g_nid.hIcon = LoadIconW(NULL, IDI_APPLICATION);
     wcscpy_s(g_nid.szTip, ARRAYSIZE(g_nid.szTip), L"TokenWatch izliyor");
     if (!Shell_NotifyIconW(NIM_ADD, &g_nid))
         return;
@@ -370,18 +417,28 @@ static void init_tray(void)
     g_tray = TRUE;
 }
 
+/* Queue and log path only: no private-directory reset (needs admin), no tray. */
+static BOOL init_queue(void)
+{
+    if (!paths_format(g_jsonl, MAX_PATH, L"%ls\\events.jsonl", g_dir))
+        return FALSE;
+    InitializeCriticalSection(&g_lock);
+    g_queue_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    return g_queue_event != NULL;
+}
+
+BOOL alert_init_for_test(const wchar_t *dir)
+{
+    return paths_copy(g_dir, MAX_PATH, dir) && init_queue();
+}
+
 BOOL alert_init(void)
 {
     if (!ExpandEnvironmentStringsW(L"%ProgramData%\\TokenWatch", g_dir, MAX_PATH))
         return FALSE;
     if (!paths_ensure_private_dir(g_dir))
         return FALSE;
-    if (!paths_format(g_jsonl, MAX_PATH, L"%ls\\events.jsonl", g_dir))
-        return FALSE;
-
-    InitializeCriticalSection(&g_lock);
-    g_queue_event = CreateEventW(NULL, FALSE, FALSE, NULL);
-    if (!g_queue_event)
+    if (!init_queue())
         return FALSE;
     init_tray();
     if (!g_tray)

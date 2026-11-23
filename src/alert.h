@@ -31,6 +31,9 @@ typedef void (*alert_tray_cb)(int event);
 /* Main thread. Creates %ProgramData%\TokenWatch, the alert queue and the tray icon. */
 BOOL alert_init(void);
 void alert_shutdown(void);
+/* Tests: like alert_init but logs into dir (must exist), skips the private-folder reset
+   (needs admin) and the tray. */
+BOOL alert_init_for_test(const wchar_t *dir);
 
 /* Main thread. With no callback set, tray events do nothing. */
 void alert_set_tray_callback(alert_tray_cb cb);
@@ -52,6 +55,14 @@ int alert_unread_count(void);
 /* The pointer is valid only until the next alert_mark_read or alert_drain call. */
 const alert_rec *alert_unread_get(int i);
 void alert_mark_read(int i);
+
+/* Main thread. Tray icons per state (TW_TRAY_*); the caller owns the handles. A NULL handle
+   falls back to IDI_APPLICATION. Applies the current state's icon right away. */
+void alert_set_tray_icons(HICON normal, HICON uyari, HICON kisitli);
+/* Main thread. Restricted mode switches the tray icon when nothing is unread. */
+void alert_set_restricted(BOOL restricted);
+/* Main thread. Time of the last alert written to events.jsonl; FALSE if none yet. */
+BOOL alert_last_logged(FILETIME *out);
 
 /* Path of events.jsonl (valid after alert_init). */
 const wchar_t *alert_jsonl_path(void);
