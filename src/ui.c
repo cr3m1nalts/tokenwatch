@@ -296,13 +296,13 @@ static INT_PTR CALLBACK message_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
 
 /* A modal dialog loop dispatches posted messages, so WM_TW_DRAIN reaches the tray window
    and alerts keep flowing (same as the confirm dialog). error picks only the title text
-   style: both kinds look the same. */
+   style: both kinds look the same, so the sound tells them apart. */
 void ui_message(HWND owner, const wchar_t *title, const wchar_t *text, BOOL error)
 {
     message_args m;
     m.title = title;
     m.text = text;
-    (void)error;
+    MessageBeep(error ? MB_ICONERROR : MB_ICONINFORMATION);
     if (DialogBoxParamW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_MESSAGE), owner, message_proc,
                         (LPARAM)&m) == -1)
         MessageBoxW(owner, text, title, MB_OK | (error ? MB_ICONERROR : MB_ICONINFORMATION));
@@ -978,7 +978,9 @@ static void on_tray(int event)
     case ALERT_LOGGED:
         if (history_visible())
             refresh_history(TRUE);
-        refresh_status(); /* "son olay" */
+        /* "son olay"; a hidden window or other page refreshes on show (show_main -> refresh_alerts) */
+        if (g_main && IsWindowVisible(g_main) && g_page == TAB_STATUS)
+            refresh_status();
         break;
     case ALERT_NEW_HIGH: {
         alert_rec keep;

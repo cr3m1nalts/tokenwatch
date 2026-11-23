@@ -229,9 +229,17 @@ void refresh_status(void)
         g_decoys[0] = 0;
 
     for (i = 0; i < g_rows_n; i++) { /* the row text for screen readers */
-        wchar_t t[MAX_PATH + 340];
-        if (paths_format(t, ARRAYSIZE(t), L"%ls, %ls. Gör", g_row_text[i], g_row_sub[i]))
-            SetDlgItemTextW(d, IDC_STATUS_ROW0 + i, t);
+        wchar_t t[MAX_PATH + 340], u[2 * (MAX_PATH + 340)];
+        size_t k, n = 0;
+        if (paths_format(t, ARRAYSIZE(t), L"%ls, %ls. Gör", g_row_text[i], g_row_sub[i])) {
+            for (k = 0; t[k] && n + 2 < ARRAYSIZE(u); k++) { /* '&' would become a mnemonic */
+                u[n++] = t[k];
+                if (t[k] == L'&')
+                    u[n++] = L'&';
+            }
+            u[n] = 0;
+            SetDlgItemTextW(d, IDC_STATUS_ROW0 + i, u);
+        }
     }
     layout_status(d);
     keep_focus(d);

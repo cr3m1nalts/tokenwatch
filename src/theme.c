@@ -350,7 +350,13 @@ BOOL theme_paint_begin(HDC dc, const RECT *rc)
 {
     g_dc = dc;
     g_paint_wnd = WindowFromDC(dc);
-    g_mode = g_d2d_lost < TW_D2D_MAX_LOST && tw_d2d_begin(dc, rc) ? PAINT_D2D : PAINT_GDI;
+    g_mode = PAINT_GDI;
+    if (g_d2d_lost < TW_D2D_MAX_LOST) {
+        if (tw_d2d_begin(dc, rc))
+            g_mode = PAINT_D2D;
+        else
+            g_d2d_lost++; /* a target that cannot be created counts like a lost frame */
+    }
     return g_mode == PAINT_D2D;
 }
 
