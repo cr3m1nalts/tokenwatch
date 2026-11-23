@@ -2,17 +2,32 @@ param([string]$Bin, [string]$Work)
 # Guided live check for the native window (Durum page, themes, dialogs, tray states).
 # Run as administrator (tokenwatch needs it):
 #   powershell -File tools\uitest.ps1 -Bin <dir with tokenwatch.exe + fake_reader.exe> -Work <scratch dir>
-# Results: <Work>\results.txt
+# Her calistirma <Work>\tw-uitest-<zaman> alt klasorunde calisir; bitince yalniz o klasor silinir,
+# sonuc <Work>\tw-uitest-<zaman>.results.txt dosyasina kopyalanir. rules.ini calistirma sonunda eski haline doner.
 # Fake %LOCALAPPDATA% / %APPDATA%: real credential files are never touched.
 $ErrorActionPreference = 'Continue'
 if (-not $Bin -or -not $Work) { Write-Host 'kullanim: -Bin <klasor> -Work <klasor>'; exit 1 }
-Remove-Item -Recurse -Force $Work -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Force $Work | Out-Null
+# Never delete or reuse -Work itself: every run gets its own fresh subfolder, marked at creation.
+$base = [IO.Path]::GetFullPath($Work).TrimEnd('\')
+$protected = @($env:USERPROFILE, $env:LOCALAPPDATA, $env:APPDATA, $env:ProgramData) | Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\') }
+if ($base -eq [IO.Path]::GetPathRoot($base).TrimEnd('\') -or $protected -contains $base) {
+    Write-Host "-Work olarak surucu koku veya kullanici/sistem klasoru verilemez: $base" -ForegroundColor Red
+    exit 1
+}
+$marker = '.tw-uitest-marker'
+$Work = Join-Path $base ('tw-uitest-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+New-Item -ItemType Directory -Path $Work -ErrorAction Stop | Out-Null
+Set-Content -LiteralPath (Join-Path $Work $marker) -Value 'tokenwatch uitest' -ErrorAction Stop
 $res = "$Work\results.txt"
 $twDir = "$env:ProgramData\TokenWatch"
 $ini = "$twDir\rules.ini"
 $jsonl = "$twDir\events.jsonl"
-if (Test-Path $ini) { 'rules.ini already exists, aborting' | Out-File $res; exit 1 }
+# The user's real rules.ini is restored byte for byte in the finally block below.
+$iniBackup = if (Test-Path -LiteralPath $ini) { [IO.File]::ReadAllBytes($ini) } else { $null }
+$p = $null
+try {
+if (-not (Test-Path -LiteralPath $twDir)) { New-Item -ItemType Directory -Path $twDir | Out-Null }
+Write-Host "Calisma klasoru: $Work" -ForegroundColor DarkGray
 
 function Ask($id, $q) {
     Write-Host ""
@@ -67,7 +82,7 @@ Write-Host "`n=== TokenWatch calisiyor (ayri konsol penceresinde). Adimlari sira
 Ask "1-gizli" "Acilista hicbir TokenWatch penceresi gorunmedi mi? (sadece konsol ve tepsi simgesi olmali)"
 Ask "2-durum" "Tepsi simgesine TIKLA. Pencere Durum sayfasinda mi acildi? Solda menu sirasi: Durum, Uyarilar, Guvenlik Gecmisi, Izin ve Filtreler, Hakkinda mi? Baslik 'Izleme acik' ile basliyor ve 'okunmamis uyari yok' diyor mu, alt satirda '<N> uygulama izleniyor' var mi?"
 Ask "2b-tepsi-normal" "Tepsi simgesi NORMAL durumda mi (kirmizi uyari rozeti yok, sari ucgen yok)? Ipucu 0 uyari diyor mu?"
-Ask "3-hakkinda" "Hakkinda sayfasi: surum, 'Tamamen yerel' metni ve '%ProgramData%\TokenWatch' yolu BOZUKSUZ mu, durum satirlari, kaynak '(henuz yayinlanmadi)' ve 'Lisans: MIT' var mi?"
+Ask "3-hakkinda" "Hakkinda sayfasi: ustte simge + 'TokenWatch' + 'Surum ...', altinda aciklama ve gizlilik metni (Turkce harfler bozuksuz), en altta 'Kaynak kod' ve 'Lisans: MIT' var mi? (Durum satirlari artik burada degil.)"
 Ask "4-gecmis" "Guvenlik Gecmisi sayfasi: eski olaylar listede mi, Turkce harfler duzgun mu, 'Sadece YUKSEK' secince suzuyor mu, 'Son 7 gun' kutusu calisiyor mu?"
 Ask "5-x" "Pencereyi sag ustteki X ile kapat. Pencere gizlendi mi? (Enter'a basinca surecin hala calistigini kontrol edecegim)"
 Note "after X: running=$(-not $p.HasExited)"
@@ -113,20 +128,21 @@ Write-Host "Fareyi BIRAK. Sadece Tab, Shift+Tab, Ctrl+Tab, Space, Enter, Esc, ok
 Ask "17-klavye-sayfalar" "Ctrl+Tab ile tum sayfalari gez (Durum, Uyarilar, Gecmis, Izin ve Filtreler, Hakkinda, tekrar Durum). Her sayfada Tab ile tum denetimlere ulasilip odak halkasi gorunuyor mu? Ctrl+Shift+Tab geri gidiyor mu?"
 Ask "18-klavye-anahtar" "Izin ve Filtreler: Tab ile 'Korunan uygulamalar' listesine gel, ok tuslariyla bir satira in, SPACE'e bas: anahtar degisti mi (ilk Space dahil)? Tekrar SPACE ile geri al. Ham disk satirinda da SPACE calisiyor mu?"
 Ask "19-klavye-diger" "Uyarilar/Gecmis sayfalarinda listeler ok tuslariyla geziliyor, Enter dugmelere basiyor mu? Esc pencereyi gizliyor mu? (Tepsiden tekrar ac.)"
+Ask "19b-izin-iptal" "Imzali bir programin uyarisinda 'Bu programa izin ver...' ile onay kutusunu ac (yoksa 'h' yaz, nedenini ekle). Tab ile 'Izin ver' dugmesine git, Shift+Tab ile yol kutusuna don, Enter'a bas: kutu IPTAL olarak kapandi mi, izin yazilmadi mi (Izin ve Filtreler listesinde yeni satir yok)?"
 
 Write-Host "`n--- Windows temasi ---" -ForegroundColor Green
-Write-Host "Ayarlar > Kisisellestirme > Renkler: Modu ACIK/KOYU degistir. Once pencere ACIKKEN."
-Ask "20-tema-acik" "Pencere ACIKKEN uygulama temasini degistirdin: pencere (zemin, kartlar, menu, baslik cubugu, Durum, Uyarilar, Gecmis, Izin, Hakkinda) aninda yeni temaya gecti mi, okunmaz yazi/renk kalmadi mi?"
+Write-Host "Ayarlar > Kisisellestirme > Renkler: Modu ACIK/KOYU degistir. Once pencere ACIKKEN. (Ilk modu aklinda tut.)"
+Ask "20-tema-acik" "Pencere ACIKKEN uygulama temasini degistirdin: pencere (zemin, kartlar, menu, baslik cubugu, Durum, Uyarilar, Gecmis, Izin, Hakkinda) aninda yeni temaya gecti mi, okunmaz yazi/renk kalmadi mi? Sonra modu ESKI degerine geri al."
 Write-Host "Pencereyi X ile GIZLE, temayi tekrar degistir, sonra tepsiden pencereyi ac."
 Ask "21-tema-gizli" "Pencere GIZLIYKEN yapilan tema degisimi, pencere acilinca dogru uygulanmis mi? Tepsi simgesi gorev cubugu temasina uygun mu?"
 Write-Host "Yuksek karsitlik: Alt+Sol Shift+PrintScreen (ya da Ayarlar > Erisilebilirlik > Karsitlik temalari)."
 Ask "22-yuksek-karsitlik" "Yuksek karsitligi ACTIN: tum yazilar/dugmeler/listeler sistem renklerinde ve okunur mu (ozel koyu tema ve Mica yok)? KAPATINCA normale donuyor mu?"
 
 Write-Host "`n--- Olcek ---" -ForegroundColor Green
-Write-Host "Ayarlar > Sistem > Ekran > Olcek: %125 yap."
+Write-Host "Ayarlar > Sistem > Ekran > Olcek: %125 yap. (Eski degerini aklinda tut.)"
 Ask "23-dpi-125" "%125'te pencere: yazi kesik veya ust uste degil mi, dugmeler ve satirlar orantili mi, pencereyi en kucuk boyuta cektiginde de duzgun mu?"
 Write-Host "Simdi %150 yap."
-Ask "24-dpi-150" "%150'de ayni kontrol (Durum, Uyarilar, Izin ve Filtreler sayfalari). Sonra olcegi %100'e geri al."
+Ask "24-dpi-150" "%150'de ayni kontrol (Durum, Uyarilar, Izin ve Filtreler sayfalari). Sonra olcegi ESKI degerine geri al."
 
 Write-Host "`n--- Cikis (1. calistirma) ---" -ForegroundColor Green
 Write-Host "Tepsi simgesine SAG TIKLA, 'Cikis'i sec."
@@ -142,7 +158,7 @@ Write-Host "`n--- Kisitli mod: --no-audit ---" -ForegroundColor Green
 $p = Start-TW @('--no-audit')
 Start-Sleep 4
 Note "no-audit start: pid=$($p.Id) running=$(-not $p.HasExited)"
-Ask "26-kisitli-simge" "Tepsi simgesi KISITLI durumda mi (sari ucgen + koyu unlem)? Ipucu kisitli oldugunu soyluyor mu?"
+Ask "26-kisitli-simge" "Tepsi simgesi KISITLI rozetinde mi (sari ucgen + koyu unlem)? (Ipucu yalniz 'TokenWatch izliyor' der, kisitli yazmaz; kisitli bilgisi Durum kartindadir, bir sonraki adimda bakilacak.)"
 Ask "27-kisitli-durum" "Tepsiden pencereyi ac: Durum basligi 'Izleme kisitli' ile basliyor mu? Izleme kartinda 'Surec erisimi izleme' Kapali ve 'Surec erisimi izleme acilamadi: baska programlarin tarayici bellegine erisimi gorulmez.' notu var mi? Koruma/kalkan iddiasi YOK mu?"
 Note "no-audit alert: jsonl +$(Read-Alert $fr1)"
 Ask "28-kisitli-uyari" "Bir uyari uretildi (dosya erisimi hala izleniyor). Uyari simgesi kisitli simgesinin ustune gecti mi; 'Okundu' sonrasi kisitliya DONDU mu (normale degil)?"
@@ -153,7 +169,20 @@ Start-Sleep 2
 Note "exit2: exited=$exited code=$(if ($exited) { $p.ExitCode })"
 if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force; Note "forced stop" }
 
-Remove-Item $ini -Force -ErrorAction SilentlyContinue
-Note "cleanup: rules.ini removed=$(-not (Test-Path $ini))"
-Write-Host "`nBitti, tesekkurler. Bu pencereyi kapatabilirsin." -ForegroundColor Green
+Write-Host "`nBitti, tesekkurler. Sonuclar: $res" -ForegroundColor Green
 Read-Host "Enter"
+} finally {
+    # Runs on normal end, Ctrl+C, exception and early exit.
+    if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; $p.WaitForExit(5000) | Out-Null }
+    try {
+        if ($null -ne $iniBackup) { [IO.File]::WriteAllBytes($ini, $iniBackup) }
+        elseif (Test-Path -LiteralPath $ini) { Remove-Item -LiteralPath $ini -Force }
+        Write-Host 'rules.ini eski haline getirildi.' -ForegroundColor DarkGray
+    } catch { Write-Host "UYARI: rules.ini geri yuklenemedi: $ini ($_)" -ForegroundColor Red }
+    # Delete only the folder this run created, and only if its marker is still there.
+    if ((Split-Path -Leaf $Work) -like 'tw-uitest-*' -and (Test-Path -LiteralPath (Join-Path $Work $marker))) {
+        Copy-Item -LiteralPath $res -Destination "$base\$(Split-Path -Leaf $Work).results.txt" -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $Work -Recurse -Force -ErrorAction SilentlyContinue
+        Write-Host "Sonuclar: $base\$(Split-Path -Leaf $Work).results.txt" -ForegroundColor DarkGray
+    }
+}
