@@ -6,13 +6,15 @@
 
 #include "paths.h"
 
-#define MAX_SIGS 256
+#define MAX_SIGS PROC_SIG_CACHE_MAX
 
 typedef struct {
     wchar_t exe[MAX_PATH];
     BOOL ok;
 } sig_entry;
 
+/* Shared by the ETW thread and the UI thread. */
+static SRWLOCK g_sig_lock = SRWLOCK_INIT;
 static sig_entry g_sigs[MAX_SIGS];
 static int g_sig_count, g_sig_next;
 
@@ -42,24 +44,57 @@ static BOOL verify(const wchar_t *exe)
     return st == ERROR_SUCCESS;
 }
 
-BOOL proc_signature_ok(const wchar_t *exe)
+/* Index of exe in the cache, or -1. Caller holds g_sig_lock (shared is enough). */
+static int sig_find(const wchar_t *exe)
 {
-    sig_entry *e;
     int i;
     for (i = 0; i < g_sig_count; i++)
         if (paths_equal(g_sigs[i].exe, exe))
-            return g_sigs[i].ok;
+            return i;
+    return -1;
+}
+
+BOOL proc_signature_ok(const wchar_t *exe)
+{
+    sig_entry *e;
+    BOOL ok, inserted = FALSE;
+    int i;
+
     if (wcslen(exe) >= MAX_PATH)
-        return FALSE;
-    /* Ring replacement once full. */
-    e = &g_sigs[g_sig_count < MAX_SIGS ? g_sig_count++ : g_sig_next];
-    if (g_sig_count == MAX_SIGS)
-        g_sig_next = (g_sig_next + 1) % MAX_SIGS;
-    wcscpy_s(e->exe, MAX_PATH, exe);
-    e->ok = verify(exe);
-    if (!e->ok)
+        return FALSE; /* never cached, so never found either */
+    AcquireSRWLockShared(&g_sig_lock);
+    i = sig_find(exe);
+    ok = i >= 0 && g_sigs[i].ok;
+    ReleaseSRWLockShared(&g_sig_lock);
+    if (i >= 0)
+        return ok;
+
+    /* WinVerifyTrust hashes the whole file: never hold the lock across it. An entry is
+       only ever published complete (exe and ok together). */
+    ok = verify(exe);
+    AcquireSRWLockExclusive(&g_sig_lock);
+    if (sig_find(exe) < 0) { /* another thread may have added it meanwhile */
+        /* Ring replacement once full. */
+        e = &g_sigs[g_sig_count < MAX_SIGS ? g_sig_count++ : g_sig_next];
+        if (g_sig_count == MAX_SIGS)
+            g_sig_next = (g_sig_next + 1) % MAX_SIGS;
+        wcscpy_s(e->exe, MAX_PATH, exe);
+        e->ok = ok;
+        inserted = TRUE;
+    }
+    ReleaseSRWLockExclusive(&g_sig_lock);
+    if (!ok && inserted)
         wprintf(L"not: imza geçersiz, izinli sayılmayacak: %ls\n", exe);
-    return e->ok;
+    return ok;
+}
+
+int proc_sig_cache_size(void)
+{
+    int n;
+    AcquireSRWLockShared(&g_sig_lock);
+    n = g_sig_count;
+    ReleaseSRWLockShared(&g_sig_lock);
+    return n;
 }
 
 #define MAX_PROCS 4096

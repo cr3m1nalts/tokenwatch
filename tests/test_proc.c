@@ -1,0 +1,90 @@
+#include <stdio.h>
+#include <wchar.h>
+
+#include "../src/proc.h"
+
+static int g_failed;
+
+#define CHECK(cond)                                                     \
+    do {                                                                \
+        if (!(cond)) {                                                  \
+            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+            g_failed++;                                                 \
+        }                                                               \
+    } while (0)
+
+#define THREADS 4
+#define PATHS 600
+#define ROUNDS 3
+#define SIGNED_MAX 4
+
+/* Embedded-signed system files (catalog-only files like notepad.exe do not count). */
+static const wchar_t *const SIGNED_REL[SIGNED_MAX] = { L"\\System32\\ntdll.dll",
+                                                       L"\\System32\\drivers\\ntfs.sys",
+                                                       L"\\explorer.exe",
+                                                       L"\\System32\\ntoskrnl.exe" };
+static wchar_t g_signed[SIGNED_MAX][MAX_PATH];
+static int g_signed_n;
+
+static volatile LONG g_wrong_missing, g_wrong_signed, g_overrun;
+
+/* The ETW thread and the UI thread both call proc_signature_ok. The threads walk the same
+   missing paths (so they insert and look up the same entries at once) mixed with signed
+   files whose slots the ring keeps reusing. A missing file must never come back signed
+   (a slot shared between two threads), a signed one never unsigned, and the cache must
+   never grow past its size. */
+static DWORD WINAPI hammer(void *arg)
+{
+    int start = (int)(INT_PTR)arg, r, i;
+    wchar_t p[MAX_PATH];
+    for (r = 0; r < ROUNDS; r++)
+        for (i = 0; i < PATHS; i++) {
+            swprintf_s(p, MAX_PATH, L"C:\\tw_no_such_dir\\%d.exe", (i + start) % PATHS);
+            if (proc_signature_ok(p))
+                InterlockedIncrement(&g_wrong_missing);
+            if (g_signed_n && i % 8 == 0 && !proc_signature_ok(g_signed[(i / 8) % g_signed_n]))
+                InterlockedIncrement(&g_wrong_signed);
+            if (proc_sig_cache_size() > PROC_SIG_CACHE_MAX)
+                InterlockedIncrement(&g_overrun);
+        }
+    return 0;
+}
+
+int main(void)
+{
+    HANDLE t[THREADS];
+    wchar_t win[MAX_PATH];
+    FILE *null_out;
+    int i;
+
+    /* proc.c reports every unsigned file on stdout; results go to stderr. */
+    freopen_s(&null_out, "NUL", "w", stdout);
+
+    /* Single-threaded first: keep only the files that really are signed on this machine. */
+    if (GetWindowsDirectoryW(win, MAX_PATH))
+        for (i = 0; i < SIGNED_MAX; i++)
+            if (swprintf_s(g_signed[g_signed_n], MAX_PATH, L"%ls%ls", win, SIGNED_REL[i]) > 0 &&
+                proc_signature_ok(g_signed[g_signed_n]))
+                g_signed_n++;
+    fprintf(stderr, "test_proc: %d signed reference file(s)\n", g_signed_n);
+
+    for (i = 0; i < THREADS; i++)
+        t[i] = CreateThread(NULL, 0, hammer, (void *)(INT_PTR)(i * 3), 0, NULL);
+    WaitForMultipleObjects(THREADS, t, TRUE, INFINITE);
+    for (i = 0; i < THREADS; i++)
+        CloseHandle(t[i]);
+    fprintf(stderr, "test_proc: wrong missing=%ld signed=%ld overrun=%ld\n", g_wrong_missing,
+            g_wrong_signed, g_overrun);
+    CHECK(g_wrong_missing == 0);
+    CHECK(g_wrong_signed == 0);
+    CHECK(g_overrun == 0);
+    CHECK(proc_sig_cache_size() == PROC_SIG_CACHE_MAX);
+    CHECK(!proc_signature_ok(L"C:\\tw_no_such_dir\\1.exe"));
+
+    if (g_failed) {
+        fprintf(stderr, "%d check(s) failed\n", g_failed);
+        return 1;
+    }
+    fprintf(stderr, "test_proc: all passed\n");
+    return 0;
+}

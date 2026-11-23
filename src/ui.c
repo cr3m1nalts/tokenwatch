@@ -149,16 +149,19 @@ static void append_text(wchar_t *buf, size_t cap, const wchar_t *s)
     buf[n] = 0;
 }
 
+static BOOL same_alert(const alert_rec *a, const alert_rec *k)
+{
+    return CompareFileTime(&a->when, &k->when) == 0 && a->pid == k->pid && a->action == k->action &&
+           wcscmp(a->exe, k->exe) == 0 && wcscmp(a->file, k->file) == 0;
+}
+
 /* Index of the unread alert equal to k, or -1. */
 static int find_unread(const alert_rec *k)
 {
     int i, n = alert_unread_count();
-    for (i = 0; i < n; i++) {
-        const alert_rec *a = alert_unread_get(i);
-        if (CompareFileTime(&a->when, &k->when) == 0 && a->pid == k->pid && a->action == k->action &&
-            wcscmp(a->exe, k->exe) == 0 && wcscmp(a->file, k->file) == 0)
+    for (i = 0; i < n; i++)
+        if (same_alert(alert_unread_get(i), k))
             return i;
-    }
     return -1;
 }
 
@@ -173,6 +176,21 @@ static BOOL selected_alert(alert_rec *out)
     return TRUE;
 }
 
+/* Signature of the last exe asked for. Selection changes and list rebuilds ask again for
+   the same exe; WinVerifyTrust hashes the whole file, so it runs once per new exe. */
+static wchar_t g_sig_exe[MAX_PATH];
+static BOOL g_sig_ok;
+
+static BOOL exe_signed(const wchar_t *exe)
+{
+    if (!g_sig_exe[0] || wcscmp(g_sig_exe, exe) != 0) {
+        g_sig_ok = proc_signature_ok(exe);
+        if (!paths_copy(g_sig_exe, ARRAYSIZE(g_sig_exe), exe))
+            g_sig_exe[0] = 0;
+    }
+    return g_sig_ok;
+}
+
 static BOOL allow_blocked(const alert_rec *a)
 {
     if (!a->exe[0] || !a->rule || a->rule->is_decoy || a->rule == rules_raw_disk())
@@ -180,7 +198,7 @@ static BOOL allow_blocked(const alert_rec *a)
     if (a->action && (wcscmp(a->action, L"hata ayıklama portuyla başlattı") == 0 ||
                       wcscmp(a->action, L"gölge kopyadan açtı") == 0))
         return TRUE;
-    return !proc_signature_ok(a->exe);
+    return !exe_signed(a->exe);
 }
 
 /* Program / PID / signature / target lines shared by the alert pane and the history popup.
@@ -194,7 +212,7 @@ static BOOL append_detail(wchar_t *text, size_t cap, const wchar_t *exe, DWORD p
     if (!exe[0]) {
         append_text(text, cap, L"Program: bilinmiyor\r\n");
     } else {
-        unsigned_exe = check_sig && !proc_signature_ok(exe);
+        unsigned_exe = check_sig && !exe_signed(exe);
         if (check_sig) {
             if (paths_format(line, ARRAYSIZE(line), L"Program: %ls\r\nPID: %lu\r\nİmza: %ls\r\n", exe,
                              (unsigned long)pid, unsigned_exe ? L"imzasız" : L"imza geçerli"))
@@ -209,6 +227,11 @@ static BOOL append_detail(wchar_t *text, size_t cap, const wchar_t *exe, DWORD p
     return unsigned_exe;
 }
 
+/* What the detail pane shows, so an unchanged selection is not rebuilt (list rebuilds and
+   selection notifications come often). */
+static alert_rec g_shown;
+static BOOL g_shown_valid, g_shown_sel;
+
 static void update_alert_detail(void)
 {
     static wchar_t text[8192];
@@ -220,6 +243,12 @@ static void update_alert_detail(void)
     if (!d)
         return;
     sel = selected_alert(&a);
+    if (g_shown_valid && sel == g_shown_sel && (!sel || same_alert(&a, &g_shown)))
+        return;
+    g_shown_valid = TRUE;
+    g_shown_sel = sel;
+    if (sel)
+        g_shown = a;
     text[0] = 0;
     if (sel) {
         const rule_guide *gl[16];

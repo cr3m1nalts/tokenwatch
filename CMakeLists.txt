@@ -41,3 +41,8 @@ foreach(t test_paths test_detect test_alert test_decoy test_rules test_history)
   target_link_libraries(${t} PRIVATE twcore)
   add_test(NAME ${t} COMMAND ${t})
 endforeach()
+
+# proc.c needs WinVerifyTrust, so it is not part of twcore.
+add_executable(test_proc tests/test_proc.c src/proc.c)
+target_link_libraries(test_proc PRIVATE twcore wintrust)
+add_test(NAME test_proc COMMAND test_proc)
