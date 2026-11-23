@@ -651,10 +651,13 @@ static DWORD ini_prepare(const wchar_t *a, const wchar_t *b)
     return ERROR_SUCCESS;
 }
 
+/* Stored entries may hold %VAR%; memory holds them expanded. */
 static BOOL same_entry(const wchar_t *a, const wchar_t *b)
 {
     wchar_t na[MAX_PATH], nb[MAX_PATH];
-    if (!paths_copy(na, MAX_PATH, a) || !paths_copy(nb, MAX_PATH, b))
+    if (!expand(a, na) && !paths_copy(na, MAX_PATH, a))
+        return paths_equal(a, b);
+    if (!expand(b, nb) && !paths_copy(nb, MAX_PATH, b))
         return paths_equal(a, b);
     paths_normalize(na);
     paths_normalize(nb);
@@ -662,8 +665,10 @@ static BOOL same_entry(const wchar_t *a, const wchar_t *b)
 }
 
 /* Adds item to / removes it from the ';' list section/key in rules.ini. Caller holds the
-   exclusive lock. Nothing is written when the list would not change. */
-static DWORD list_edit(const wchar_t *section, const wchar_t *key, const wchar_t *item, BOOL add)
+   exclusive lock. Nothing is written when the list would not change; *changed (optional)
+   tells whether it did. */
+static DWORD list_edit(const wchar_t *section, const wchar_t *key, const wchar_t *item, BOOL add,
+                       BOOL *changed)
 {
     wchar_t buf[LIST_CCH], joined[LIST_CCH];
     wchar_t *parts[MAX_LIST_PARTS];
@@ -671,6 +676,8 @@ static DWORD list_edit(const wchar_t *section, const wchar_t *key, const wchar_t
     size_t len = 0;
     DWORD e;
 
+    if (changed)
+        *changed = FALSE;
     if (!add && (!g_ini[0] || GetFileAttributesW(g_ini) == INVALID_FILE_ATTRIBUTES))
         return ERROR_SUCCESS;
     e = ini_prepare(section, item);
@@ -705,6 +712,8 @@ static DWORD list_edit(const wchar_t *section, const wchar_t *key, const wchar_t
         return e;
     if (!WritePrivateProfileStringW(section, key, n ? joined : NULL, g_ini))
         return GetLastError();
+    if (changed)
+        *changed = TRUE;
     return ERROR_SUCCESS;
 }
 
@@ -715,8 +724,8 @@ DWORD rules_allow_app(const wchar_t *rule_name, const wchar_t *exe)
     int i;
     DWORD e;
 
-    if (!rule_name || !exe || !paths_copy(path, MAX_PATH, exe) ||
-        !paths_format(section, ARRAYSIZE(section), L"allow %ls", rule_name))
+    if (!rule_name || !exe || !is_absolute(exe) || wcschr(exe, L'%') ||
+        !paths_copy(path, MAX_PATH, exe) || !paths_format(section, ARRAYSIZE(section), L"allow %ls", rule_name))
         return ERROR_INVALID_PARAMETER;
     paths_normalize(path);
 
@@ -731,7 +740,7 @@ DWORD rules_allow_app(const wchar_t *rule_name, const wchar_t *exe)
         if (!known && r->allow_count >= RULE_MAX_ALLOW) {
             e = ERROR_INSUFFICIENT_BUFFER;
         } else {
-            e = list_edit(section, L"allow", path, TRUE);
+            e = list_edit(section, L"allow", path, TRUE, NULL);
             if (e == ERROR_SUCCESS && !known)
                 paths_copy(r->allow[r->allow_count++], MAX_PATH, path);
         }
@@ -747,6 +756,7 @@ DWORD rules_unallow(const wchar_t *rule_name, const wchar_t *exe)
     int *count;
     rule *r = NULL;
     int i;
+    BOOL removed;
     DWORD e;
 
     if (!exe || !paths_copy(path, MAX_PATH, exe) ||
@@ -767,7 +777,9 @@ DWORD rules_unallow(const wchar_t *rule_name, const wchar_t *exe)
         list = g_extra_global;
         count = &g_extra_global_count;
     }
-    e = list_edit(rule_name ? section : L"global", L"allow", path, FALSE);
+    e = list_edit(rule_name ? section : L"global", L"allow", path, FALSE, &removed);
+    if (e == ERROR_SUCCESS && !removed)
+        e = ERROR_NOT_FOUND; /* not a rules.ini entry (e.g. built-in dir): memory stays */
     if (e == ERROR_SUCCESS)
         for (i = 0; i < *count; i++)
             if (paths_equal(list[i], path)) {
@@ -825,7 +837,7 @@ DWORD rules_set_enabled(const wchar_t *name, BOOL on)
     known = r != NULL;
     for (i = 0; !known && i < rules_builtin_count(); i++)
         known = paths_equal(name, DEFAULT_RULES[i].name);
-    e = known ? list_edit(L"rule-off", L"names", name, !on) : ERROR_NOT_FOUND;
+    e = known ? list_edit(L"rule-off", L"names", name, !on, NULL) : ERROR_NOT_FOUND;
     if (e == ERROR_SUCCESS && r)
         r->disabled = !on;
     ReleaseSRWLockExclusive(&g_lock);

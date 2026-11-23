@@ -215,6 +215,47 @@ static void test_raw_disk_toggle(void)
     DeleteFileW(g_ini);
 }
 
+static void test_unallow_expands_env(void)
+{
+    rules_user_allow ua[8];
+    FILE *f;
+
+    setup(FALSE);
+    _wputenv_s(L"TW_T7_DIR", L"C:\\Tools");
+    CHECK(_wfopen_s(&f, g_ini, L"w") == 0 && f);
+    if (!f)
+        return;
+    fwprintf(f, L"[allow edge]\nallow=%%TW_T7_DIR%%\\x.exe\n");
+    fclose(f);
+    reload(FALSE);
+    CHECK(rules_allowed(find(L"edge"), 100, L"C:\\Tools\\x.exe"));
+    CHECK(rules_unallow(L"edge", L"C:\\Tools\\x.exe") == ERROR_SUCCESS);
+    CHECK(!rules_allowed(find(L"edge"), 100, L"C:\\Tools\\x.exe"));
+    CHECK(rules_user_allows(ua, 8) == 0);
+    DeleteFileW(g_ini);
+}
+
+static void test_unallow_keeps_builtin_dir(void)
+{
+    setup(FALSE);
+    CHECK(rules_allowed(find(L"edge"), 100, L"C:\\PF\\Edge\\msedge.exe"));
+    CHECK(rules_unallow(L"edge", L"C:\\PF\\Edge") == ERROR_NOT_FOUND);
+    CHECK(rules_allowed(find(L"edge"), 100, L"C:\\PF\\Edge\\msedge.exe"));
+    CHECK(rules_unallow(NULL, L"C:\\Nowhere\\a.exe") == ERROR_NOT_FOUND);
+    DeleteFileW(g_ini);
+}
+
+static void test_allow_rejects_bad_path(void)
+{
+    setup(FALSE);
+    CHECK(rules_allow_app(L"edge", L"relative\\x.exe") == ERROR_INVALID_PARAMETER);
+    CHECK(rules_allow_app(L"edge", L"%APPDATA%\\x.exe") == ERROR_INVALID_PARAMETER);
+    CHECK(rules_allow_app(L"edge", L"C:\\Tools\\%X%.exe") == ERROR_INVALID_PARAMETER);
+    CHECK(GetFileAttributesW(g_ini) == INVALID_FILE_ATTRIBUTES);
+    CHECK(find(L"edge")->allow_count == 1);
+    DeleteFileW(g_ini);
+}
+
 int main(void)
 {
     test_allow_roundtrip();
@@ -224,6 +265,9 @@ int main(void)
     test_ansi_file_rejects_non_ascii();
     test_disable_rule();
     test_raw_disk_toggle();
+    test_unallow_expands_env();
+    test_unallow_keeps_builtin_dir();
+    test_allow_rejects_bad_path();
     if (g_failed) {
         printf("%d check(s) failed\n", g_failed);
         return 1;
