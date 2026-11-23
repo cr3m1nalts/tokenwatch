@@ -1,11 +1,13 @@
 #include "ui.h"
 
 #include <commctrl.h>
+#include <shlobj.h>
 #include <wchar.h>
 
 #include "alert.h"
 #include "etw.h"
 #include "paths.h"
+#include "proc.h"
 #include "rules.h"
 #include "ui_res.h"
 
@@ -24,6 +26,8 @@ static HWND g_child[TAB_COUNT];
 static HANDLE g_stop;
 static ui_status g_status;
 static BOOL g_status_set;
+static BOOL g_com_ok;
+static BOOL g_refreshing; /* list rebuild in progress: ignore selection notifications */
 
 static void set_tab_text(int i, const wchar_t *text)
 {
@@ -105,6 +109,313 @@ static INT_PTR CALLBACK child_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
     return FALSE;
 }
 
+/* ---- Alerts tab ---------------------------------------------------------------------- */
+
+#define TW_RED RGB(196, 43, 28)
+
+typedef struct {
+    const wchar_t *exe;
+    const wchar_t *rule;
+} confirm_args;
+
+static HWND alerts_item(int id)
+{
+    return g_child[TAB_ALERTS] ? GetDlgItem(g_child[TAB_ALERTS], id) : NULL;
+}
+
+static const wchar_t *base_name(const wchar_t *path)
+{
+    const wchar_t *p = wcsrchr(path, L'\\');
+    return p ? p + 1 : path;
+}
+
+/* Appends s to buf (capacity cap), turning lone \n into \r\n. Truncates silently. */
+static void append_text(wchar_t *buf, size_t cap, const wchar_t *s)
+{
+    size_t n = wcslen(buf);
+    for (; *s && n + 3 < cap; s++) {
+        if (*s == L'\n' && (n == 0 || buf[n - 1] != L'\r'))
+            buf[n++] = L'\r';
+        buf[n++] = *s;
+    }
+    buf[n] = 0;
+}
+
+/* Index of the unread alert equal to k, or -1. */
+static int find_unread(const alert_rec *k)
+{
+    int i, n = alert_unread_count();
+    for (i = 0; i < n; i++) {
+        const alert_rec *a = alert_unread_get(i);
+        if (CompareFileTime(&a->when, &k->when) == 0 && a->pid == k->pid && a->action == k->action &&
+            wcscmp(a->exe, k->exe) == 0 && wcscmp(a->file, k->file) == 0)
+            return i;
+    }
+    return -1;
+}
+
+/* Copies the selected alert (a copy: the list pointer dies at the next mark_read/drain). */
+static BOOL selected_alert(alert_rec *out)
+{
+    HWND list = alerts_item(IDC_ALERT_LIST);
+    int i = list ? ListView_GetNextItem(list, -1, LVNI_SELECTED) : -1;
+    if (i < 0 || i >= alert_unread_count())
+        return FALSE;
+    *out = *alert_unread_get(i);
+    return TRUE;
+}
+
+static BOOL allow_blocked(const alert_rec *a)
+{
+    if (!a->exe[0] || !a->rule || a->rule->is_decoy || a->rule == rules_raw_disk())
+        return TRUE;
+    if (a->action && (wcscmp(a->action, L"hata ayıklama portuyla başlattı") == 0 ||
+                      wcscmp(a->action, L"gölge kopyadan açtı") == 0))
+        return TRUE;
+    return !proc_signature_ok(a->exe);
+}
+
+static void update_alert_detail(void)
+{
+    static wchar_t text[8192];
+    alert_rec a;
+    HWND d = g_child[TAB_ALERTS];
+    wchar_t line[MAX_PATH * 3];
+    BOOL unsigned_exe = FALSE, sel;
+
+    if (!d)
+        return;
+    sel = selected_alert(&a);
+    text[0] = 0;
+    if (sel) {
+        const rule_guide *gl[16];
+        int n = 0, k;
+
+        if (!a.exe[0]) {
+            append_text(text, ARRAYSIZE(text), L"Program: bilinmiyor\r\n");
+        } else {
+            unsigned_exe = !proc_signature_ok(a.exe);
+            if (paths_format(line, ARRAYSIZE(line), L"Program: %ls\r\nPID: %lu\r\nİmza: %ls\r\n", a.exe,
+                             (unsigned long)a.pid, unsigned_exe ? L"imzasız" : L"imza geçerli"))
+                append_text(text, ARRAYSIZE(text), line);
+        }
+        if (a.file[0] && paths_format(line, ARRAYSIZE(line), L"Dosya/hedef: %ls\r\n", a.file))
+            append_text(text, ARRAYSIZE(text), line);
+        append_text(text, ARRAYSIZE(text),
+                    L"\r\nBu adımları mümkünse telefondan yapın: zararlı hâlâ çalışıyor olabilir.\r\n");
+        if (a.rule && rules_guide(a.rule))
+            gl[n++] = rules_guide(a.rule);
+        else if (a.rule && a.rule->is_decoy)
+            n = rules_all_guides(gl, ARRAYSIZE(gl));
+        for (k = 0; k < n; k++)
+            if (paths_format(line, ARRAYSIZE(line), L"\r\n%ls\r\n%ls\r\n", gl[k]->title, gl[k]->text))
+                append_text(text, ARRAYSIZE(text), line);
+        if (unsigned_exe)
+            append_text(text, ARRAYSIZE(text),
+                        L"\r\nİmzasız program: pencereden izin verilemez. Gerçekten gerekiyorsa "
+                        L"rules.ini'yi elle düzenleyin.\r\n");
+    }
+    SetDlgItemTextW(d, IDC_ALERT_DETAIL, text);
+    EnableWindow(GetDlgItem(d, IDC_ALERT_OPEN), sel && a.exe[0]);
+    EnableWindow(GetDlgItem(d, IDC_ALERT_READ), sel);
+    EnableWindow(GetDlgItem(d, IDC_ALERT_ALLOW), sel && !allow_blocked(&a));
+}
+
+/* Rebuilds the list from the unread alerts; keeps the selection on keep (if still unread). */
+static void refresh_alerts(const alert_rec *keep)
+{
+    HWND list = alerts_item(IDC_ALERT_LIST);
+    int i, n = alert_unread_count(), sel;
+
+    update_alerts_title();
+    if (!list)
+        return;
+    g_refreshing = TRUE;
+    SendMessageW(list, WM_SETREDRAW, FALSE, 0);
+    ListView_DeleteAllItems(list);
+    for (i = 0; i < n; i++) {
+        const alert_rec *a = alert_unread_get(i);
+        FILETIME lt;
+        SYSTEMTIME st;
+        wchar_t t[16], what[256];
+        LVITEMW it;
+
+        FileTimeToLocalFileTime(&a->when, &lt);
+        FileTimeToSystemTime(&lt, &st);
+        if (!paths_format(t, ARRAYSIZE(t), L"%02u:%02u:%02u", st.wHour, st.wMinute, st.wSecond))
+            t[0] = 0;
+        if (!paths_format(what, ARRAYSIZE(what), L"%ls: %ls", a->rule ? a->rule->name : L"",
+                          a->action ? a->action : L""))
+            what[0] = 0;
+        ZeroMemory(&it, sizeof(it));
+        it.mask = LVIF_TEXT | LVIF_PARAM;
+        it.iItem = i;
+        it.pszText = t;
+        it.lParam = (LPARAM)a->sev;
+        SendMessageW(list, LVM_INSERTITEMW, 0, (LPARAM)&it);
+        ListView_SetItemText(list, i, 1, (LPWSTR)severity_name(a->sev));
+        ListView_SetItemText(list, i, 2, what);
+        ListView_SetItemText(list, i, 3, (LPWSTR)base_name(a->exe));
+    }
+    SendMessageW(list, WM_SETREDRAW, TRUE, 0);
+    g_refreshing = FALSE;
+
+    sel = keep ? find_unread(keep) : -1;
+    if (sel < 0 && n > 0)
+        sel = 0;
+    if (sel >= 0)
+        ListView_SetItemState(list, sel, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+    update_alert_detail();
+}
+
+static void open_location(const alert_rec *a)
+{
+    PIDLIST_ABSOLUTE pidl = NULL;
+
+    if (!g_com_ok || !a->exe[0])
+        return;
+    if (SUCCEEDED(SHParseDisplayName(a->exe, NULL, &pidl, 0, NULL))) {
+        SHOpenFolderAndSelectItems(pidl, 0, NULL, 0);
+        ILFree(pidl);
+    }
+}
+
+static INT_PTR CALLBACK confirm_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
+{
+    switch (msg) {
+    case WM_INITDIALOG: {
+        const confirm_args *c = (const confirm_args *)lp;
+        wchar_t t[MAX_PATH + 512];
+        if (paths_format(t, ARRAYSIZE(t),
+                         L"%ls\n\nBu program sadece %ls dosyalarına erişebilecek. Diğer uygulamalara "
+                         L"dokunursa yine uyarı gelir.\n\nBu programı tanımıyorsanız izin vermeyin.",
+                         c->exe, c->rule))
+            SetDlgItemTextW(dlg, IDC_CONFIRM_TEXT, t);
+        SendMessageW(dlg, DM_SETDEFID, IDCANCEL, 0);
+        SetFocus(GetDlgItem(dlg, IDCANCEL));
+        return FALSE;
+    }
+    case WM_COMMAND:
+        if (LOWORD(wp) == IDOK || LOWORD(wp) == IDCANCEL) {
+            EndDialog(dlg, LOWORD(wp));
+            return TRUE;
+        }
+        break;
+    }
+    return FALSE;
+}
+
+static void error_box(HWND owner, DWORD err)
+{
+    wchar_t m[256];
+    const wchar_t *text = m;
+
+    if (err == ERROR_NO_UNICODE_TRANSLATION)
+        text = L"rules.ini eski biçimde (ANSI). Türkçe karakterli yol yazılamıyor; dosyayı UTF-16 olarak kaydedin.";
+    else if (err == ERROR_NOT_FOUND)
+        text = L"Kural bulunamadı.";
+    else if (err == ERROR_INSUFFICIENT_BUFFER)
+        text = L"Bu kural için izin listesi dolu.";
+    else if (!paths_format(m, ARRAYSIZE(m), L"rules.ini yazılamadı (hata %lu).", (unsigned long)err))
+        text = L"rules.ini yazılamadı.";
+    MessageBoxW(owner, text, L"İzin verilemedi", MB_OK | MB_ICONERROR);
+}
+
+static void on_allow(void)
+{
+    alert_rec a; /* a copy: new alerts may arrive while the dialog is open */
+    confirm_args c;
+    INT_PTR r;
+    DWORD err;
+    int i;
+
+    if (!selected_alert(&a) || allow_blocked(&a))
+        return;
+    c.exe = a.exe;
+    c.rule = a.rule->name;
+    r = DialogBoxParamW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_ALLOW_CONFIRM), g_main,
+                        confirm_proc, (LPARAM)&c);
+    if (r == IDOK) {
+        err = rules_allow_app(a.rule->name, a.exe);
+        if (err != ERROR_SUCCESS) {
+            error_box(g_main, err);
+        } else {
+            i = find_unread(&a); /* indices shift if alerts arrived meanwhile */
+            if (i >= 0)
+                alert_mark_read(i);
+        }
+    }
+    refresh_alerts(NULL); /* also shows alerts that queued while the dialog was open */
+}
+
+static INT_PTR CALLBACK alerts_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
+{
+    alert_rec a;
+    int i;
+
+    switch (msg) {
+    case WM_INITDIALOG: {
+        HWND list = GetDlgItem(dlg, IDC_ALERT_LIST);
+        static const wchar_t *const cols[4] = { L"Zaman", L"Önem", L"Ne oldu", L"Program" };
+        static const int widths[4] = { 62, 52, 230, 120 };
+        int k, dpi = (int)GetDpiForWindow(dlg);
+
+        ListView_SetExtendedListViewStyle(list, LVS_EX_FULLROWSELECT);
+        for (k = 0; k < 4; k++) {
+            LVCOLUMNW col;
+            ZeroMemory(&col, sizeof(col));
+            col.mask = LVCF_TEXT | LVCF_WIDTH;
+            col.pszText = (LPWSTR)cols[k];
+            col.cx = MulDiv(widths[k], dpi, 96);
+            SendMessageW(list, LVM_INSERTCOLUMNW, (WPARAM)k, (LPARAM)&col);
+        }
+        return TRUE;
+    }
+    case WM_NOTIFY: {
+        const NMHDR *h = (const NMHDR *)lp;
+        if (h->idFrom != IDC_ALERT_LIST)
+            return FALSE;
+        if (h->code == LVN_ITEMCHANGED && !g_refreshing) {
+            if (((const NMLISTVIEW *)lp)->uChanged & LVIF_STATE)
+                update_alert_detail();
+        } else if (h->code == NM_CUSTOMDRAW) {
+            NMLVCUSTOMDRAW *cd = (NMLVCUSTOMDRAW *)lp;
+            LRESULT res = CDRF_DODEFAULT;
+            if (cd->nmcd.dwDrawStage == CDDS_PREPAINT) {
+                res = CDRF_NOTIFYITEMDRAW;
+            } else if (cd->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) {
+                if ((severity)cd->nmcd.lItemlParam == SEV_YUKSEK)
+                    cd->clrText = TW_RED;
+                res = CDRF_NEWFONT;
+            }
+            SetWindowLongPtrW(dlg, DWLP_MSGRESULT, res);
+            return TRUE;
+        }
+        return FALSE;
+    }
+    case WM_COMMAND:
+        switch (LOWORD(wp)) {
+        case IDC_ALERT_OPEN:
+            if (selected_alert(&a))
+                open_location(&a);
+            return TRUE;
+        case IDC_ALERT_ALLOW:
+            on_allow();
+            return TRUE;
+        case IDC_ALERT_READ:
+            if (selected_alert(&a)) {
+                i = find_unread(&a);
+                if (i >= 0)
+                    alert_mark_read(i);
+            }
+            refresh_alerts(NULL);
+            return TRUE;
+        }
+        break;
+    }
+    return child_proc(dlg, msg, wp, lp);
+}
+
 static void init_tabs(HWND dlg)
 {
     HINSTANCE inst = GetModuleHandleW(NULL);
@@ -117,9 +428,10 @@ static void init_tabs(HWND dlg)
         item.mask = TCIF_TEXT;
         item.pszText = (LPWSTR)g_tab_names[k];
         SendMessageW(g_tabs, TCM_INSERTITEMW, (WPARAM)k, (LPARAM)&item);
-        g_child[k] = CreateDialogParamW(inst, MAKEINTRESOURCEW(g_tab_ids[k]), dlg, child_proc, 0);
+        g_child[k] = CreateDialogParamW(inst, MAKEINTRESOURCEW(g_tab_ids[k]), dlg,
+                                        k == TAB_ALERTS ? alerts_proc : child_proc, 0);
     }
-    update_alerts_title();
+    refresh_alerts(NULL);
     layout();
     TabCtrl_SetCurSel(g_tabs, TAB_RULES);
     show_tab(TAB_RULES);
@@ -133,7 +445,7 @@ static void show_main(int tab)
     } else if (TabCtrl_GetCurSel(g_tabs) == TAB_ABOUT) {
         update_about();
     }
-    update_alerts_title();
+    refresh_alerts(NULL);
     ShowWindow(g_main, IsIconic(g_main) ? SW_RESTORE : SW_SHOW);
     SetForegroundWindow(g_main);
 }
@@ -181,9 +493,11 @@ static void on_tray(int event)
     case ALERT_TRAY_EXIT:
         SetEvent(g_stop);
         break;
-    case ALERT_NEW_HIGH:
-        update_alerts_title();
+    case ALERT_NEW_HIGH: {
+        alert_rec keep;
+        refresh_alerts(selected_alert(&keep) ? &keep : NULL);
         break;
+    }
     }
 }
 
@@ -191,8 +505,9 @@ BOOL ui_init(HANDLE stop_event)
 {
     INITCOMMONCONTROLSEX icc;
     icc.dwSize = sizeof(icc);
-    icc.dwICC = ICC_TAB_CLASSES;
+    icc.dwICC = ICC_TAB_CLASSES | ICC_LISTVIEW_CLASSES;
     InitCommonControlsEx(&icc);
+    g_com_ok = SUCCEEDED(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
 
     g_stop = stop_event;
     if (!CreateDialogParamW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_MAIN), NULL, main_proc, 0))
@@ -226,4 +541,8 @@ void ui_shutdown(void)
     }
     g_tabs = NULL;
     ZeroMemory(g_child, sizeof(g_child));
+    if (g_com_ok) {
+        CoUninitialize();
+        g_com_ok = FALSE;
+    }
 }

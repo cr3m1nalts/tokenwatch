@@ -8,6 +8,7 @@
 #define IDD_TAB_HISTORY  102
 #define IDD_TAB_ALERTS   103
 #define IDD_TAB_ABOUT    104
+#define IDD_ALLOW_CONFIRM 105
 
 #define IDC_TABS         200
 
@@ -15,5 +16,13 @@
 #define IDC_ABOUT_DESC    301
 #define IDC_ABOUT_STATUS  302
 #define IDC_ABOUT_SOURCE  303
+
+#define IDC_ALERT_LIST   400
+#define IDC_ALERT_DETAIL 401
+#define IDC_ALERT_OPEN   402
+#define IDC_ALERT_ALLOW  403
+#define IDC_ALERT_READ   404
+
+#define IDC_CONFIRM_TEXT 410
 
 #endif
