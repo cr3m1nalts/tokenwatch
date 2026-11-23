@@ -18,7 +18,7 @@ BEGIN
     LTEXT "İzin verdiğiniz programlar", IDC_RULES_ALLOW_LABEL, 6, 4, 200, 10
     CONTROL "", IDC_RULES_ALLOW_LIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 6, 15, 288, 50
     PUSHBUTTON "Kaldır", IDC_RULES_REMOVE, 244, 68, 50, 14
-    LTEXT "Korunan uygulamalar", -1, 6, 70, 200, 10
+    LTEXT "Korunan uygulamalar", IDC_RULES_PROT_LABEL, 6, 70, 200, 10
     CONTROL "", IDC_RULES_LIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 6, 84, 288, 72
     AUTOCHECKBOX "Ham disk erişimini kaydet (gürültülü)", IDC_RULES_RAWDISK, 6, 162, 200, 12
 END
@@ -61,7 +61,7 @@ FONT 9, "Segoe UI"
 BEGIN
     LTEXT   "", IDC_ABOUT_VERSION, 8, 8, 284, 10
     LTEXT   "TokenWatch, tarayıcı ve uygulama kimlik bilgisi dosyalarına yetkisiz erişimi izleyen yerel bir güvenlik aracıdır.", IDC_ABOUT_DESC, 8, 22, 284, 22
-    LTEXT   "Tamamen yerel çalışır: ağ kodu, sunucu ve telemetri yoktur. Kayıtlar yalnızca %ProgramData%\\TokenWatch klasöründe tutulur.", -1, 8, 48, 284, 22
+    LTEXT   "Tamamen yerel çalışır: ağ kodu, sunucu ve telemetri yoktur. Kayıtlar yalnızca %ProgramData%\\TokenWatch klasöründe tutulur.", IDC_ABOUT_PRIVACY, 8, 48, 284, 22
     LTEXT   "", IDC_ABOUT_STATUS, 8, 76, 284, 44
     EDITTEXT IDC_ABOUT_SOURCE, 8, 126, 284, 34, ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_TABSTOP
 END

@@ -93,6 +93,8 @@ static void layout(void)
     int m, k;
     if (!g_tabs)
         return;
+    if (IsIconic(g_main))
+        return;
     GetClientRect(g_main, &rc);
     m = MulDiv(7, (int)GetDpiForWindow(g_main), 96);
     InflateRect(&rc, -m, -m);
@@ -102,13 +104,125 @@ static void layout(void)
     TabCtrl_AdjustRect(g_tabs, FALSE, &rc);
     for (k = 0; k < TAB_COUNT; k++)
         if (g_child[k])
-            MoveWindow(g_child[k], rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, TRUE);
+            /* HWND_TOP: the pages must stay above the tab control, or its repaint covers them. */
+            SetWindowPos(g_child[k], HWND_TOP, rc.left, rc.top, rc.right - rc.left,
+                         rc.bottom - rc.top, SWP_NOACTIVATE);
+}
+
+/* ---- Page layout: .rc margins converted from dialog units, anchors only ------------------- */
+
+static int dlu_x(HWND d, int v)
+{
+    RECT r = { 0, 0, v, 0 };
+    MapDialogRect(d, &r);
+    return r.right;
+}
+
+static int dlu_y(HWND d, int v)
+{
+    RECT r = { 0, 0, 0, v };
+    MapDialogRect(d, &r);
+    return r.bottom;
+}
+
+static void put(HWND d, int id, int x, int y, int w, int h)
+{
+    HWND c = GetDlgItem(d, id);
+    if (c)
+        SetWindowPos(c, NULL, x, y, w > 0 ? w : 0, h > 0 ? h : 0, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+static void fit_last_column(HWND list)
+{
+    int n = Header_GetItemCount(ListView_GetHeader(list));
+    if (n > 0)
+        ListView_SetColumnWidth(list, n - 1, LVSCW_AUTOSIZE_USEHEADER);
+}
+
+/* Fills out *w/*h with the page's client size; FALSE while minimized or degenerate. */
+static BOOL page_size(HWND d, int *w, int *h)
+{
+    RECT rc;
+    GetClientRect(d, &rc);
+    *w = rc.right;
+    *h = rc.bottom;
+    return *w > 0 && *h > 0;
+}
+
+static void layout_alerts(HWND d)
+{
+    int w, h, m = dlu_x(d, 6), gap = dlu_y(d, 4), bh = dlu_y(d, 14), lh, by;
+    if (!page_size(d, &w, &h))
+        return;
+    by = h - dlu_y(d, 6) - bh;
+    lh = (by - dlu_y(d, 6) - 2 * gap) / 2;
+    put(d, IDC_ALERT_LIST, m, dlu_y(d, 6), w - 2 * m, lh);
+    put(d, IDC_ALERT_DETAIL, m, dlu_y(d, 6) + lh + gap, w - 2 * m, lh);
+    put(d, IDC_ALERT_OPEN, m, by, dlu_x(d, 80), bh);
+    put(d, IDC_ALERT_ALLOW, m + dlu_x(d, 86), by, dlu_x(d, 90), bh);
+    put(d, IDC_ALERT_READ, w - m - dlu_x(d, 50), by, dlu_x(d, 50), bh);
+    fit_last_column(GetDlgItem(d, IDC_ALERT_LIST));
+}
+
+static void layout_history(HWND d)
+{
+    int w, h, m = dlu_x(d, 6), top = dlu_y(d, 24);
+    if (!page_size(d, &w, &h))
+        return;
+    put(d, IDC_HIST_LIST, m, top, w - 2 * m, h - dlu_y(d, 6) - top);
+    fit_last_column(GetDlgItem(d, IDC_HIST_LIST));
+}
+
+static void layout_rules(HWND d)
+{
+    int w, h, m = dlu_x(d, 6), bh = dlu_y(d, 14), cbh = dlu_y(d, 12), lt = dlu_y(d, 15);
+    int cb, avail, ah, ry, pt;
+    if (!page_size(d, &w, &h))
+        return;
+    cb = h - dlu_y(d, 6) - cbh;
+    /* lt..cb-6 holds: allow list, 3 + remove row (14) + 2, protected list */
+    avail = cb - dlu_y(d, 6) - lt - dlu_y(d, 3 + 14 + 2);
+    ah = avail * 2 / 5;
+    ry = lt + ah + dlu_y(d, 3);
+    pt = ry + bh + dlu_y(d, 2);
+    put(d, IDC_RULES_ALLOW_LABEL, m, dlu_y(d, 4), w - 2 * m, dlu_y(d, 10));
+    put(d, IDC_RULES_ALLOW_LIST, m, lt, w - 2 * m, ah);
+    put(d, IDC_RULES_REMOVE, w - m - dlu_x(d, 50), ry, dlu_x(d, 50), bh);
+    put(d, IDC_RULES_PROT_LABEL, m, ry + dlu_y(d, 2), w - 2 * m - dlu_x(d, 56), dlu_y(d, 10));
+    put(d, IDC_RULES_LIST, m, pt, w - 2 * m, cb - dlu_y(d, 6) - pt);
+    put(d, IDC_RULES_RAWDISK, m, cb, w - 2 * m, cbh);
+    fit_last_column(GetDlgItem(d, IDC_RULES_ALLOW_LIST));
+    fit_last_column(GetDlgItem(d, IDC_RULES_LIST));
+}
+
+static void layout_about(HWND d)
+{
+    static const int ids[] = { IDC_ABOUT_VERSION, IDC_ABOUT_DESC, IDC_ABOUT_PRIVACY,
+                               IDC_ABOUT_STATUS, IDC_ABOUT_SOURCE };
+    int w, h, x = dlu_x(d, 8), k;
+    if (!page_size(d, &w, &h))
+        return;
+    for (k = 0; k < (int)ARRAYSIZE(ids); k++) {
+        HWND c = GetDlgItem(d, ids[k]);
+        RECT r;
+        POINT p;
+        if (!c)
+            continue;
+        GetWindowRect(c, &r);
+        p.x = r.left;
+        p.y = r.top;
+        ScreenToClient(d, &p);
+        put(d, ids[k], x, p.y, w - 2 * x, r.bottom - r.top);
+    }
 }
 
 static INT_PTR CALLBACK child_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
 {
-    (void)dlg;
     (void)lp;
+    if (msg == WM_SIZE && dlg == g_child[TAB_ABOUT]) {
+        layout_about(dlg);
+        return TRUE;
+    }
     /* Esc inside a tab page closes the window like the X button. */
     if (msg == WM_COMMAND && LOWORD(wp) == IDCANCEL) {
         ShowWindow(g_main, SW_HIDE);
@@ -429,6 +543,9 @@ static INT_PTR CALLBACK alerts_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
     int i;
 
     switch (msg) {
+    case WM_SIZE:
+        layout_alerts(dlg);
+        return TRUE;
     case WM_INITDIALOG: {
         HWND list = GetDlgItem(dlg, IDC_ALERT_LIST);
         static const wchar_t *const cols[4] = { L"Zaman", L"Önem", L"Ne oldu", L"Program" };
@@ -623,6 +740,9 @@ static void on_rule_toggled(HWND list, const NMLISTVIEW *nm)
 static INT_PTR CALLBACK rules_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
+    case WM_SIZE:
+        layout_rules(dlg);
+        return TRUE;
     case WM_INITDIALOG: {
         HWND al = GetDlgItem(dlg, IDC_RULES_ALLOW_LIST), rl = GetDlgItem(dlg, IDC_RULES_LIST);
         static const wchar_t *const acols[2] = { L"Program yolu", L"Uygulama" };
@@ -801,6 +921,9 @@ static void show_history_detail(void)
 static INT_PTR CALLBACK history_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
+    case WM_SIZE:
+        layout_history(dlg);
+        return TRUE;
     case WM_INITDIALOG: {
         HWND list = GetDlgItem(dlg, IDC_HIST_LIST);
         static const wchar_t *const cols[6] = { L"Zaman", L"Önem", L"Eylem", L"Program", L"Kural",

@@ -16,6 +16,7 @@
 #define IDC_ABOUT_DESC    301
 #define IDC_ABOUT_STATUS  302
 #define IDC_ABOUT_SOURCE  303
+#define IDC_ABOUT_PRIVACY 304
 
 #define IDC_ALERT_LIST   400
 #define IDC_ALERT_DETAIL 401
@@ -35,5 +36,6 @@
 #define IDC_RULES_REMOVE      432
 #define IDC_RULES_LIST        433
 #define IDC_RULES_RAWDISK     434
+#define IDC_RULES_PROT_LABEL  435
 
 #endif
