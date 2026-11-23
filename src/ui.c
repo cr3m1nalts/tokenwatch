@@ -162,7 +162,7 @@ static INT_PTR ctl_color(HDC dc)
 }
 
 /* Colors and erasing shared by the main window and the pages. TRUE: handled, *res set. */
-static BOOL theme_message(HWND dlg, UINT msg, WPARAM wp, INT_PTR *res)
+BOOL theme_message(HWND dlg, UINT msg, WPARAM wp, INT_PTR *res)
 {
     switch (msg) {
     case WM_CTLCOLORDLG:
@@ -255,7 +255,57 @@ void error_box(HWND owner, const wchar_t *title, DWORD err)
         text = L"Geçersiz yol: tam bir dosya yolu olmalı ve % işareti içermemeli.";
     else if (!paths_format(m, ARRAYSIZE(m), L"rules.ini yazılamadı (hata %lu).", (unsigned long)err))
         text = L"rules.ini yazılamadı.";
-    MessageBoxW(owner, text, title, MB_OK | MB_ICONERROR);
+    ui_message(owner, title, text, TRUE);
+}
+
+/* ---- Message box in the theme: selectable read-only text, "Tamam" ------------------------ */
+
+typedef struct {
+    const wchar_t *title, *text;
+} message_args;
+
+static INT_PTR CALLBACK message_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
+{
+    INT_PTR res;
+    if (theme_message(dlg, msg, wp, &res))
+        return res;
+    switch (msg) {
+    case WM_INITDIALOG: {
+        const message_args *m = (const message_args *)lp;
+        HWND edit = GetDlgItem(dlg, IDC_MSG_TEXT);
+        theme_apply_window(dlg);
+        theme_apply_control(edit);
+        SetWindowTextW(dlg, m->title);
+        SetWindowTextW(edit, m->text);
+        SendMessageW(dlg, DM_SETDEFID, IDOK, 0);
+        SetFocus(GetDlgItem(dlg, IDOK));
+        return FALSE;
+    }
+    case WM_DRAWITEM:
+        draw_button((const DRAWITEMSTRUCT *)lp, TRUE);
+        return TRUE;
+    case WM_COMMAND:
+        if (LOWORD(wp) == IDOK || LOWORD(wp) == IDCANCEL) {
+            EndDialog(dlg, IDOK);
+            return TRUE;
+        }
+        break;
+    }
+    return FALSE;
+}
+
+/* A modal dialog loop dispatches posted messages, so WM_TW_DRAIN reaches the tray window
+   and alerts keep flowing (same as the confirm dialog). error picks only the title text
+   style: both kinds look the same. */
+void ui_message(HWND owner, const wchar_t *title, const wchar_t *text, BOOL error)
+{
+    message_args m;
+    m.title = title;
+    m.text = text;
+    (void)error;
+    if (DialogBoxParamW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_MESSAGE), owner, message_proc,
+                        (LPARAM)&m) == -1)
+        MessageBoxW(owner, text, title, MB_OK | (error ? MB_ICONERROR : MB_ICONINFORMATION));
 }
 
 /* ---- Shared drawing: buttons, severity tags, report lists, cards ------------------------ */

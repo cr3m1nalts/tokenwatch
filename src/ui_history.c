@@ -161,7 +161,7 @@ static void show_history_detail(void)
     if (paths_format(line, ARRAYSIZE(line), L"%ls: %ls\r\nKural: %ls\r\n", sev, action, rule))
         append_text(text, ARRAYSIZE(text), line);
     append_detail(text, ARRAYSIZE(text), e->exe, e->pid, e->file, FALSE); /* past event: no signature of today's binary */
-    MessageBoxW(g_main, text, L"Olay ayrıntısı", MB_OK | MB_ICONINFORMATION);
+    ui_message(g_main, L"Olay ayrıntısı", text, FALSE);
 }
 
 /* Severity of a list row (item lParam: index into g_hist); SEV_NONE for an unknown text,

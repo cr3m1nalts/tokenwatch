@@ -10,6 +10,7 @@
 #define IDD_TAB_ABOUT    104
 #define IDD_ALLOW_CONFIRM 105
 #define IDD_TAB_STATUS   106
+#define IDD_MESSAGE      107
 
 #define IDI_APP                1
 #define IDI_TRAY_NORMAL_LIGHT  10
@@ -32,6 +33,8 @@
 
 #define IDC_CONFIRM_TEXT 410
 #define IDC_CONFIRM_EXE  411
+#define IDC_MSG_TEXT     412
+#define IDC_CONFIRM_ENTER 413 /* default id of the confirm dialog: Enter acts on the focused button */
 
 #define IDC_HIST_FILTER  420
 #define IDC_HIST_WEEK    421

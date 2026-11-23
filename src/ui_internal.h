@@ -38,6 +38,11 @@ void set_cell(HWND list, int row, int col, const wchar_t *text);
 /* Appends s to buf (capacity cap), turning lone \n into \r\n. Truncates silently. */
 void append_text(wchar_t *buf, size_t cap, const wchar_t *s);
 void error_box(HWND owner, const wchar_t *title, DWORD err);
+/* Themed modal message (read-only selectable text, "Tamam"). text is shown as given: the
+   caller has already put external parts through paths_display. */
+void ui_message(HWND owner, const wchar_t *title, const wchar_t *text, BOOL error);
+/* Dialog colors and erasing in the theme (CTLCOLOR*, ERASEBKGND): for modal dialogs too. */
+BOOL theme_message(HWND dlg, UINT msg, WPARAM wp, INT_PTR *res);
 
 /* ---- ui.c: shared drawing in the theme colors ---- */
 /* v DIP in pixels at w's DPI. */

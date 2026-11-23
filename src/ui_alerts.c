@@ -285,6 +285,9 @@ static void open_location(const alert_rec *a)
 
 static INT_PTR CALLBACK confirm_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
 {
+    INT_PTR res;
+    if (theme_message(dlg, msg, wp, &res))
+        return res;
     switch (msg) {
     case WM_INITDIALOG: {
         const confirm_args *c = (const confirm_args *)lp;
@@ -299,11 +302,24 @@ static INT_PTR CALLBACK confirm_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
                          L"programı tanımıyorsanız izin vermeyin.",
                          c->rule))
             SetDlgItemTextW(dlg, IDC_CONFIRM_TEXT, t);
-        SendMessageW(dlg, DM_SETDEFID, IDCANCEL, 0);
+        theme_apply_window(dlg);
+        theme_apply_control(GetDlgItem(dlg, IDC_CONFIRM_EXE));
+        /* Owner-draw buttons do not take Enter themselves: a private default id lets
+           WM_COMMAND below act on the focused button. Vazgeç has the focus first. */
+        SendMessageW(dlg, DM_SETDEFID, IDC_CONFIRM_ENTER, 0);
         SetFocus(GetDlgItem(dlg, IDCANCEL));
         return FALSE;
     }
+    case WM_DRAWITEM:
+        draw_button((const DRAWITEMSTRUCT *)lp, GetDlgCtrlID(((const DRAWITEMSTRUCT *)lp)->hwndItem) == IDCANCEL);
+        return TRUE;
     case WM_COMMAND:
+        if (LOWORD(wp) == IDC_CONFIRM_ENTER) {
+            HWND f = GetFocus();
+            /* Enter: the focused button; anywhere else (the text box) means Vazgeç. */
+            EndDialog(dlg, f && GetDlgCtrlID(f) == IDOK && GetParent(f) == dlg ? IDOK : IDCANCEL);
+            return TRUE;
+        }
         if (LOWORD(wp) == IDOK || LOWORD(wp) == IDCANCEL) {
             EndDialog(dlg, LOWORD(wp));
             return TRUE;
