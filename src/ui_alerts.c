@@ -12,19 +12,68 @@
 
 /* ---- Alerts tab ---------------------------------------------------------------------- */
 
+/* Geometry in DIP. Buttons are 32 high plus a 3 DIP focus ring margin on every side. */
+#define A_TOP 4
+#define A_LIST_PAD 4  /* table inside its card */
+#define A_SEC_ABOVE 12 /* "Ayrıntı": 12 above, 20 text, 4 below */
+#define A_SEC_TEXT 20
+#define A_SEC_H (A_SEC_ABOVE + A_SEC_TEXT + 4)
+#define A_DET_PADX 12 /* detail text inside its card */
+#define A_DET_PADY 8
+#define A_BTN_H 38
+#define A_BTN_RING 3
+#define A_BTN_GAP 8   /* between button faces */
+#define A_BAR_GAP 12  /* detail card to the buttons */
+
+/* Placement from layout_alerts, used by paint_alerts (page client pixels). */
+static RECT g_list_card, g_sec, g_det_card;
+
 void layout_alerts(HWND d)
 {
-    int w, h, m = dlu_x(d, 6), gap = dlu_y(d, 4), bh = dlu_y(d, 14), lh, by;
+    int w, h, m = dlu_x(d, 6), ring = dpx(d, A_BTN_RING), bh = dpx(d, A_BTN_H), y, by, avail, lc, x, bw;
+    RECT r;
     if (!page_size(d, &w, &h))
         return;
-    by = h - dlu_y(d, 6) - bh;
-    lh = (by - dlu_y(d, 6) - 2 * gap) / 2;
-    put(d, IDC_ALERT_LIST, m, dlu_y(d, 6), w - 2 * m, lh);
-    put(d, IDC_ALERT_DETAIL, m, dlu_y(d, 6) + lh + gap, w - 2 * m, lh);
-    put(d, IDC_ALERT_OPEN, m, by, dlu_x(d, 80), bh);
-    put(d, IDC_ALERT_ALLOW, m + dlu_x(d, 86), by, dlu_x(d, 90), bh);
-    put(d, IDC_ALERT_READ, w - m - dlu_x(d, 50), by, dlu_x(d, 50), bh);
+    y = dpx(d, A_TOP);
+    by = h - bh;
+    avail = by - dpx(d, A_BAR_GAP) - y - dpx(d, A_SEC_H);
+    lc = avail / 2;
+    SetRect(&g_list_card, m, y, w - m, y + lc);
+    SetRect(&g_sec, m, g_list_card.bottom, w - m, g_list_card.bottom + dpx(d, A_SEC_H));
+    SetRect(&g_det_card, m, g_sec.bottom, w - m, by - dpx(d, A_BAR_GAP));
+    r = g_list_card;
+    InflateRect(&r, -dpx(d, A_LIST_PAD), -dpx(d, A_LIST_PAD));
+    put(d, IDC_ALERT_LIST, r.left, r.top, r.right - r.left, r.bottom - r.top);
+    r = g_det_card;
+    InflateRect(&r, -dpx(d, A_DET_PADX), -dpx(d, A_DET_PADY));
+    put(d, IDC_ALERT_DETAIL, r.left, r.top, r.right - r.left, r.bottom - r.top);
+    /* Button faces line up with the cards' edges. */
+    x = m - ring;
+    bw = button_width(GetDlgItem(d, IDC_ALERT_OPEN));
+    put(d, IDC_ALERT_OPEN, x, by, bw, bh);
+    x += bw - 2 * ring + dpx(d, A_BTN_GAP);
+    put(d, IDC_ALERT_ALLOW, x, by, button_width(GetDlgItem(d, IDC_ALERT_ALLOW)), bh);
+    bw = button_width(GetDlgItem(d, IDC_ALERT_READ));
+    put(d, IDC_ALERT_READ, w - m + ring - bw, by, bw, bh);
     fit_last_column(GetDlgItem(d, IDC_ALERT_LIST));
+    InvalidateRect(d, NULL, FALSE);
+}
+
+static void paint_alerts(HWND d, HDC dc)
+{
+    const theme_colors *c = theme_get();
+    RECT rc, t;
+    GetClientRect(d, &rc);
+    theme_paint_begin(dc, &rc);
+    theme_fill_round(&rc, 0.0f, c->bg, CLR_INVALID);
+    fill_card(d, &g_list_card);
+    fill_card(d, &g_det_card);
+    theme_paint_end();
+    t = g_sec;
+    t.top += dpx(d, A_SEC_ABOVE);
+    t.bottom = t.top + dpx(d, A_SEC_TEXT);
+    draw_text(dc, TW_FONT_SECTION, GetDpiForWindow(d), c->text, L"Ayrıntı", &t,
+              DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 }
 
 typedef struct {
@@ -298,6 +347,7 @@ INT_PTR CALLBACK alerts_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         int k, dpi = (int)GetDpiForWindow(dlg);
 
         ListView_SetExtendedListViewStyle(list, LVS_EX_FULLROWSELECT);
+        theme_list_header(list);
         for (k = 0; k < 4; k++) {
             LVCOLUMNW col;
             ZeroMemory(&col, sizeof(col));
@@ -308,6 +358,38 @@ INT_PTR CALLBACK alerts_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         }
         return TRUE;
     }
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(dlg, &ps);
+        if (dc) {
+            paint_alerts(dlg, dc);
+            EndPaint(dlg, &ps);
+        }
+        return TRUE;
+    }
+    case WM_CTLCOLORSTATIC: /* the read-only detail edit sits on its card */
+        if ((HWND)lp == GetDlgItem(dlg, IDC_ALERT_DETAIL)) {
+            SetTextColor((HDC)wp, theme_get()->text);
+            SetBkColor((HDC)wp, theme_get()->card);
+            return (INT_PTR)card_brush();
+        }
+        break;
+    case WM_MEASUREITEM:
+        if (((MEASUREITEMSTRUCT *)lp)->CtlType == ODT_LISTVIEW) {
+            measure_list_row(dlg, (MEASUREITEMSTRUCT *)lp);
+            return TRUE;
+        }
+        break;
+    case WM_DRAWITEM: {
+        const DRAWITEMSTRUCT *di = (const DRAWITEMSTRUCT *)lp;
+        if (di->CtlType == ODT_LISTVIEW)
+            draw_list_row(di, 1, (severity)di->itemData); /* item lParam: the severity */
+        else if (di->CtlType == ODT_BUTTON)
+            draw_button(di, di->CtlID == IDC_ALERT_ALLOW);
+        else
+            break;
+        return TRUE;
+    }
     case WM_NOTIFY: {
         const NMHDR *h = (const NMHDR *)lp;
         if (h->idFrom != IDC_ALERT_LIST)
@@ -315,18 +397,6 @@ INT_PTR CALLBACK alerts_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         if (h->code == LVN_ITEMCHANGED && !g_refreshing) {
             if (((const NMLISTVIEW *)lp)->uChanged & LVIF_STATE)
                 update_alert_detail();
-        } else if (h->code == NM_CUSTOMDRAW) {
-            NMLVCUSTOMDRAW *cd = (NMLVCUSTOMDRAW *)lp;
-            LRESULT res = CDRF_DODEFAULT;
-            if (cd->nmcd.dwDrawStage == CDDS_PREPAINT) {
-                res = CDRF_NOTIFYITEMDRAW;
-            } else if (cd->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) {
-                if ((severity)cd->nmcd.lItemlParam == SEV_YUKSEK)
-                    cd->clrText = theme_get()->high;
-                res = CDRF_NEWFONT;
-            }
-            SetWindowLongPtrW(dlg, DWLP_MSGRESULT, res);
-            return TRUE;
         }
         return FALSE;
     }

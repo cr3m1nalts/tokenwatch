@@ -39,6 +39,34 @@ void set_cell(HWND list, int row, int col, const wchar_t *text);
 void append_text(wchar_t *buf, size_t cap, const wchar_t *s);
 void error_box(HWND owner, const wchar_t *title, DWORD err);
 
+/* ---- ui.c: shared drawing in the theme colors ---- */
+/* v DIP in pixels at w's DPI. */
+int dpx(HWND w, int v);
+/* Brush in the card color (recreated with the theme). */
+HBRUSH card_brush(void);
+/* Button face: backdrop around the rounded corners; primary = accent fill, secondary = sel
+   fill + border; disabled is drawn at 40 % over the backdrop. Font is a TW_FONT_* role. */
+void draw_button_face(HDC dc, UINT dpi, const RECT *r, COLORREF backdrop, const wchar_t *text, int font,
+                      BOOL primary, BOOL enabled, BOOL pressed);
+/* WM_DRAWITEM of a BS_OWNERDRAW push button on a page: face, window text, focus ring. */
+void draw_button(const DRAWITEMSTRUCT *di, BOOL primary);
+/* Button width that fits its window text. */
+int button_width(HWND btn);
+/* "YÜKSEK" (high_bg / high) or "ORTA" (sel / text2) pill at the left of cell, on backdrop. */
+void draw_sev_tag(HDC dc, UINT dpi, const RECT *cell, severity sev, COLORREF backdrop);
+/* LVS_OWNERDRAWFIXED report row: cells with an ellipsis; column sev_col as a tag (SEV_NONE:
+   its text). */
+void draw_list_row(const DRAWITEMSTRUCT *di, int sev_col, severity sev);
+/* WM_MEASUREITEM of an owner-drawn report list. */
+void measure_list_row(HWND dlg, MEASUREITEMSTRUCT *mi);
+/* Header of a report list in the card color with text2 text (the header's NM_CUSTOMDRAW
+   goes to the list, not the page, so the list is subclassed). */
+void theme_list_header(HWND list);
+/* Rounded card r (radius 8 DIP) in the card color with a border; inside a paint block. */
+void fill_card(HWND d, const RECT *r);
+/* Text in a theme font with GDI (transparent background). */
+void draw_text(HDC dc, int font, UINT dpi, COLORREF color, const wchar_t *s, RECT *r, UINT flags);
+
 /* ---- ui_alerts.c ---- */
 /* Rebuilds the list from the unread alerts; keeps the selection on keep (if still unread). */
 void refresh_alerts(const alert_rec *keep);

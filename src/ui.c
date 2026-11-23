@@ -27,6 +27,7 @@ HWND g_child[TAB_COUNT];
 int g_page = TAB_STATUS;
 static RECT g_title_rc; /* page title, main window client coordinates */
 static HBRUSH g_bg;     /* theme bg: window, pages and their static controls */
+static HBRUSH g_card;   /* theme card: cards, list headers, the alert detail */
 static HICON g_icon_big, g_icon_small, g_tray_icons[3];
 static HANDLE g_stop;
 ui_status g_status;
@@ -257,6 +258,267 @@ void error_box(HWND owner, const wchar_t *title, DWORD err)
     MessageBoxW(owner, text, title, MB_OK | MB_ICONERROR);
 }
 
+/* ---- Shared drawing: buttons, severity tags, report lists, cards ------------------------ */
+
+#define BTN_RING_DIP 3  /* the focus ring sits around the face */
+#define BTN_PAD_DIP 14  /* face text padding */
+#define CELL_PAD_DIP 8  /* list cell text padding */
+#define ROW_DIP 32      /* list row height */
+
+int dpx(HWND w, int v)
+{
+    return MulDiv(v, (int)GetDpiForWindow(w), 96);
+}
+
+HBRUSH card_brush(void)
+{
+    return g_card;
+}
+
+void draw_text(HDC dc, int font, UINT dpi, COLORREF color, const wchar_t *s, RECT *r, UINT flags)
+{
+    HGDIOBJ of = SelectObject(dc, theme_font(font, dpi));
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, color);
+    DrawTextW(dc, s, -1, r, flags | DT_NOPREFIX);
+    SelectObject(dc, of);
+}
+
+/* pct % of a over b. */
+static COLORREF mix(COLORREF a, COLORREF b, int pct)
+{
+    return RGB((GetRValue(a) * pct + GetRValue(b) * (100 - pct)) / 100,
+               (GetGValue(a) * pct + GetGValue(b) * (100 - pct)) / 100,
+               (GetBValue(a) * pct + GetBValue(b) * (100 - pct)) / 100);
+}
+
+void draw_button_face(HDC dc, UINT dpi, const RECT *r, COLORREF backdrop, const wchar_t *text, int font,
+                      BOOL primary, BOOL enabled, BOOL pressed)
+{
+    const theme_colors *c = theme_get();
+    COLORREF fill, edge, fg;
+    RECT t = *r;
+
+    if (c->high_contrast) { /* system colors only */
+        fill = primary && enabled ? c->accent : c->bg;
+        edge = primary && enabled ? CLR_INVALID : (enabled ? c->text : c->text2);
+        fg = !enabled ? c->text2 : primary ? c->bg : c->text;
+    } else {
+        if (primary) {
+            /* Text on the accent: white in light mode, black in dark (as the mockup). */
+            fill = pressed ? mix(c->accent, backdrop, 80) : c->accent;
+            edge = CLR_INVALID;
+            fg = c->dark ? RGB(0, 0, 0) : RGB(0xFF, 0xFF, 0xFF);
+        } else {
+            fill = pressed ? c->card : c->sel;
+            edge = c->border;
+            fg = pressed ? c->text2 : c->text;
+        }
+        if (!enabled) { /* 40 % opacity */
+            fill = mix(fill, backdrop, 40);
+            if (edge != CLR_INVALID)
+                edge = mix(edge, backdrop, 40);
+            fg = mix(fg, backdrop, 40);
+        }
+    }
+    theme_paint_begin(dc, r);
+    theme_fill_round(r, 0.0f, backdrop, CLR_INVALID);
+    theme_fill_round(r, 4.0f * (float)dpi / 96.0f, fill, edge);
+    theme_paint_end();
+    t.left += MulDiv(4, (int)dpi, 96);
+    t.right -= MulDiv(4, (int)dpi, 96);
+    draw_text(dc, font, dpi, fg, text, &t, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS);
+}
+
+void draw_button(const DRAWITEMSTRUCT *di, BOOL primary)
+{
+    UINT dpi = GetDpiForWindow(di->hwndItem);
+    int ring = MulDiv(BTN_RING_DIP, (int)dpi, 96);
+    RECT r = di->rcItem, face = r;
+    wchar_t text[128];
+
+    if (!GetWindowTextW(di->hwndItem, text, ARRAYSIZE(text)))
+        text[0] = 0;
+    FillRect(di->hDC, &r, g_bg); /* buttons sit on the page background */
+    InflateRect(&face, -ring, -ring);
+    draw_button_face(di->hDC, dpi, &face, theme_get()->bg, text, TW_FONT_BODY, primary,
+                     !(di->itemState & ODS_DISABLED), (di->itemState & ODS_SELECTED) != 0);
+    if ((di->itemState & ODS_FOCUS) && !(di->itemState & ODS_NOFOCUSRECT))
+        theme_draw_focus(di->hDC, &r);
+}
+
+int button_width(HWND btn)
+{
+    wchar_t text[128];
+    SIZE sz = { 0, 0 };
+    HDC dc = GetDC(btn);
+    int w;
+
+    if (!GetWindowTextW(btn, text, ARRAYSIZE(text)))
+        text[0] = 0;
+    if (dc) {
+        HGDIOBJ of = SelectObject(dc, theme_font(TW_FONT_BODY, GetDpiForWindow(btn)));
+        GetTextExtentPoint32W(dc, text, (int)wcslen(text), &sz);
+        SelectObject(dc, of);
+        ReleaseDC(btn, dc);
+    }
+    w = sz.cx + 2 * dpx(btn, BTN_PAD_DIP + BTN_RING_DIP);
+    return w < dpx(btn, 80) ? dpx(btn, 80) : w;
+}
+
+void draw_sev_tag(HDC dc, UINT dpi, const RECT *cell, severity sev, COLORREF backdrop)
+{
+    const theme_colors *c = theme_get();
+    const wchar_t *name = severity_name(sev);
+    BOOL high = sev == SEV_YUKSEK;
+    COLORREF fill = high ? c->high_bg : c->sel, fg = high ? c->high : c->text2, edge = CLR_INVALID;
+    int h = MulDiv(20, (int)dpi, 96), pad = MulDiv(6, (int)dpi, 96);
+    SIZE sz = { 0, 0 };
+    HGDIOBJ of;
+    RECT r;
+
+    if (c->high_contrast) { /* outlined, in the window text color */
+        fill = c->bg;
+        edge = c->text;
+        fg = c->text;
+    }
+    of = SelectObject(dc, theme_font(TW_FONT_SMALL, dpi));
+    GetTextExtentPoint32W(dc, name, (int)wcslen(name), &sz);
+    SelectObject(dc, of);
+    r.left = cell->left + MulDiv(CELL_PAD_DIP, (int)dpi, 96);
+    r.right = r.left + sz.cx + 2 * pad;
+    if (r.right > cell->right - 2)
+        r.right = cell->right - 2;
+    r.top = (cell->top + cell->bottom - h) / 2;
+    r.bottom = r.top + h;
+    if (r.right <= r.left)
+        return;
+    theme_paint_begin(dc, &r);
+    theme_fill_round(&r, 0.0f, backdrop, CLR_INVALID);
+    theme_fill_round(&r, 4.0f * (float)dpi / 96.0f, fill, edge);
+    theme_paint_end();
+    draw_text(dc, TW_FONT_SMALL, dpi, fg, name, &r, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS);
+}
+
+void draw_list_row(const DRAWITEMSTRUCT *di, int sev_col, severity sev)
+{
+    const theme_colors *c = theme_get();
+    HWND list = di->hwndItem, header = ListView_GetHeader(list);
+    UINT dpi = GetDpiForWindow(list);
+    BOOL selected = (di->itemState & ODS_SELECTED) != 0;
+    COLORREF back = selected ? c->sel : c->card;
+    COLORREF fg = c->high_contrast && selected ? GetSysColor(COLOR_HIGHLIGHTTEXT) : c->text;
+    int k, n = header ? Header_GetItemCount(header) : 0, pad = MulDiv(CELL_PAD_DIP, (int)dpi, 96);
+    RECT r = di->rcItem, sel = r;
+    wchar_t text[MAX_PATH * 2];
+
+    InflateRect(&sel, -MulDiv(2, (int)dpi, 96), -1);
+    theme_paint_begin(di->hDC, &r);
+    theme_fill_round(&r, 0.0f, c->card, CLR_INVALID);
+    if (selected)
+        theme_fill_round(&sel, 4.0f * (float)dpi / 96.0f, c->sel, CLR_INVALID);
+    theme_paint_end();
+
+    for (k = 0; k < n; k++) {
+        RECT hr, cell;
+        if (!Header_GetItemRect(header, k, &hr))
+            continue;
+        SetRect(&cell, r.left + hr.left, r.top, r.left + hr.right, r.bottom);
+        if (k == sev_col && sev != SEV_NONE) {
+            draw_sev_tag(di->hDC, dpi, &cell, sev, back);
+            continue;
+        }
+        ListView_GetItemText(list, (int)di->itemID, k, text, ARRAYSIZE(text));
+        cell.left += pad;
+        cell.right -= pad / 2;
+        if (cell.right > cell.left)
+            draw_text(di->hDC, TW_FONT_BODY, dpi, fg, text, &cell,
+                      DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+    }
+    /* Focus ring on the focused row while the list has the focus and cues are shown. */
+    if ((di->itemState & ODS_FOCUS) && GetFocus() == list &&
+        !(SendMessageW(list, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS))
+        theme_draw_focus(di->hDC, &sel);
+}
+
+void measure_list_row(HWND dlg, MEASUREITEMSTRUCT *mi)
+{
+    mi->itemHeight = (UINT)dpx(dlg, ROW_DIP);
+}
+
+static LRESULT header_custom_draw(const NMHDR *h)
+{
+    const NMCUSTOMDRAW *cd = (const NMCUSTOMDRAW *)h;
+    const theme_colors *c = theme_get();
+    UINT dpi = GetDpiForWindow(h->hwndFrom);
+    RECT r = cd->rc, line;
+    HBRUSH edge;
+
+    if (cd->dwDrawStage == CDDS_PREPAINT)
+        return CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT;
+    if (cd->dwDrawStage == CDDS_POSTPAINT) {
+        /* The strip right of the last column. */
+        int n = Header_GetItemCount(h->hwndFrom);
+        RECT last;
+        GetClientRect(h->hwndFrom, &r);
+        if (n > 0 && Header_GetItemRect(h->hwndFrom, n - 1, &last))
+            r.left = last.right;
+    } else if (cd->dwDrawStage != CDDS_ITEMPREPAINT) {
+        return CDRF_DODEFAULT;
+    }
+    if (r.right <= r.left)
+        return CDRF_SKIPDEFAULT;
+    FillRect(cd->hdc, &r, g_card);
+    line = r;
+    line.top = line.bottom - 1;
+    edge = CreateSolidBrush(c->border);
+    if (edge) {
+        FillRect(cd->hdc, &line, edge);
+        DeleteObject(edge);
+    }
+    if (cd->dwDrawStage == CDDS_ITEMPREPAINT) {
+        wchar_t text[64];
+        HDITEMW it;
+        ZeroMemory(&it, sizeof(it));
+        it.mask = HDI_TEXT;
+        it.pszText = text;
+        it.cchTextMax = ARRAYSIZE(text);
+        text[0] = 0;
+        SendMessageW(h->hwndFrom, HDM_GETITEMW, (WPARAM)cd->dwItemSpec, (LPARAM)&it);
+        r.left += MulDiv(CELL_PAD_DIP, (int)dpi, 96);
+        r.right -= MulDiv(CELL_PAD_DIP, (int)dpi, 96) / 2;
+        if (r.right > r.left)
+            draw_text(cd->hdc, TW_FONT_BODY, dpi, c->high_contrast ? c->text : c->text2, text, &r,
+                      DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+    }
+    return CDRF_SKIPDEFAULT;
+}
+
+static LRESULT CALLBACK list_subclass(HWND w, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR data)
+{
+    (void)data;
+    if (msg == WM_NOTIFY) {
+        const NMHDR *h = (const NMHDR *)lp;
+        if (h->code == NM_CUSTOMDRAW && h->hwndFrom == ListView_GetHeader(w))
+            return header_custom_draw(h);
+    } else if (msg == WM_NCDESTROY) {
+        RemoveWindowSubclass(w, list_subclass, id);
+    }
+    return DefSubclassProc(w, msg, wp, lp);
+}
+
+void theme_list_header(HWND list)
+{
+    if (list)
+        SetWindowSubclass(list, list_subclass, 1, 0);
+}
+
+void fill_card(HWND d, const RECT *r)
+{
+    const theme_colors *c = theme_get();
+    theme_fill_round(r, 8.0f * (float)GetDpiForWindow(d) / 96.0f, c->card, c->border);
+}
+
 /* ---- Shell: menu, page title, theme, DPI ------------------------------------------------ */
 
 void ui_select_page(int page)
@@ -445,6 +707,12 @@ static void ui_apply_theme(void)
         if (g_bg)
             DeleteObject(g_bg);
         g_bg = br;
+    }
+    br = CreateSolidBrush(theme_get()->card);
+    if (br) {
+        if (g_card)
+            DeleteObject(g_card);
+        g_card = br;
     }
     theme_apply_window(g_main);
     EnumChildWindows(g_main, theme_child, (LPARAM)dpi);
@@ -685,6 +953,7 @@ BOOL ui_init(HANDLE stop_event)
     g_stop = stop_event;
     theme_refresh();
     g_bg = CreateSolidBrush(theme_get()->bg); /* before the first WM_CTLCOLOR* */
+    g_card = CreateSolidBrush(theme_get()->card);
     if (!CreateDialogParamW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_MAIN), NULL, main_proc, 0))
         return FALSE;
     alert_set_tray_callback(on_tray);
@@ -740,6 +1009,10 @@ void ui_shutdown(void)
     if (g_bg) {
         DeleteObject(g_bg);
         g_bg = NULL;
+    }
+    if (g_card) {
+        DeleteObject(g_card);
+        g_card = NULL;
     }
     theme_shutdown();
     if (g_com_ok) {

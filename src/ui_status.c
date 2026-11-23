@@ -381,17 +381,12 @@ static void draw_row(const DRAWITEMSTRUCT *di)
     theme_fill_round(&r, 0.0f, c->bg, CLR_INVALID);
     theme_fill_round(&r, 6.0f * (float)dpi / 96.0f, pressed ? c->sel : c->card, c->border);
     theme_fill_round(&dr, (float)dot / 2.0f, c->high, CLR_INVALID);
-    theme_fill_round(&btn, 4.0f * (float)dpi / 96.0f, c->accent, CLR_INVALID);
     theme_paint_end();
+    draw_button_face(dc, dpi, &btn, pressed ? c->sel : c->card, L"Gör", TW_FONT_SMALL, TRUE, TRUE, FALSE);
 
     SetBkMode(dc, TRANSPARENT);
     two_lines(dc, dpi, &r, dr.right + sdip(d, 12), btn.left - sdip(d, 12), TW_FONT_BODY, g_row_text[i],
               g_row_sub[i]);
-    /* Text on the accent: white in light mode, black in dark (as the mockup); window color in
-       high contrast. */
-    text_at(dc, TW_FONT_SMALL, dpi,
-            c->high_contrast ? c->bg : (c->dark ? RGB(0, 0, 0) : RGB(0xFF, 0xFF, 0xFF)), L"Gör", &btn,
-            DT_SINGLELINE | DT_VCENTER | DT_CENTER);
     if ((di->itemState & ODS_FOCUS) && !(di->itemState & ODS_NOFOCUSRECT))
         theme_draw_focus(dc, &r);
 }

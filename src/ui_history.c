@@ -5,17 +5,60 @@
 
 #include "history.h"
 #include "paths.h"
+#include "theme.h"
 #include "ui_res.h"
 
 /* ---- History tab --------------------------------------------------------------------- */
 
+/* Geometry in DIP. */
+#define H_TOP 4
+#define H_COMBO_W 150
+#define H_CHECK_GAP 16 /* combo box to the check box */
+#define H_CARD_GAP 10  /* filter row to the card */
+#define H_LIST_PAD 4
+#define H_NOTE_GAP 8
+#define H_NOTE_H 20
+
+static const wchar_t *const HIST_NOTE = L"Ayrıntı için satıra çift tıklayın.";
+
+/* Placement from layout_history, used by paint_history (page client pixels). */
+static RECT g_hist_card, g_note;
+
 void layout_history(HWND d)
 {
-    int w, h, m = dlu_x(d, 6), top = dlu_y(d, 24);
+    int w, h, m = dlu_x(d, 6), y = dpx(d, H_TOP), ch, cw;
+    HWND combo = GetDlgItem(d, IDC_HIST_FILTER), check = GetDlgItem(d, IDC_HIST_WEEK);
+    RECT r;
     if (!page_size(d, &w, &h))
         return;
-    put(d, IDC_HIST_LIST, m, top, w - 2 * m, h - dlu_y(d, 6) - top);
+    /* A drop-down list's height includes the list; its window rect is the closed box. */
+    put(d, IDC_HIST_FILTER, m, y, dpx(d, H_COMBO_W), dpx(d, 200));
+    if (combo && GetWindowRect(combo, &r))
+        ch = r.bottom - r.top;
+    else
+        ch = dpx(d, 30);
+    cw = button_width(check) + dpx(d, 12); /* box and gap besides the text */
+    put(d, IDC_HIST_WEEK, m + dpx(d, H_COMBO_W + H_CHECK_GAP), y, cw, ch);
+    SetRect(&g_note, m, h - dpx(d, H_NOTE_H), w - m, h);
+    SetRect(&g_hist_card, m, y + ch + dpx(d, H_CARD_GAP), w - m, g_note.top - dpx(d, H_NOTE_GAP));
+    r = g_hist_card;
+    InflateRect(&r, -dpx(d, H_LIST_PAD), -dpx(d, H_LIST_PAD));
+    put(d, IDC_HIST_LIST, r.left, r.top, r.right - r.left, r.bottom - r.top);
     fit_last_column(GetDlgItem(d, IDC_HIST_LIST));
+    InvalidateRect(d, NULL, FALSE);
+}
+
+static void paint_history(HWND d, HDC dc)
+{
+    const theme_colors *c = theme_get();
+    RECT rc, t = g_note;
+    GetClientRect(d, &rc);
+    theme_paint_begin(dc, &rc);
+    theme_fill_round(&rc, 0.0f, c->bg, CLR_INVALID);
+    fill_card(d, &g_hist_card);
+    theme_paint_end();
+    draw_text(dc, TW_FONT_SMALL, GetDpiForWindow(d), c->text2, HIST_NOTE, &t,
+              DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
 }
 
 #define HIST_MAX 1000
@@ -121,6 +164,19 @@ static void show_history_detail(void)
     MessageBoxW(g_main, text, L"Olay ayrıntısı", MB_OK | MB_ICONINFORMATION);
 }
 
+/* Severity of a list row (item lParam: index into g_hist); SEV_NONE for an unknown text,
+   which the cell then shows as it is. */
+static severity row_severity(LPARAM i)
+{
+    if (i < 0 || i >= g_hist_n)
+        return SEV_NONE;
+    if (wcscmp(g_hist[i].sev, severity_name(SEV_YUKSEK)) == 0)
+        return SEV_YUKSEK;
+    if (wcscmp(g_hist[i].sev, severity_name(SEV_ORTA)) == 0)
+        return SEV_ORTA;
+    return SEV_NONE;
+}
+
 INT_PTR CALLBACK history_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
@@ -135,6 +191,7 @@ INT_PTR CALLBACK history_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         int k, dpi = (int)GetDpiForWindow(dlg);
 
         ListView_SetExtendedListViewStyle(list, LVS_EX_FULLROWSELECT);
+        theme_list_header(list);
         for (k = 0; k < 6; k++) {
             LVCOLUMNW col;
             ZeroMemory(&col, sizeof(col));
@@ -146,6 +203,28 @@ INT_PTR CALLBACK history_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         SendDlgItemMessageW(dlg, IDC_HIST_FILTER, CB_ADDSTRING, 0, (LPARAM)L"Tümü");
         SendDlgItemMessageW(dlg, IDC_HIST_FILTER, CB_ADDSTRING, 0, (LPARAM)L"Sadece YÜKSEK");
         SendDlgItemMessageW(dlg, IDC_HIST_FILTER, CB_SETCURSEL, 0, 0);
+        return TRUE;
+    }
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(dlg, &ps);
+        if (dc) {
+            paint_history(dlg, dc);
+            EndPaint(dlg, &ps);
+        }
+        return TRUE;
+    }
+    case WM_MEASUREITEM:
+        if (((MEASUREITEMSTRUCT *)lp)->CtlType == ODT_LISTVIEW) {
+            measure_list_row(dlg, (MEASUREITEMSTRUCT *)lp);
+            return TRUE;
+        }
+        break;
+    case WM_DRAWITEM: {
+        const DRAWITEMSTRUCT *di = (const DRAWITEMSTRUCT *)lp;
+        if (di->CtlType != ODT_LISTVIEW)
+            break;
+        draw_list_row(di, 1, row_severity((LPARAM)di->itemData));
         return TRUE;
     }
     case WM_NOTIFY: {
