@@ -35,6 +35,10 @@ add_executable(tokenwatch
   src/proc.c
   src/procguard.c
   src/ui.c
+  src/ui_alerts.c
+  src/ui_history.c
+  src/ui_rules.c
+  src/ui_about.c
   src/theme.c
   src/d2d.cpp
   src/ui.rc

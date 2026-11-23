@@ -1,0 +1,353 @@
+#include "ui_internal.h"
+
+#include <commctrl.h>
+#include <shlobj.h>
+#include <wchar.h>
+
+#include "paths.h"
+#include "proc.h"
+#include "rules.h"
+#include "theme.h"
+#include "ui_res.h"
+
+/* ---- Alerts tab ---------------------------------------------------------------------- */
+
+void layout_alerts(HWND d)
+{
+    int w, h, m = dlu_x(d, 6), gap = dlu_y(d, 4), bh = dlu_y(d, 14), lh, by;
+    if (!page_size(d, &w, &h))
+        return;
+    by = h - dlu_y(d, 6) - bh;
+    lh = (by - dlu_y(d, 6) - 2 * gap) / 2;
+    put(d, IDC_ALERT_LIST, m, dlu_y(d, 6), w - 2 * m, lh);
+    put(d, IDC_ALERT_DETAIL, m, dlu_y(d, 6) + lh + gap, w - 2 * m, lh);
+    put(d, IDC_ALERT_OPEN, m, by, dlu_x(d, 80), bh);
+    put(d, IDC_ALERT_ALLOW, m + dlu_x(d, 86), by, dlu_x(d, 90), bh);
+    put(d, IDC_ALERT_READ, w - m - dlu_x(d, 50), by, dlu_x(d, 50), bh);
+    fit_last_column(GetDlgItem(d, IDC_ALERT_LIST));
+}
+
+typedef struct {
+    const wchar_t *exe;
+    const wchar_t *rule;
+} confirm_args;
+
+static HWND alerts_item(int id)
+{
+    return g_child[TAB_ALERTS] ? GetDlgItem(g_child[TAB_ALERTS], id) : NULL;
+}
+
+static BOOL same_alert(const alert_rec *a, const alert_rec *k)
+{
+    return CompareFileTime(&a->when, &k->when) == 0 && a->pid == k->pid && a->action == k->action &&
+           wcscmp(a->exe, k->exe) == 0 && wcscmp(a->file, k->file) == 0;
+}
+
+/* Index of the unread alert equal to k, or -1. */
+int find_unread(const alert_rec *k)
+{
+    int i, n = alert_unread_count();
+    for (i = 0; i < n; i++)
+        if (same_alert(alert_unread_get(i), k))
+            return i;
+    return -1;
+}
+
+/* Copies the selected alert (a copy: the list pointer dies at the next mark_read/drain). */
+BOOL selected_alert(alert_rec *out)
+{
+    HWND list = alerts_item(IDC_ALERT_LIST);
+    int i = list ? ListView_GetNextItem(list, -1, LVNI_SELECTED) : -1;
+    if (i < 0 || i >= alert_unread_count())
+        return FALSE;
+    *out = *alert_unread_get(i);
+    return TRUE;
+}
+
+/* Signature of the last exe asked for. Selection changes and list rebuilds ask again for
+   the same exe; WinVerifyTrust hashes the whole file, so it runs once per new exe. */
+static wchar_t g_sig_exe[MAX_PATH];
+static BOOL g_sig_ok;
+
+static BOOL exe_signed(const wchar_t *exe)
+{
+    if (!g_sig_exe[0] || wcscmp(g_sig_exe, exe) != 0) {
+        g_sig_ok = proc_signature_ok(exe);
+        if (!paths_copy(g_sig_exe, ARRAYSIZE(g_sig_exe), exe))
+            g_sig_exe[0] = 0;
+    }
+    return g_sig_ok;
+}
+
+static BOOL allow_blocked(const alert_rec *a)
+{
+    if (!a->exe[0] || !a->rule || a->rule->is_decoy || a->rule == rules_raw_disk())
+        return TRUE;
+    if (a->action && (wcscmp(a->action, L"hata ayıklama portuyla başlattı") == 0 ||
+                      wcscmp(a->action, L"gölge kopyadan açtı") == 0))
+        return TRUE;
+    return !exe_signed(a->exe);
+}
+
+/* Program / PID / signature / target lines shared by the alert pane and the history popup.
+   text must be initialized. Returns TRUE when the program is unsigned. */
+BOOL append_detail(wchar_t *text, size_t cap, const wchar_t *exe, DWORD pid, const wchar_t *file,
+                          BOOL check_sig)
+{
+    wchar_t line[MAX_PATH * 3], exe_d[MAX_PATH], file_d[MAX_PATH * 2];
+    BOOL unsigned_exe = FALSE;
+
+    paths_display(exe_d, ARRAYSIZE(exe_d), exe);
+    paths_display(file_d, ARRAYSIZE(file_d), file);
+    if (!exe[0]) {
+        append_text(text, cap, L"Program: bilinmiyor\r\n");
+    } else {
+        unsigned_exe = check_sig && !exe_signed(exe);
+        if (check_sig) {
+            if (paths_format(line, ARRAYSIZE(line), L"Program: %ls\r\nPID: %lu\r\nİmza: %ls\r\n", exe_d,
+                             (unsigned long)pid, unsigned_exe ? L"imzasız" : L"imza geçerli"))
+                append_text(text, cap, line);
+        } else if (paths_format(line, ARRAYSIZE(line), L"Program: %ls\r\nPID: %lu\r\n", exe_d,
+                                (unsigned long)pid)) {
+            append_text(text, cap, line);
+        }
+    }
+    if (file[0] && paths_format(line, ARRAYSIZE(line), L"Dosya/hedef: %ls\r\n", file_d))
+        append_text(text, cap, line);
+    return unsigned_exe;
+}
+
+/* What the detail pane shows, so an unchanged selection is not rebuilt (list rebuilds and
+   selection notifications come often). */
+static alert_rec g_shown;
+static BOOL g_shown_valid, g_shown_sel;
+
+static void update_alert_detail(void)
+{
+    static wchar_t text[8192];
+    alert_rec a;
+    HWND d = g_child[TAB_ALERTS];
+    wchar_t line[MAX_PATH * 3];
+    BOOL unsigned_exe = FALSE, sel;
+
+    if (!d)
+        return;
+    sel = selected_alert(&a);
+    if (g_shown_valid && sel == g_shown_sel && (!sel || same_alert(&a, &g_shown)))
+        return;
+    g_shown_valid = TRUE;
+    g_shown_sel = sel;
+    if (sel)
+        g_shown = a;
+    text[0] = 0;
+    if (sel) {
+        const rule_guide *gl[16];
+        int n = 0, k;
+
+        unsigned_exe = append_detail(text, ARRAYSIZE(text), a.exe, a.pid, a.file, TRUE);
+        append_text(text, ARRAYSIZE(text),
+                    L"\r\nBu adımları mümkünse telefondan yapın: zararlı hâlâ çalışıyor olabilir.\r\n");
+        if (a.rule && rules_guide(a.rule))
+            gl[n++] = rules_guide(a.rule);
+        else if (a.rule && a.rule->is_decoy)
+            n = rules_all_guides(gl, ARRAYSIZE(gl));
+        for (k = 0; k < n; k++)
+            if (paths_format(line, ARRAYSIZE(line), L"\r\n%ls\r\n%ls\r\n", gl[k]->title, gl[k]->text))
+                append_text(text, ARRAYSIZE(text), line);
+        if (unsigned_exe)
+            append_text(text, ARRAYSIZE(text),
+                        L"\r\nİmzasız program: pencereden izin verilemez. Gerçekten gerekiyorsa "
+                        L"rules.ini'yi elle düzenleyin.\r\n");
+    }
+    SetDlgItemTextW(d, IDC_ALERT_DETAIL, text);
+    EnableWindow(GetDlgItem(d, IDC_ALERT_OPEN), sel && a.exe[0]);
+    EnableWindow(GetDlgItem(d, IDC_ALERT_READ), sel);
+    EnableWindow(GetDlgItem(d, IDC_ALERT_ALLOW), sel && !allow_blocked(&a));
+}
+
+/* Rebuilds the list from the unread alerts; keeps the selection on keep (if still unread). */
+void refresh_alerts(const alert_rec *keep)
+{
+    HWND list = alerts_item(IDC_ALERT_LIST);
+    int i, n = alert_unread_count(), sel;
+
+    update_nav_badge();
+    if (!list)
+        return;
+    g_refreshing = TRUE;
+    SendMessageW(list, WM_SETREDRAW, FALSE, 0);
+    ListView_DeleteAllItems(list);
+    for (i = 0; i < n; i++) {
+        const alert_rec *a = alert_unread_get(i);
+        FILETIME lt;
+        SYSTEMTIME st;
+        wchar_t t[16], what[256];
+        LVITEMW it;
+
+        FileTimeToLocalFileTime(&a->when, &lt);
+        FileTimeToSystemTime(&lt, &st);
+        if (!paths_format(t, ARRAYSIZE(t), L"%02u:%02u:%02u", st.wHour, st.wMinute, st.wSecond))
+            t[0] = 0;
+        if (!paths_format(what, ARRAYSIZE(what), L"%ls: %ls", a->rule ? a->rule->name : L"",
+                          a->action ? a->action : L""))
+            what[0] = 0;
+        ZeroMemory(&it, sizeof(it));
+        it.mask = LVIF_TEXT | LVIF_PARAM;
+        it.iItem = i;
+        it.pszText = t;
+        it.lParam = (LPARAM)a->sev;
+        SendMessageW(list, LVM_INSERTITEMW, 0, (LPARAM)&it);
+        ListView_SetItemText(list, i, 1, (LPWSTR)severity_name(a->sev));
+        ListView_SetItemText(list, i, 2, what);
+        set_cell(list, i, 3, base_name(a->exe));
+    }
+    SendMessageW(list, WM_SETREDRAW, TRUE, 0);
+    g_refreshing = FALSE;
+
+    sel = keep ? find_unread(keep) : -1;
+    if (sel < 0 && n > 0)
+        sel = 0;
+    if (sel >= 0)
+        ListView_SetItemState(list, sel, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+    update_alert_detail();
+}
+
+static void open_location(const alert_rec *a)
+{
+    PIDLIST_ABSOLUTE pidl = NULL;
+
+    if (!g_com_ok || !a->exe[0])
+        return;
+    if (SUCCEEDED(SHParseDisplayName(a->exe, NULL, &pidl, 0, NULL))) {
+        SHOpenFolderAndSelectItems(pidl, 0, NULL, 0);
+        ILFree(pidl);
+    }
+}
+
+static INT_PTR CALLBACK confirm_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
+{
+    switch (msg) {
+    case WM_INITDIALOG: {
+        const confirm_args *c = (const confirm_args *)lp;
+        wchar_t t[512], exe_d[MAX_PATH];
+        /* The full path in a wrapping, scrollable box: a long path must never be cut off. */
+        paths_display(exe_d, ARRAYSIZE(exe_d), c->exe);
+        SetDlgItemTextW(dlg, IDC_CONFIRM_EXE, exe_d);
+        /* Only signed exes get here (allow_blocked), so the signature is valid. */
+        if (paths_format(t, ARRAYSIZE(t),
+                         L"İmza: geçerli\n\nBu program sadece %ls dosyalarına ve süreçlerine "
+                         L"erişebilecek. Diğer uygulamalara dokunursa yine uyarı gelir.\n\nBu "
+                         L"programı tanımıyorsanız izin vermeyin.",
+                         c->rule))
+            SetDlgItemTextW(dlg, IDC_CONFIRM_TEXT, t);
+        SendMessageW(dlg, DM_SETDEFID, IDCANCEL, 0);
+        SetFocus(GetDlgItem(dlg, IDCANCEL));
+        return FALSE;
+    }
+    case WM_COMMAND:
+        if (LOWORD(wp) == IDOK || LOWORD(wp) == IDCANCEL) {
+            EndDialog(dlg, LOWORD(wp));
+            return TRUE;
+        }
+        break;
+    }
+    return FALSE;
+}
+
+static void on_allow(void)
+{
+    alert_rec a; /* a copy: new alerts may arrive while the dialog is open */
+    confirm_args c;
+    INT_PTR r;
+    DWORD err;
+    int i;
+
+    if (!selected_alert(&a) || allow_blocked(&a))
+        return;
+    c.exe = a.exe;
+    c.rule = a.rule->name;
+    r = DialogBoxParamW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_ALLOW_CONFIRM), g_main,
+                        confirm_proc, (LPARAM)&c);
+    if (r == IDOK) {
+        err = rules_allow_app(a.rule->name, a.exe);
+        if (err != ERROR_SUCCESS) {
+            error_box(g_main, L"İzin verilemedi", err);
+        } else {
+            i = find_unread(&a); /* indices shift if alerts arrived meanwhile */
+            if (i >= 0)
+                alert_mark_read(i);
+        }
+    }
+    refresh_alerts(NULL); /* also shows alerts that queued while the dialog was open */
+}
+
+INT_PTR CALLBACK alerts_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
+{
+    alert_rec a;
+    int i;
+
+    switch (msg) {
+    case WM_SIZE:
+        layout_alerts(dlg);
+        return TRUE;
+    case WM_INITDIALOG: {
+        HWND list = GetDlgItem(dlg, IDC_ALERT_LIST);
+        static const wchar_t *const cols[4] = { L"Zaman", L"Önem", L"Ne oldu", L"Program" };
+        static const int widths[4] = { 70, 64, 230, 120 };
+        int k, dpi = (int)GetDpiForWindow(dlg);
+
+        ListView_SetExtendedListViewStyle(list, LVS_EX_FULLROWSELECT);
+        for (k = 0; k < 4; k++) {
+            LVCOLUMNW col;
+            ZeroMemory(&col, sizeof(col));
+            col.mask = LVCF_TEXT | LVCF_WIDTH;
+            col.pszText = (LPWSTR)cols[k];
+            col.cx = MulDiv(widths[k], dpi, 96);
+            SendMessageW(list, LVM_INSERTCOLUMNW, (WPARAM)k, (LPARAM)&col);
+        }
+        return TRUE;
+    }
+    case WM_NOTIFY: {
+        const NMHDR *h = (const NMHDR *)lp;
+        if (h->idFrom != IDC_ALERT_LIST)
+            return FALSE;
+        if (h->code == LVN_ITEMCHANGED && !g_refreshing) {
+            if (((const NMLISTVIEW *)lp)->uChanged & LVIF_STATE)
+                update_alert_detail();
+        } else if (h->code == NM_CUSTOMDRAW) {
+            NMLVCUSTOMDRAW *cd = (NMLVCUSTOMDRAW *)lp;
+            LRESULT res = CDRF_DODEFAULT;
+            if (cd->nmcd.dwDrawStage == CDDS_PREPAINT) {
+                res = CDRF_NOTIFYITEMDRAW;
+            } else if (cd->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) {
+                if ((severity)cd->nmcd.lItemlParam == SEV_YUKSEK)
+                    cd->clrText = theme_get()->high;
+                res = CDRF_NEWFONT;
+            }
+            SetWindowLongPtrW(dlg, DWLP_MSGRESULT, res);
+            return TRUE;
+        }
+        return FALSE;
+    }
+    case WM_COMMAND:
+        switch (LOWORD(wp)) {
+        case IDC_ALERT_OPEN:
+            if (selected_alert(&a))
+                open_location(&a);
+            return TRUE;
+        case IDC_ALERT_ALLOW:
+            on_allow();
+            return TRUE;
+        case IDC_ALERT_READ:
+            if (selected_alert(&a)) {
+                i = find_unread(&a);
+                if (i >= 0)
+                    alert_mark_read(i);
+            }
+            refresh_alerts(NULL);
+            return TRUE;
+        }
+        break;
+    }
+    return child_proc(dlg, msg, wp, lp);
+}
