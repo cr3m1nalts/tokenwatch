@@ -24,6 +24,7 @@
 #define IDC_ALERT_READ   404
 
 #define IDC_CONFIRM_TEXT 410
+#define IDC_CONFIRM_EXE  411
 
 #define IDC_HIST_FILTER  420
 #define IDC_HIST_WEEK    421

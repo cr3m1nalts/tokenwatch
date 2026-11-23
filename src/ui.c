@@ -351,11 +351,16 @@ static INT_PTR CALLBACK confirm_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
     switch (msg) {
     case WM_INITDIALOG: {
         const confirm_args *c = (const confirm_args *)lp;
-        wchar_t t[MAX_PATH + 512];
+        wchar_t t[512], exe_d[MAX_PATH];
+        /* The full path in a wrapping, scrollable box: a long path must never be cut off. */
+        paths_display(exe_d, ARRAYSIZE(exe_d), c->exe);
+        SetDlgItemTextW(dlg, IDC_CONFIRM_EXE, exe_d);
+        /* Only signed exes get here (allow_blocked), so the signature is valid. */
         if (paths_format(t, ARRAYSIZE(t),
-                         L"%ls\n\nBu program sadece %ls dosyalarına erişebilecek. Diğer uygulamalara "
-                         L"dokunursa yine uyarı gelir.\n\nBu programı tanımıyorsanız izin vermeyin.",
-                         c->exe, c->rule))
+                         L"İmza: geçerli\n\nBu program sadece %ls dosyalarına ve süreçlerine "
+                         L"erişebilecek. Diğer uygulamalara dokunursa yine uyarı gelir.\n\nBu "
+                         L"programı tanımıyorsanız izin vermeyin.",
+                         c->rule))
             SetDlgItemTextW(dlg, IDC_CONFIRM_TEXT, t);
         SendMessageW(dlg, DM_SETDEFID, IDCANCEL, 0);
         SetFocus(GetDlgItem(dlg, IDCANCEL));
