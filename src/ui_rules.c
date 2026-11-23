@@ -154,7 +154,8 @@ static void sync_raw(void)
     wchar_t acc[96];
     if (raw && paths_format(acc, ARRAYSIZE(acc), L"Ham disk erişimini kaydet, %ls", g_raw ? L"Açık" : L"Kapalı"))
         SetWindowTextW(raw, acc);
-    InvalidateRect(raw, NULL, FALSE);
+    if (raw)
+        InvalidateRect(raw, NULL, FALSE);
 }
 
 /* Rebuilds both lists and the raw disk row from the real rule state. */
@@ -263,14 +264,14 @@ static void on_raw_disk(void)
 
 /* ---- Row drawing ------------------------------------------------------------------------ */
 
-/* Row rectangle in list client coordinates, as wide as the client. */
+/* Row rectangle in list client coordinates, as wide as the column. */
 static void row_rect(HWND list, int i, RECT *r)
 {
-    RECT cl;
     if (!ListView_GetItemRect(list, i, r, LVIR_BOUNDS))
         SetRectEmpty(r);
-    if (GetClientRect(list, &cl))
-        r->right = cl.right;
+    /* The single column is narrower than the client (scroll bar width): hit tests only
+       succeed inside it, so drawn controls must end there. */
+    r->right = ListView_GetColumnWidth(list, 0);
 }
 
 static void allow_btn_rect(HWND list, const RECT *r, RECT *btn)
@@ -522,7 +523,7 @@ INT_PTR CALLBACK rules_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
             if (h->idFrom == IDC_RULES_ALLOW_LIST && key == VK_DELETE)
                 PostMessageW(dlg, WM_RULES_REMOVE, 0, 0);
             else if (h->idFrom == IDC_RULES_LIST && key == VK_SPACE)
-                toggle_rule(h->hwndFrom, ListView_GetNextItem(h->hwndFrom, -1, LVNI_SELECTED));
+                toggle_rule(h->hwndFrom, ListView_GetNextItem(h->hwndFrom, -1, LVNI_FOCUSED));
         }
         return FALSE;
     }
