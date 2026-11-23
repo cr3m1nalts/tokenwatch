@@ -28,11 +28,12 @@ add_executable(tokenwatch
   src/proc.c
   src/procguard.c
   src/ui.c
+  src/theme.c
   src/ui.rc
   src/tokenwatch.manifest
 )
 target_compile_definitions(tokenwatch PRIVATE TW_VERSION=L"${PROJECT_VERSION}")
-target_link_libraries(tokenwatch PRIVATE twcore advapi32 tdh wintrust comctl32 ole32)
+target_link_libraries(tokenwatch PRIVATE twcore advapi32 tdh wintrust comctl32 ole32 d2d1 dwmapi uxtheme)
 
 add_executable(fake_reader tools/fake_reader.c)
 
@@ -47,3 +48,8 @@ endforeach()
 add_executable(test_proc tests/test_proc.c src/proc.c)
 target_link_libraries(test_proc PRIVATE twcore wintrust)
 add_test(NAME test_proc COMMAND test_proc)
+
+# theme.c needs Direct2D, DWM and uxtheme, so it is not part of twcore.
+add_executable(test_theme tests/test_theme.c src/theme.c)
+target_link_libraries(test_theme PRIVATE twcore d2d1 dwmapi uxtheme)
+add_test(NAME test_theme COMMAND test_theme)
