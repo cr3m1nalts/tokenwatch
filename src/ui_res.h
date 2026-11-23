@@ -25,4 +25,8 @@
 
 #define IDC_CONFIRM_TEXT 410
 
+#define IDC_HIST_FILTER  420
+#define IDC_HIST_WEEK    421
+#define IDC_HIST_LIST    422
+
 #endif
