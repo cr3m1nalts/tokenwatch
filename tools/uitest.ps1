@@ -23,6 +23,7 @@ $jsonl = "$twDir\events.jsonl"
 $bak = "$twDir\rules.ini.uitest-bak"
 $none = "$twDir\rules.ini.uitest-none"
 function Restore-Ini {
+    if (Test-Path -LiteralPath "$bak.tmp") { Remove-Item -LiteralPath "$bak.tmp" -Force } # never trusted
     if (Test-Path -LiteralPath $bak) {
         [IO.File]::WriteAllBytes($ini, [IO.File]::ReadAllBytes($bak))
         Remove-Item -LiteralPath $bak -Force
@@ -34,7 +35,10 @@ function Restore-Ini {
 try {
     if (-not (Test-Path -LiteralPath $twDir)) { New-Item -ItemType Directory -Path $twDir -ErrorAction Stop | Out-Null }
     Restore-Ini # left over from an interrupted earlier run
-    if (Test-Path -LiteralPath $ini) { [IO.File]::WriteAllBytes($bak, [IO.File]::ReadAllBytes($ini)) }
+    if (Test-Path -LiteralPath $ini) {
+        [IO.File]::WriteAllBytes("$bak.tmp", [IO.File]::ReadAllBytes($ini))
+        Move-Item -LiteralPath "$bak.tmp" -Destination $bak -Force -ErrorAction Stop
+    }
     else { Set-Content -LiteralPath $none -Value 'yok' -ErrorAction Stop }
 } catch {
     Write-Host "rules.ini yedeklenemedi veya eski yedek geri yuklenemedi, test baslatilmadi: $_" -ForegroundColor Red
