@@ -3,6 +3,14 @@
 #include <commctrl.h>
 #include "ui_res.h"
 
+IDI_APP ICON "..\\assets\\icons\\app.ico"
+IDI_TRAY_NORMAL_LIGHT ICON "..\\assets\\icons\\tray-normal-light.ico"
+IDI_TRAY_NORMAL_DARK ICON "..\\assets\\icons\\tray-normal-dark.ico"
+IDI_TRAY_UYARI_LIGHT ICON "..\\assets\\icons\\tray-uyari-light.ico"
+IDI_TRAY_UYARI_DARK ICON "..\\assets\\icons\\tray-uyari-dark.ico"
+IDI_TRAY_KISITLI_LIGHT ICON "..\\assets\\icons\\tray-kisitli-light.ico"
+IDI_TRAY_KISITLI_DARK ICON "..\\assets\\icons\\tray-kisitli-dark.ico"
+
 IDD_MAIN DIALOGEX 0, 0, 340, 240
 STYLE DS_SETFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_CLIPCHILDREN
 CAPTION "TokenWatch"

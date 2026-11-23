@@ -10,6 +10,14 @@
 #define IDD_TAB_ABOUT    104
 #define IDD_ALLOW_CONFIRM 105
 
+#define IDI_APP                1
+#define IDI_TRAY_NORMAL_LIGHT  10
+#define IDI_TRAY_NORMAL_DARK   11
+#define IDI_TRAY_UYARI_LIGHT   12
+#define IDI_TRAY_UYARI_DARK    13
+#define IDI_TRAY_KISITLI_LIGHT 14
+#define IDI_TRAY_KISITLI_DARK  15
+
 #define IDC_TABS         200
 
 #define IDC_ABOUT_VERSION 300
