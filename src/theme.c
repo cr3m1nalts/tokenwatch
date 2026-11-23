@@ -60,6 +60,10 @@ BOOL theme_dark_controls_supported(DWORD build)
 static theme_colors g_colors;
 static BOOL g_have_colors;
 static BOOL g_taskbar_dark;
+/* Consecutive frames whose Direct2D target was lost. At TW_D2D_MAX_LOST the shapes use GDI
+   until the next theme_refresh, so a GPU that stays removed cannot repaint forever. */
+#define TW_D2D_MAX_LOST 3
+static int g_d2d_lost;
 
 static DWORD windows_build(void)
 {
@@ -126,6 +130,7 @@ void theme_refresh(void)
     theme_colors_for(!reg_light(L"AppsUseLightTheme"), high, &g_colors);
     g_taskbar_dark = !reg_light(L"SystemUsesLightTheme");
     g_have_colors = TRUE;
+    g_d2d_lost = 0; /* try Direct2D again */
 
     set_mode = (set_preferred_app_mode_fn)uxtheme_ordinal(135);
     flush = (flush_menu_themes_fn)uxtheme_ordinal(136);
@@ -340,16 +345,23 @@ BOOL theme_paint_begin(HDC dc, const RECT *rc)
 {
     g_dc = dc;
     g_paint_wnd = WindowFromDC(dc);
-    g_mode = tw_d2d_begin(dc, rc) ? PAINT_D2D : PAINT_GDI;
+    g_mode = g_d2d_lost < TW_D2D_MAX_LOST && tw_d2d_begin(dc, rc) ? PAINT_D2D : PAINT_GDI;
     return g_mode == PAINT_D2D;
 }
 
 void theme_paint_end(void)
 {
     /* A lost target is recreated on the next begin; this frame's shapes are lost, so the
-       window is painted again. */
-    if (g_mode == PAINT_D2D && tw_d2d_end() && g_paint_wnd)
-        InvalidateRect(g_paint_wnd, NULL, FALSE);
+       window is painted again (with GDI once the limit is reached). */
+    if (g_mode == PAINT_D2D) {
+        if (!tw_d2d_end()) {
+            g_d2d_lost = 0;
+        } else {
+            g_d2d_lost++;
+            if (g_paint_wnd)
+                InvalidateRect(g_paint_wnd, NULL, FALSE);
+        }
+    }
     g_mode = PAINT_NONE;
     g_dc = NULL;
     g_paint_wnd = NULL;
