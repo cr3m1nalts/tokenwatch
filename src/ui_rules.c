@@ -41,6 +41,7 @@ static RECT g_sec[3], g_rcard[2];
 static rules_user_allow g_allow[RULES_ALLOW_MAX]; /* main thread only */
 static int g_allow_n;
 static BOOL g_prot_on[RULES_PROT_MAX]; /* rule enabled, by protected list row */
+static wchar_t g_prot_name[RULES_PROT_MAX][64]; /* original rule name, by protected list row */
 static int g_prot_n;
 static BOOL g_raw;
 
@@ -109,19 +110,32 @@ static HWND rules_item(int id)
     return g_child[TAB_RULES] ? GetDlgItem(g_child[TAB_RULES], id) : NULL;
 }
 
+/* Item text for screen readers (the state is drawn, not text): "Ad, Açık" / "Ad, Kurulu değil". */
+static void set_prot_text(HWND list, int row, BOOL installed)
+{
+    wchar_t name_d[128], t[192];
+    paths_display(name_d, ARRAYSIZE(name_d), g_prot_name[row]);
+    if (!paths_format(t, ARRAYSIZE(t), L"%ls, %ls", name_d,
+                      !installed ? L"Kurulu değil" : g_prot_on[row] ? L"Açık" : L"Kapalı"))
+        paths_copy(t, ARRAYSIZE(t), name_d);
+    ListView_SetItemText(list, row, 0, t);
+}
+
 static void add_rule_row(HWND list, int row, const wchar_t *name, BOOL installed, BOOL enabled)
 {
     LVITEMW it;
+    if (row >= RULES_PROT_MAX)
+        return;
+    paths_copy(g_prot_name[row], ARRAYSIZE(g_prot_name[row]), name);
+    g_prot_on[row] = enabled;
+    g_prot_n = row + 1;
     ZeroMemory(&it, sizeof(it));
     it.mask = LVIF_TEXT | LVIF_PARAM;
     it.iItem = row;
-    it.pszText = (LPWSTR)name;
+    it.pszText = g_prot_name[row];
     it.lParam = installed ? 0 : 1; /* 1: not installed, greyed and not toggleable */
     SendMessageW(list, LVM_INSERTITEMW, 0, (LPARAM)&it);
-    if (row < RULES_PROT_MAX) {
-        g_prot_on[row] = enabled;
-        g_prot_n = row + 1;
-    }
+    set_prot_text(list, row, installed);
 }
 
 static const rule *find_loaded_rule(const wchar_t *name)
@@ -157,12 +171,15 @@ void refresh_rules(void)
     g_allow_n = rules_user_allows(g_allow, RULES_ALLOW_MAX);
     for (i = 0; i < g_allow_n; i++) {
         LVITEMW it;
-        wchar_t path_d[MAX_PATH];
+        wchar_t path_d[MAX_PATH], app_d[64], t[MAX_PATH + 96];
         paths_display(path_d, ARRAYSIZE(path_d), g_allow[i].path); /* g_allow keeps the original */
+        paths_display(app_d, ARRAYSIZE(app_d), g_allow[i].rule[0] ? g_allow[i].rule : L"tümü");
+        if (!paths_format(t, ARRAYSIZE(t), L"%ls, Uygulama: %ls", path_d, app_d)) /* for screen readers */
+            paths_copy(t, ARRAYSIZE(t), path_d);
         ZeroMemory(&it, sizeof(it));
         it.mask = LVIF_TEXT;
         it.iItem = i;
-        it.pszText = path_d;
+        it.pszText = t;
         SendMessageW(al, LVM_INSERTITEMW, 0, (LPARAM)&it);
     }
     SendMessageW(al, WM_SETREDRAW, TRUE, 0);
@@ -209,7 +226,6 @@ static void on_remove_allow(void)
 static void toggle_rule(HWND list, int i)
 {
     LVITEMW it;
-    wchar_t name[64];
     BOOL on;
     DWORD err;
 
@@ -220,15 +236,15 @@ static void toggle_rule(HWND list, int i)
     it.iItem = i;
     if (!SendMessageW(list, LVM_GETITEMW, 0, (LPARAM)&it) || it.lParam == 1)
         return;
-    ListView_GetItemText(list, i, 0, name, ARRAYSIZE(name));
     on = !g_prot_on[i];
-    err = rules_set_enabled(name, on);
+    err = rules_set_enabled(g_prot_name[i], on);
     if (err != ERROR_SUCCESS) {
         error_box(g_main, L"Ayar kaydedilemedi", err);
         PostMessageW(g_child[TAB_RULES], WM_RULES_REFRESH, 0, 0); /* back to the real state */
         return;
     }
     g_prot_on[i] = on;
+    set_prot_text(list, i, TRUE);
     ListView_RedrawItems(list, i, i);
 }
 
@@ -373,9 +389,9 @@ static void draw_prot_row(const DRAWITEMSTRUCT *di)
     COLORREF fg = hc_sel ? GetSysColor(COLOR_HIGHLIGHTTEXT) : (installed ? c->text : c->text2);
     COLORREF fg2 = hc_sel ? fg : c->text2;
     RECT r, sel, tg, area;
-    wchar_t name[64], name_d[128];
+    wchar_t name_d[128];
 
-    if (i < 0)
+    if (i < 0 || i >= g_prot_n)
         return;
     row_rect(list, i, &r);
     toggle_rects(list, &r, &tg, &area);
@@ -385,9 +401,7 @@ static void draw_prot_row(const DRAWITEMSTRUCT *di)
     theme_paint_end();
     draw_toggle_label(di->hDC, dpi, &tg, on, fg2, &r);
 
-    name[0] = 0;
-    ListView_GetItemText(list, i, 0, name, ARRAYSIZE(name));
-    paths_display(name_d, ARRAYSIZE(name_d), name);
+    paths_display(name_d, ARRAYSIZE(name_d), g_prot_name[i]);
     row_text(di->hDC, dpi, &r, r.left + dpx(list, R_PAD), area.left - dpx(list, R_PAD), name_d,
              installed ? NULL : L"Kurulu değil", fg, fg2);
     draw_focus_row(di, &sel);
