@@ -35,6 +35,8 @@ BOOL page_size(HWND d, int *w, int *h);
 const wchar_t *base_name(const wchar_t *path);
 /* List view cell through paths_display. */
 void set_cell(HWND list, int row, int col, const wchar_t *text);
+/* Program column cell: base name, or "bilinmiyor" for an empty exe. */
+void set_program_cell(HWND list, int row, int col, const wchar_t *exe);
 /* Appends s to buf (capacity cap), turning lone \n into \r\n. Truncates silently. */
 void append_text(wchar_t *buf, size_t cap, const wchar_t *s);
 void error_box(HWND owner, const wchar_t *title, DWORD err);

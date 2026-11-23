@@ -321,7 +321,7 @@ static void draw_focus_row(const DRAWITEMSTRUCT *di, const RECT *sel)
     HWND list = di->hwndItem;
     if ((di->itemState & ODS_FOCUS) && GetFocus() == list &&
         !(SendMessageW(list, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS))
-        theme_draw_focus(di->hDC, sel);
+        theme_draw_row_focus(di->hDC, sel);
 }
 
 /* Row background: card, with the selection fill. Returns the selection rectangle. */

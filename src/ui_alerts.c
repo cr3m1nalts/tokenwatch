@@ -258,7 +258,7 @@ void refresh_alerts(const alert_rec *keep)
         SendMessageW(list, LVM_INSERTITEMW, 0, (LPARAM)&it);
         ListView_SetItemText(list, i, 1, (LPWSTR)severity_name(a->sev));
         ListView_SetItemText(list, i, 2, what);
-        set_cell(list, i, 3, base_name(a->exe));
+        set_program_cell(list, i, 3, a->exe);
     }
     SendMessageW(list, WM_SETREDRAW, TRUE, 0);
     g_refreshing = FALSE;

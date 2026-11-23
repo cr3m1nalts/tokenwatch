@@ -495,6 +495,21 @@ void theme_draw_badge(const RECT *r, COLORREF fill)
     prim_ellipse(cx, mid + bar * 1.4f, bar * 0.6f, mark);
 }
 
+void theme_draw_row_focus(HDC dc, const RECT *r)
+{
+    const theme_colors *c = theme_get();
+    HPEN pen = CreatePen(PS_INSIDEFRAME, 1, c->high_contrast ? GetSysColor(COLOR_HIGHLIGHTTEXT) : c->accent);
+    HGDIOBJ op, ob;
+    if (!pen)
+        return;
+    op = SelectObject(dc, pen);
+    ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
+    RoundRect(dc, r->left, r->top, r->right, r->bottom, 6, 6);
+    SelectObject(dc, ob);
+    SelectObject(dc, op);
+    DeleteObject(pen);
+}
+
 void theme_draw_focus(HDC dc, const RECT *r)
 {
     HPEN pen = CreatePen(PS_INSIDEFRAME, 2, theme_get()->accent);

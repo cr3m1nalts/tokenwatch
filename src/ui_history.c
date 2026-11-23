@@ -129,7 +129,7 @@ void refresh_history(BOOL reload)
         SendMessageW(list, LVM_INSERTITEMW, 0, (LPARAM)&it);
         set_cell(list, row, 1, e->sev);
         set_cell(list, row, 2, e->action);
-        set_cell(list, row, 3, base_name(e->exe));
+        set_program_cell(list, row, 3, e->exe);
         set_cell(list, row, 4, e->rule);
         set_cell(list, row, 5, e->file);
         row++;

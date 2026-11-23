@@ -49,6 +49,8 @@ void theme_paint_retry(void);
 
 /* 2 px rounded frame in the accent color (GDI). */
 void theme_draw_focus(HDC dc, const RECT *r);
+/* Subtle 1 px keyboard cue for a list row (highlight-text color in high contrast). */
+void theme_draw_row_focus(HDC dc, const RECT *r);
 
 /* Releases Direct2D and deletes fonts. */
 void theme_shutdown(void);

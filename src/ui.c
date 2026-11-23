@@ -226,6 +226,12 @@ void set_cell(HWND list, int row, int col, const wchar_t *text)
     ListView_SetItemText(list, row, col, d);
 }
 
+/* Program cell: file name of exe, "bilinmiyor" when the program is unknown (empty). */
+void set_program_cell(HWND list, int row, int col, const wchar_t *exe)
+{
+    set_cell(list, row, col, exe[0] ? base_name(exe) : L"bilinmiyor");
+}
+
 /* Appends s to buf (capacity cap), turning lone \n into \r\n. Truncates silently. */
 void append_text(wchar_t *buf, size_t cap, const wchar_t *s)
 {
@@ -488,7 +494,7 @@ void draw_list_row(const DRAWITEMSTRUCT *di, int sev_col, severity sev)
     /* Focus ring on the focused row while the list has the focus and cues are shown. */
     if ((di->itemState & ODS_FOCUS) && GetFocus() == list &&
         !(SendMessageW(list, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS))
-        theme_draw_focus(di->hDC, &sel);
+        theme_draw_row_focus(di->hDC, &sel);
 }
 
 void measure_list_row(HWND dlg, MEASUREITEMSTRUCT *mi)
@@ -547,6 +553,25 @@ static LRESULT CALLBACK list_subclass(HWND w, UINT msg, WPARAM wp, LPARAM lp, UI
         const NMHDR *h = (const NMHDR *)lp;
         if (h->code == NM_CUSTOMDRAW && h->hwndFrom == ListView_GetHeader(w))
             return header_custom_draw(h);
+    } else if (msg == WM_PAINT) {
+        /* The list draws column lines in the empty area below the rows: cover them. */
+        LRESULT res = DefSubclassProc(w, msg, wp, lp);
+        HWND hdr = ListView_GetHeader(w);
+        HDC dc = GetDC(w);
+        if (dc) {
+            RECT cl, hr, last;
+            int n = ListView_GetItemCount(w);
+            GetClientRect(w, &cl);
+            cl.top = 0;
+            if (hdr && GetWindowRect(hdr, &hr))
+                cl.top = hr.bottom - hr.top;
+            if (n > 0 && ListView_GetItemRect(w, n - 1, &last, LVIR_BOUNDS) && last.bottom > cl.top)
+                cl.top = last.bottom;
+            if (cl.bottom > cl.top)
+                FillRect(dc, &cl, g_card);
+            ReleaseDC(w, dc);
+        }
+        return res;
     } else if (msg == WM_NCDESTROY) {
         RemoveWindowSubclass(w, list_subclass, id);
     }
