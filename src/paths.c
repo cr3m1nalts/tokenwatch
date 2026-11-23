@@ -77,6 +77,23 @@ BOOL paths_copy(wchar_t *dst, size_t cch, const wchar_t *src)
     return TRUE;
 }
 
+void paths_display(wchar_t *dst, size_t cch, const wchar_t *src)
+{
+    size_t i;
+    if (cch == 0)
+        return;
+    for (i = 0; i + 1 < cch && src[i]; i++) {
+        wchar_t c = src[i];
+        BOOL bad = c < 0x20 || c == 0x7F || (c >= 0x202A && c <= 0x202E) ||
+                   (c >= 0x2066 && c <= 0x2069);
+        dst[i] = bad ? (wchar_t)0xFFFD : c;
+    }
+    /* Do not end on half a surrogate pair. */
+    if (src[i] && i > 0 && dst[i - 1] >= 0xD800 && dst[i - 1] <= 0xDBFF)
+        i--;
+    dst[i] = 0;
+}
+
 void paths_add_drive(const wchar_t *letter, const wchar_t *device)
 {
     drive_map *d;

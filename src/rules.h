@@ -8,7 +8,7 @@
 #define RULE_MAX_ALLOW 8
 #define RULE_MAX_LEAVES 16
 
-/* Response steps shown after a high severity alert (guide page and console). */
+/* Response steps shown after a high severity alert (window detail pane and console). */
 typedef struct {
     const wchar_t *title;
     const wchar_t *text;
@@ -22,6 +22,7 @@ typedef struct {
     wchar_t allow[RULE_MAX_ALLOW][MAX_PATH]; /* expanded allowed exe directory prefixes */
     int allow_count;
     BOOL is_decoy;
+    BOOL disabled;                        /* rules.ini [rule-off]; skipped by matching */
     /* Storage for rules defined in rules.ini. */
     wchar_t name_buf[64];
     wchar_t leaf_buf[512];
@@ -86,5 +87,41 @@ int rules_all_guides(const rule_guide **out, int max);
 
 /* Process id of this tool (global allow list). Defaults to GetCurrentProcessId(). */
 void rules_set_self_pid(DWORD pid);
+
+/* ---- Runtime changes (UI thread) ---------------------------------------------------
+   Readers (rules_match, rules_allowed, ...) take a shared lock, the writers below an
+   exclusive one, so the ETW thread may keep reading. Writers also update rules.ini.
+   Return ERROR_SUCCESS or: ERROR_NOT_FOUND (no such rule), ERROR_NO_UNICODE_TRANSLATION
+   (rules.ini is ANSI and the value is not ASCII), ERROR_INSUFFICIENT_BUFFER (list full),
+   ERROR_BUFFER_OVERFLOW (a rules.ini list too long to rewrite safely; edit it by hand),
+   otherwise GetLastError() of the failed write. */
+
+/* rules.ini location. rules_init sets it; rules_clear keeps it. */
+void rules_set_ini_path(const wchar_t *path);
+
+/* Lets exe (exact path or folder) touch the files of rule_name: [allow <rule_name>] allow=. */
+DWORD rules_allow_app(const wchar_t *rule_name, const wchar_t *exe);
+
+/* Removes every copy of such an entry from rules.ini and memory. rule_name NULL = [global]
+   allow=. Works for an [allow X] whose rule is not loaded (file only). ERROR_NOT_FOUND when
+   rules.ini has no such entry. */
+DWORD rules_unallow(const wchar_t *rule_name, const wchar_t *exe);
+
+/* rules.ini allow entries, as written. rule[0] == 0: global. Returns the count. */
+typedef struct {
+    wchar_t rule[64];
+    wchar_t path[MAX_PATH];
+} rules_user_allow;
+int rules_user_allows(rules_user_allow *out, int max);
+
+/* Switches a rule off/on ([rule-off] names=). Built-in names not installed are accepted. */
+DWORD rules_set_enabled(const wchar_t *name, BOOL on);
+
+/* [global] raw_disk= */
+DWORD rules_set_raw_disk(BOOL on);
+
+/* Built-in rule names, installed or not. */
+int rules_builtin_count(void);
+const wchar_t *rules_builtin_name(int i);
 
 #endif

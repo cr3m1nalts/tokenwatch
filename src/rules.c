@@ -116,6 +116,10 @@ static int g_extra_global_count;
 static BOOL g_raw_disk; /* rules.ini [global] raw_disk=1 */
 static DWORD g_self_pid;
 static rules_sig_check g_sig_check;
+static wchar_t g_ini[MAX_PATH];
+/* Readers (ETW thread) share it, the runtime writers below take it exclusively. Startup and
+   test hooks (rules_init, rules_clear, rules_add*, rules_load_ini) run before any reader. */
+static SRWLOCK g_lock = SRWLOCK_INIT;
 
 static BOOL expand(const wchar_t *tmpl, wchar_t *out)
 {
@@ -298,9 +302,25 @@ int rules_load_ini(const wchar_t *path)
             }
         } else if (_wcsicmp(sec, L"global") == 0) {
             applied += apply_global_section(sec, path);
+        } else if (_wcsicmp(sec, L"rule-off") == 0) {
+            /* handled after the loop */
         } else {
             fwprintf(stderr, L"rules.ini: bilinmeyen bölüm [%ls]\n", sec);
         }
+    }
+    /* After all sections, so [rule-off] may precede the rules it names. */
+    {
+        wchar_t buf[4096];
+        wchar_t *parts[MAX_RULES];
+        int i, n;
+        GetPrivateProfileStringW(L"rule-off", L"names", L"", buf, ARRAYSIZE(buf), path);
+        n = split_list(buf, parts, MAX_RULES);
+        for (i = 0; i < n; i++) {
+            rule *r = find_rule(parts[i]);
+            if (r)
+                r->disabled = TRUE;
+        }
+        applied += n > 0;
     }
     return applied;
 }
@@ -388,8 +408,11 @@ void rules_init(void)
     }
     {
         wchar_t ini[MAX_PATH];
-        if (expand(L"%ProgramData%\\TokenWatch\\rules.ini", ini) && rules_load_ini(ini) > 0)
-            wprintf(L"rules.ini uygulandı: %ls\n", ini);
+        if (expand(L"%ProgramData%\\TokenWatch\\rules.ini", ini)) {
+            rules_set_ini_path(ini);
+            if (rules_load_ini(ini) > 0)
+                wprintf(L"rules.ini uygulandı: %ls\n", ini);
+        }
     }
     load_decoys();
 }
@@ -414,38 +437,55 @@ int rules_decoy_count(void) { return g_decoy_count; }
 const rule *rules_match(const wchar_t *path)
 {
     int i;
-    for (i = 0; i < g_decoy_count; i++)
+    const rule *found = NULL;
+    AcquireSRWLockShared(&g_lock);
+    for (i = 0; i < g_decoy_count && !found; i++)
         if (paths_equal(path, g_decoys[i]))
-            return &g_decoy_rule;
-    for (i = 0; i < g_rule_count; i++)
-        if (paths_match(path, g_rules[i].prefix, g_rules[i].leaves))
-            return &g_rules[i];
-    return NULL;
+            found = &g_decoy_rule;
+    for (i = 0; i < g_rule_count && !found; i++)
+        if (!g_rules[i].disabled && paths_match(path, g_rules[i].prefix, g_rules[i].leaves))
+            found = &g_rules[i];
+    ReleaseSRWLockShared(&g_lock);
+    return found;
 }
 
 const rule *rules_match_shadow(const wchar_t *rest)
 {
     int i;
+    const rule *found = NULL;
+    AcquireSRWLockShared(&g_lock);
     /* Rule paths are "X:\..."; compare without the drive letter. */
-    for (i = 0; i < g_decoy_count; i++)
+    for (i = 0; i < g_decoy_count && !found; i++)
         if (paths_equal(rest, g_decoys[i] + 2))
-            return &g_decoy_rule;
-    for (i = 0; i < g_rule_count; i++)
-        if (paths_match(rest, g_rules[i].prefix + 2, g_rules[i].leaves))
-            return &g_rules[i];
-    return NULL;
+            found = &g_decoy_rule;
+    for (i = 0; i < g_rule_count && !found; i++)
+        if (!g_rules[i].disabled && paths_match(rest, g_rules[i].prefix + 2, g_rules[i].leaves))
+            found = &g_rules[i];
+    ReleaseSRWLockShared(&g_lock);
+    return found;
 }
 
-const rule *rules_owner(const wchar_t *exe)
+/* Caller holds g_lock. */
+static const rule *owner_locked(const wchar_t *exe)
 {
     int i, j;
     if (!exe)
         return NULL;
     for (i = 0; i < g_rule_count; i++)
-        for (j = 0; j < g_rules[i].allow_count; j++)
-            if (paths_match(exe, g_rules[i].allow[j], NULL))
-                return &g_rules[i];
+        if (!g_rules[i].disabled)
+            for (j = 0; j < g_rules[i].allow_count; j++)
+                if (paths_match(exe, g_rules[i].allow[j], NULL))
+                    return &g_rules[i];
     return NULL;
+}
+
+const rule *rules_owner(const wchar_t *exe)
+{
+    const rule *r;
+    AcquireSRWLockShared(&g_lock);
+    r = owner_locked(exe);
+    ReleaseSRWLockShared(&g_lock);
+    return r;
 }
 
 const rule *rules_raw_disk(void)
@@ -455,7 +495,11 @@ const rule *rules_raw_disk(void)
 
 BOOL rules_raw_disk_enabled(void)
 {
-    return g_raw_disk;
+    BOOL on;
+    AcquireSRWLockShared(&g_lock);
+    on = g_raw_disk;
+    ReleaseSRWLockShared(&g_lock);
+    return on;
 }
 
 static BOOL globally_allowed(DWORD pid, const wchar_t *exe)
@@ -476,17 +520,35 @@ static BOOL globally_allowed(DWORD pid, const wchar_t *exe)
     return FALSE;
 }
 
-BOOL rules_allowed(const rule *r, DWORD pid, const wchar_t *exe)
+enum { DENIED, ALLOWED, ALLOWED_IF_SIGNED };
+
+/* Caller holds g_lock. The signature check is left to the caller: it can be slow and must
+   not run under the lock. A per-rule entry is an exact exe or a folder. */
+static int allowed_locked(const rule *r, DWORD pid, const wchar_t *exe)
 {
     int i;
     if (globally_allowed(pid, exe))
-        return TRUE;
+        return ALLOWED;
     if (!exe)
-        return FALSE;
+        return DENIED;
     for (i = 0; i < r->allow_count; i++)
-        if (paths_match(exe, r->allow[i], NULL))
-            return g_sig_check ? g_sig_check(exe) : TRUE;
-    return FALSE;
+        if (paths_under_dir(exe, r->allow[i]))
+            return ALLOWED_IF_SIGNED;
+    return DENIED;
+}
+
+static BOOL signed_ok(const wchar_t *exe)
+{
+    return g_sig_check ? g_sig_check(exe) : TRUE;
+}
+
+BOOL rules_allowed(const rule *r, DWORD pid, const wchar_t *exe)
+{
+    int v;
+    AcquireSRWLockShared(&g_lock);
+    v = allowed_locked(r, pid, exe);
+    ReleaseSRWLockShared(&g_lock);
+    return v == ALLOWED || (v == ALLOWED_IF_SIGNED && signed_ok(exe));
 }
 
 BOOL rules_proc_access_allowed(const rule *r, DWORD pid, const wchar_t *exe)
@@ -507,8 +569,302 @@ BOOL rules_trusted_reader(const wchar_t *exe)
     if (!exe)
         return FALSE;
     /* A protected app's own exe (Discord, Steam...), or anything under Program Files. */
-    placed = rules_owner(exe) != NULL;
+    AcquireSRWLockShared(&g_lock);
+    placed = owner_locked(exe) != NULL;
+    ReleaseSRWLockShared(&g_lock);
     for (i = 0; !placed && i < ARRAYSIZE(g_reader_dirs); i++)
         placed = g_reader_dirs[i][0] && paths_under_dir(exe, g_reader_dirs[i]);
-    return placed && (g_sig_check ? g_sig_check(exe) : TRUE);
+    return placed && signed_ok(exe);
+}
+
+/* ---- Runtime changes ------------------------------------------------------- */
+
+#define MAX_LIST_PARTS 128
+#define LIST_CCH 8192
+
+void rules_set_ini_path(const wchar_t *path)
+{
+    AcquireSRWLockExclusive(&g_lock);
+    if (!paths_copy(g_ini, MAX_PATH, path))
+        g_ini[0] = L'\0';
+    ReleaseSRWLockExclusive(&g_lock);
+}
+
+int rules_builtin_count(void)
+{
+    return (int)ARRAYSIZE(DEFAULT_RULES);
+}
+
+const wchar_t *rules_builtin_name(int i)
+{
+    return i >= 0 && i < (int)ARRAYSIZE(DEFAULT_RULES) ? DEFAULT_RULES[i].name : NULL;
+}
+
+static BOOL has_non_ascii(const wchar_t *s)
+{
+    for (; *s; s++)
+        if (*s > 0x7F)
+            return TRUE;
+    return FALSE;
+}
+
+/* Makes sure g_ini can take writes of the given strings. A missing or empty file is created
+   as UTF-16LE (BOM); an existing ANSI file stays ANSI, so non-ASCII text is refused rather
+   than silently turned into '?'. Caller holds the exclusive lock. */
+static DWORD ini_prepare(const wchar_t *a, const wchar_t *b)
+{
+    static const BYTE BOM[2] = { 0xFF, 0xFE };
+    BYTE head[2] = { 0, 0 };
+    DWORD got = 0, put;
+    HANDLE h;
+    BOOL empty = FALSE;
+
+    if (!g_ini[0])
+        return ERROR_PATH_NOT_FOUND;
+    h = CreateFileW(g_ini, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+                    FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h != INVALID_HANDLE_VALUE) {
+        BOOL ok = ReadFile(h, head, 2, &got, NULL);
+        CloseHandle(h);
+        if (!ok)
+            return GetLastError();
+        empty = got == 0;
+        if (!empty) {
+            if (got == 2 && head[0] == BOM[0] && head[1] == BOM[1])
+                return ERROR_SUCCESS;
+            return has_non_ascii(a) || (b && has_non_ascii(b)) ? ERROR_NO_UNICODE_TRANSLATION
+                                                               : ERROR_SUCCESS;
+        }
+    } else if (GetLastError() != ERROR_FILE_NOT_FOUND) {
+        return GetLastError();
+    }
+    h = CreateFileW(g_ini, GENERIC_WRITE, 0, NULL, empty ? OPEN_EXISTING : CREATE_NEW,
+                    FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE)
+        return GetLastError();
+    if (!WriteFile(h, BOM, 2, &put, NULL) || put != 2) {
+        DWORD e = GetLastError();
+        CloseHandle(h);
+        return e ? e : ERROR_WRITE_FAULT;
+    }
+    CloseHandle(h);
+    return ERROR_SUCCESS;
+}
+
+/* Stored entries may hold %VAR%; memory holds them expanded. */
+static BOOL same_entry(const wchar_t *a, const wchar_t *b)
+{
+    wchar_t na[MAX_PATH], nb[MAX_PATH];
+    if (!expand(a, na) && !paths_copy(na, MAX_PATH, a))
+        return paths_equal(a, b);
+    if (!expand(b, nb) && !paths_copy(nb, MAX_PATH, b))
+        return paths_equal(a, b);
+    paths_normalize(na);
+    paths_normalize(nb);
+    return paths_equal(na, nb);
+}
+
+/* Adds item to / removes every copy of it from the ';' list section/key in rules.ini.
+   Caller holds the exclusive lock. Nothing is written when the list would not change;
+   *changed (optional) tells whether it did. A list too long to be read back whole is never
+   rewritten (ERROR_BUFFER_OVERFLOW): that would drop its tail. */
+static DWORD list_edit(const wchar_t *section, const wchar_t *key, const wchar_t *item, BOOL add,
+                       BOOL *changed)
+{
+    wchar_t buf[LIST_CCH], joined[LIST_CCH];
+    wchar_t *parts[MAX_LIST_PARTS + 1];
+    int i, k, n, found = 0;
+    size_t len = 0;
+    DWORD e;
+
+    if (changed)
+        *changed = FALSE;
+    if (!add && (!g_ini[0] || GetFileAttributesW(g_ini) == INVALID_FILE_ATTRIBUTES))
+        return ERROR_SUCCESS;
+    e = ini_prepare(section, item);
+    if (e != ERROR_SUCCESS)
+        return e;
+    if (GetPrivateProfileStringW(section, key, L"", buf, LIST_CCH, g_ini) >= LIST_CCH - 1)
+        return ERROR_BUFFER_OVERFLOW;
+    n = split_list(buf, parts, MAX_LIST_PARTS + 1);
+    if (n > MAX_LIST_PARTS)
+        return ERROR_BUFFER_OVERFLOW;
+    for (i = k = 0; i < n; i++) {
+        if (same_entry(parts[i], item))
+            found++;
+        else
+            parts[k++] = parts[i];
+    }
+    if (add ? found > 0 : found == 0)
+        return ERROR_SUCCESS;
+    if (add) {
+        if (n >= MAX_LIST_PARTS)
+            return ERROR_INSUFFICIENT_BUFFER;
+        parts[n++] = (wchar_t *)item;
+    } else {
+        n = k;
+    }
+    joined[0] = L'\0';
+    for (i = 0; i < n; i++) {
+        size_t l = wcslen(parts[i]);
+        if (len + l + 2 > LIST_CCH)
+            return ERROR_INSUFFICIENT_BUFFER;
+        if (i)
+            joined[len++] = L';';
+        memcpy(joined + len, parts[i], l * sizeof(wchar_t));
+        len += l;
+        joined[len] = L'\0';
+    }
+    e = ini_prepare(joined, NULL);
+    if (e != ERROR_SUCCESS)
+        return e;
+    if (!WritePrivateProfileStringW(section, key, n ? joined : NULL, g_ini))
+        return GetLastError();
+    if (changed)
+        *changed = TRUE;
+    return ERROR_SUCCESS;
+}
+
+DWORD rules_allow_app(const wchar_t *rule_name, const wchar_t *exe)
+{
+    wchar_t path[MAX_PATH], section[80];
+    rule *r;
+    int i;
+    DWORD e;
+
+    if (!rule_name || !exe || !is_absolute(exe) || wcschr(exe, L'%') ||
+        !paths_copy(path, MAX_PATH, exe) || !paths_format(section, ARRAYSIZE(section), L"allow %ls", rule_name))
+        return ERROR_INVALID_PARAMETER;
+    paths_normalize(path);
+
+    AcquireSRWLockExclusive(&g_lock);
+    r = find_rule(rule_name);
+    if (!r) {
+        e = ERROR_NOT_FOUND;
+    } else {
+        BOOL known = FALSE;
+        for (i = 0; i < r->allow_count; i++)
+            known = known || paths_equal(r->allow[i], path);
+        if (known) {
+            e = ERROR_SUCCESS; /* already allowed (rules.ini entry or built-in dir): write nothing,
+                                  so a later unallow cannot drop a built-in allow */
+        } else if (r->allow_count >= RULE_MAX_ALLOW) {
+            e = ERROR_INSUFFICIENT_BUFFER;
+        } else {
+            e = list_edit(section, L"allow", path, TRUE, NULL);
+            if (e == ERROR_SUCCESS)
+                paths_copy(r->allow[r->allow_count++], MAX_PATH, path);
+        }
+    }
+    ReleaseSRWLockExclusive(&g_lock);
+    return e;
+}
+
+DWORD rules_unallow(const wchar_t *rule_name, const wchar_t *exe)
+{
+    wchar_t path[MAX_PATH], section[80] = L"";
+    wchar_t (*list)[MAX_PATH];
+    int *count;
+    rule *r = NULL;
+    int i;
+    BOOL removed;
+    DWORD e;
+
+    if (!exe || !paths_copy(path, MAX_PATH, exe) ||
+        (rule_name && !paths_format(section, ARRAYSIZE(section), L"allow %ls", rule_name)))
+        return ERROR_INVALID_PARAMETER;
+    paths_normalize(path);
+
+    AcquireSRWLockExclusive(&g_lock);
+    if (rule_name) {
+        /* No loaded rule for an [allow X] whose app is not installed: the entry still goes
+           from the file, there is just nothing in memory. */
+        r = find_rule(rule_name);
+        list = r ? r->allow : NULL;
+        count = r ? &r->allow_count : NULL;
+    } else {
+        list = g_extra_global;
+        count = &g_extra_global_count;
+    }
+    e = list_edit(rule_name ? section : L"global", L"allow", path, FALSE, &removed);
+    if (e == ERROR_SUCCESS && !removed)
+        e = ERROR_NOT_FOUND; /* not a rules.ini entry (e.g. built-in dir): memory stays */
+    if (e == ERROR_SUCCESS && list) {
+        int k = 0;
+        for (i = 0; i < *count; i++) /* every copy; path may still hold %VAR% */
+            if (!same_entry(list[i], path)) {
+                if (k != i)
+                    wmemcpy(list[k], list[i], MAX_PATH);
+                k++;
+            }
+        *count = k;
+    }
+    ReleaseSRWLockExclusive(&g_lock);
+    return e;
+}
+
+int rules_user_allows(rules_user_allow *out, int max)
+{
+    wchar_t names[4096], buf[LIST_CCH];
+    wchar_t *parts[MAX_LIST_PARTS];
+    const wchar_t *sec;
+    int total = 0;
+
+    if (!g_ini[0] || GetFileAttributesW(g_ini) == INVALID_FILE_ATTRIBUTES ||
+        !GetPrivateProfileSectionNamesW(names, ARRAYSIZE(names), g_ini))
+        return 0;
+    for (sec = names; *sec; sec += wcslen(sec) + 1) {
+        const wchar_t *rname;
+        int i, n;
+        if (_wcsnicmp(sec, L"allow ", 6) == 0)
+            rname = sec + 6;
+        else if (_wcsicmp(sec, L"global") == 0)
+            rname = L"";
+        else
+            continue;
+        GetPrivateProfileStringW(sec, L"allow", L"", buf, LIST_CCH, g_ini);
+        n = split_list(buf, parts, MAX_LIST_PARTS);
+        for (i = 0; i < n && total < max; i++) {
+            if (!paths_copy(out[total].rule, ARRAYSIZE(out[total].rule), rname) ||
+                !paths_copy(out[total].path, MAX_PATH, parts[i]))
+                continue;
+            total++;
+        }
+    }
+    return total;
+}
+
+DWORD rules_set_enabled(const wchar_t *name, BOOL on)
+{
+    rule *r;
+    int i;
+    BOOL known;
+    DWORD e;
+
+    if (!name)
+        return ERROR_INVALID_PARAMETER;
+    AcquireSRWLockExclusive(&g_lock);
+    r = find_rule(name);
+    known = r != NULL;
+    for (i = 0; !known && i < rules_builtin_count(); i++)
+        known = paths_equal(name, DEFAULT_RULES[i].name);
+    e = known ? list_edit(L"rule-off", L"names", name, !on, NULL) : ERROR_NOT_FOUND;
+    if (e == ERROR_SUCCESS && r)
+        r->disabled = !on;
+    ReleaseSRWLockExclusive(&g_lock);
+    return e;
+}
+
+DWORD rules_set_raw_disk(BOOL on)
+{
+    DWORD e;
+    AcquireSRWLockExclusive(&g_lock);
+    e = ini_prepare(L"global", NULL);
+    if (e == ERROR_SUCCESS && !WritePrivateProfileStringW(L"global", L"raw_disk",
+                                                          on ? L"1" : L"0", g_ini))
+        e = GetLastError();
+    if (e == ERROR_SUCCESS)
+        g_raw_disk = on != FALSE;
+    ReleaseSRWLockExclusive(&g_lock);
+    return e;
 }

@@ -44,6 +44,12 @@ BOOL paths_format(wchar_t *out, size_t cch, const wchar_t *fmt, ...);
    control, Users read-only. Stops non-admin malware from planting decoys.txt or rules.ini. */
 BOOL paths_ensure_private_dir(const wchar_t *dir);
 
+/* Copy of src for showing on screen only (never for storing or comparing): control
+   characters (< 0x20, 0x7F) and bidi embedding/override/isolate controls (U+202A-U+202E,
+   U+2066-U+2069) become U+FFFD, so an attacker-chosen exe or folder name cannot fake extra
+   lines or reverse text. Truncates to fit; dst is always terminated when cch > 0. */
+void paths_display(wchar_t *dst, size_t cch, const wchar_t *src);
+
 /* Case-insensitive full string equality. */
 BOOL paths_equal(const wchar_t *a, const wchar_t *b);
 

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(tokenwatch VERSION 0.1.0 LANGUAGES C)
+project(tokenwatch VERSION 0.1.0 LANGUAGES C RC)
 
 if(NOT MSVC)
   message(FATAL_ERROR "TokenWatch requires MSVC (Visual Studio Build Tools).")
@@ -17,6 +17,7 @@ add_library(twcore STATIC
   src/detect.c
   src/alert.c
   src/decoy.c
+  src/history.c
 )
 target_link_libraries(twcore PUBLIC advapi32 shell32 user32)
 
@@ -25,15 +26,23 @@ add_executable(tokenwatch
   src/etw.c
   src/proc.c
   src/procguard.c
+  src/ui.c
+  src/ui.rc
+  src/tokenwatch.manifest
 )
 target_compile_definitions(tokenwatch PRIVATE TW_VERSION=L"${PROJECT_VERSION}")
-target_link_libraries(tokenwatch PRIVATE twcore advapi32 tdh wintrust)
+target_link_libraries(tokenwatch PRIVATE twcore advapi32 tdh wintrust comctl32 ole32)
 
 add_executable(fake_reader tools/fake_reader.c)
 
 enable_testing()
-foreach(t test_paths test_detect test_alert test_decoy)
+foreach(t test_paths test_detect test_alert test_decoy test_rules test_history)
   add_executable(${t} tests/${t}.c)
   target_link_libraries(${t} PRIVATE twcore)
   add_test(NAME ${t} COMMAND ${t})
 endforeach()
+
+# proc.c needs WinVerifyTrust, so it is not part of twcore.
+add_executable(test_proc tests/test_proc.c src/proc.c)
+target_link_libraries(test_proc PRIVATE twcore wintrust)
+add_test(NAME test_proc COMMAND test_proc)
