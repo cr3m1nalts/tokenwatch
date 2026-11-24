@@ -3,7 +3,8 @@
 
 /* DLL sideloading (M7.5): decides whether an image load into a protected process alerts.
    Must not depend on ETW or the UI; the OS checks come in through dllguard_os.
-   Single-threaded: only the DLL worker calls in (the suppression table has no lock). */
+   dllguard_check/forget are single-threaded: only the DLL worker calls them (the
+   suppression table has no lock). The queue functions below are for the other threads. */
 
 #include <windows.h>
 
@@ -13,6 +14,7 @@
 #define DLLGUARD_UNVERIFIED L"DLL doğrulanamadı"
 #define DLLGUARD_SIGNER_CCH 256
 #define DLLGUARD_SUPPRESS_MAX 512
+#define DLLGUARD_QUEUE_MAX 2048
 
 #define DLLGUARD_MAP_OK 0
 #define DLLGUARD_MAP_GONE 1   /* process has exited: event path is used */
@@ -45,5 +47,15 @@ decision dllguard_check(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG
                         wchar_t *hash_out, wchar_t *path_out);
 
 void dllguard_forget(DWORD pid);                /* process exited: drop its suppression */
+
+/* Worker thread: the checks (ACL, signature, hash) run here, never in the ETW callback. */
+typedef void (*dllguard_alert_fn)(const decision *d, DWORD pid, const wchar_t *exe);
+BOOL dllguard_start(dllguard_alert_fn cb);  /* worker thread; FALSE on failure */
+void dllguard_stop(void);                    /* drains nothing more, joins; safe twice */
+/* Any thread; copies. FALSE when the queue is full (counted, see dllguard_dropped). */
+BOOL dllguard_post_load(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64 base);
+void dllguard_post_exit(DWORD pid);          /* queued behind earlier loads of pid */
+void dllguard_flush(void);                   /* waits until the queue is empty and processed */
+LONG dllguard_dropped(void);
 
 #endif

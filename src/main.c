@@ -6,12 +6,16 @@
 #include "alert.h"
 #include "decoy.h"
 #include "detect.h"
+#include "dllcheck.h"
+#include "dllguard.h"
 #include "etw.h"
 #include "paths.h"
 #include "proc.h"
 #include "procguard.h"
 #include "rules.h"
 #include "ui.h"
+
+#include <tlhelp32.h> /* after windows.h */
 
 #define TW_FILE_DIRECTORY_FILE 0x00000001 /* CreateOptions flag (ntifs.h) */
 
@@ -59,12 +63,38 @@ static void check_start(DWORD pid, const wchar_t *exe, PEVENT_RECORD rec)
     dispatch(&ev);
 }
 
+/* M7.5: hot path, every image load on the machine. Only cached-offset reads and the
+   pid filter here; the ACL, signature and hash checks run on the DLL worker. */
+static void on_image_load(PEVENT_RECORD rec)
+{
+    ULONG64 pid = 0, base = 0;
+    const wchar_t *exe;
+    wchar_t nt[MAX_PATH * 2], dos[MAX_PATH * 2];
+
+    if (!etw_get_fixed(rec, L"ProcessID", &pid))
+        return;
+    exe = proc_lookup((DWORD)pid);
+    if (!rules_owner(exe))
+        return;
+    if (!etw_get_fixed(rec, L"ImageBase", &base))
+        base = 0;
+    /* Unreadable name: an empty path still gets checked (mapped file or unverified). */
+    if (!etw_get_wstr(rec, L"ImageName", nt, ARRAYSIZE(nt)) ||
+        !paths_nt_to_dos(nt, dos, ARRAYSIZE(dos)))
+        dos[0] = L'\0';
+    dllguard_post_load((DWORD)pid, exe, dos, base);
+}
+
 static void on_process_event(PEVENT_RECORD rec)
 {
     DWORD pid;
     wchar_t nt[MAX_PATH * 2], dos[MAX_PATH * 2];
     USHORT id = rec->EventHeader.EventDescriptor.Id;
 
+    if (id == KP_EVENT_IMAGE_LOAD) {
+        on_image_load(rec);
+        return;
+    }
     if (!etw_get_u32(rec, L"ProcessID", &pid))
         return;
     if (id == KP_EVENT_PROCESS_START) {
@@ -75,6 +105,7 @@ static void on_process_event(PEVENT_RECORD rec)
         }
     } else if (id == KP_EVENT_PROCESS_STOP) {
         proc_remove(pid);
+        dllguard_post_exit(pid);
     }
 }
 
@@ -196,7 +227,12 @@ static void print_rules(void)
 static void check_lost(void)
 {
     static ULONG last_events, last_buffers;
+    static LONG last_dropped;
     ULONG events, buffers;
+    LONG dropped = dllguard_dropped();
+    if (dropped > last_dropped)
+        fwprintf(stderr, L"uyarı: DLL denetim kuyruğu doldu: %ld yükleme denetlenmedi\n", dropped);
+    last_dropped = dropped;
     if (!etw_lost(&events, &buffers))
         return;
     if (events > last_events || buffers > last_buffers)
@@ -272,6 +308,44 @@ static BOOL enable_debug_privilege(void)
     return ok;
 }
 
+/* M7.5: DLLs already loaded before the session started. Main thread, so no proc_lookup
+   (ETW thread only); loads ETW also reports are deduplicated by the suppression table. */
+static void scan_running(void)
+{
+    HANDLE procs = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    PROCESSENTRY32W pe;
+    BOOL more;
+
+    if (procs == INVALID_HANDLE_VALUE)
+        return;
+    pe.dwSize = sizeof(pe);
+    for (more = Process32FirstW(procs, &pe); more; more = Process32NextW(procs, &pe)) {
+        wchar_t exe[MAX_PATH];
+        DWORD n = MAX_PATH;
+        HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
+        HANDLE mods;
+        MODULEENTRY32W me;
+        BOOL m;
+
+        if (!h)
+            continue;
+        if (!QueryFullProcessImageNameW(h, 0, exe, &n))
+            n = 0;
+        CloseHandle(h);
+        if (n == 0 || !rules_owner(exe))
+            continue;
+        mods = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pe.th32ProcessID);
+        if (mods == INVALID_HANDLE_VALUE)
+            continue;
+        me.dwSize = sizeof(me);
+        for (m = Module32FirstW(mods, &me); m; m = Module32NextW(mods, &me))
+            dllguard_post_load(pe.th32ProcessID, exe, me.szExePath,
+                               (ULONG64)(ULONG_PTR)me.modBaseAddr);
+        CloseHandle(mods);
+    }
+    CloseHandle(procs);
+}
+
 static int run(void)
 {
     DWORD rc;
@@ -307,8 +381,14 @@ static int run(void)
         fwprintf(stderr, L"uyarı: pencere oluşturulamadı (%lu); tepsi simgesi pencere açmayacak\n",
                  GetLastError());
 
+    dllguard_set_os(dllcheck_os());
+    if (!dllguard_start(alert_emit))
+        fwprintf(stderr, L"uyarı: DLL denetimi başlatılamadı (%lu); DLL yüklemeleri denetlenmeyecek\n",
+                 GetLastError());
+
     rc = etw_start(on_event, NULL);
     if (rc != ERROR_SUCCESS) {
+        dllguard_stop();
         if (rc == ERROR_ACCESS_DENIED)
             fwprintf(stderr, L"hata: yönetici yetkisi gerekli. Terminali yönetici olarak açın.\n");
         else
@@ -322,11 +402,13 @@ static int run(void)
         st.audit_ok = etw_audit_enabled();
         ui_set_status(&st);
     }
+    scan_running();
     wprintf(L"izleniyor (çıkmak için Ctrl+C)\n");
     fflush(stdout);
 
     main_loop();
     etw_stop();
+    dllguard_stop();
     alert_drain();
     ui_shutdown();
     alert_shutdown();

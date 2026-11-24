@@ -60,6 +60,7 @@ static BOOL fail_writable, fail_signer, fail_sha256;
 static const wchar_t *g_mapped;   /* NULL: mapped_path returns g_map_result */
 static int g_map_result;
 static const wchar_t *g_new_hash; /* not NULL: every file now hashes to this */
+static BOOL g_seq_hash;           /* every call hashes differently */
 
 static const fake_file *find(const wchar_t *path)
 {
@@ -99,6 +100,8 @@ static BOOL fake_sha256(const wchar_t *path, wchar_t *hex, size_t cch)
     n_sha256++;
     if (fail_sha256 || !f || !f->hash)
         return FALSE;
+    if (g_seq_hash)
+        return swprintf_s(hex, cch, L"%064x", n_sha256) == 64;
     wcscpy_s(hex, cch, g_new_hash ? g_new_hash : f->hash);
     return TRUE;
 }
@@ -135,6 +138,7 @@ static void setup(void)
     g_mapped = NULL;
     g_map_result = DLLGUARD_MAP_GONE;
     g_new_hash = NULL;
+    g_seq_hash = FALSE;
 }
 
 static decision check(DWORD pid, const wchar_t *exe, const wchar_t *dll)
@@ -384,6 +388,61 @@ static void test_excluded_exe(void)
     CHECK(check(1, EXE, DLL_A).sev == SEV_YUKSEK);
 }
 
+static volatile LONG g_alerts, g_alerts_high;
+
+static void on_alert(const decision *d, DWORD pid, const wchar_t *exe)
+{
+    (void)pid;
+    InterlockedIncrement(&g_alerts);
+    if (d->sev == SEV_YUKSEK && exe && wcscmp(exe, EXE) == 0)
+        InterlockedIncrement(&g_alerts_high);
+}
+
+static void start_queue(void)
+{
+    setup();
+    g_alerts = g_alerts_high = 0;
+    CHECK(dllguard_start(on_alert));
+}
+
+static void test_queue_alerts_via_callback(void)
+{
+    start_queue();
+    CHECK(dllguard_post_load(7, EXE, DLL_A, 0x10000));
+    CHECK(dllguard_post_load(7, EXE, DLL_B, 0x20000));
+    dllguard_flush();
+    CHECK(g_alerts == 2 && g_alerts_high == 2);
+    dllguard_stop();
+    dllguard_stop(); /* safe twice */
+}
+
+static void test_exit_clears_suppression_in_order(void)
+{
+    start_queue();
+    CHECK(dllguard_post_load(7, EXE, DLL_A, 0x10000));
+    dllguard_post_exit(7);
+    CHECK(dllguard_post_load(7, EXE, DLL_A, 0x10000));
+    dllguard_flush();
+    CHECK(g_alerts == 2);
+    dllguard_stop();
+}
+
+static void test_queue_full_counts(void)
+{
+    int i;
+    setup();
+    g_seq_hash = TRUE;
+    g_alerts = g_alerts_high = 0;
+    for (i = 0; i < DLLGUARD_QUEUE_MAX; i++)
+        CHECK(dllguard_post_load(7, EXE, DLL_A, 0x10000));
+    CHECK(!dllguard_post_load(7, EXE, DLL_A, 0x10000));
+    CHECK(dllguard_dropped() == 1);
+    CHECK(dllguard_start(on_alert));
+    dllguard_flush();
+    dllguard_stop();
+    CHECK(g_alerts == DLLGUARD_QUEUE_MAX && g_alerts_high == DLLGUARD_QUEUE_MAX);
+}
+
 int main(void)
 {
     test_not_protected();
@@ -408,6 +467,9 @@ int main(void)
     test_suppressed_per_process();
     test_suppress_ring_overwrites_oldest();
     test_excluded_exe();
+    test_queue_alerts_via_callback();
+    test_exit_clears_suppression_in_order();
+    test_queue_full_counts();
     DeleteFileW(g_ini);
 
     if (g_failed) {

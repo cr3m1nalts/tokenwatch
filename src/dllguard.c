@@ -115,3 +115,172 @@ decision dllguard_check(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG
         return none;
     return alert(pid, r, DLLGUARD_SUSPECT, path_out, hash_out);
 }
+
+/* ---- Queue and worker ------------------------------------------------------------- */
+
+typedef struct {
+    BOOL is_exit;
+    DWORD pid;
+    ULONG64 base;
+    wchar_t exe[MAX_PATH];
+    wchar_t dll[MAX_PATH];
+} job;
+
+/* SRWLOCK, not a CRITICAL_SECTION: statically initialized, so posts before start and
+   after stop need no setup and nothing is ever freed. */
+static SRWLOCK g_qlock = SRWLOCK_INIT;
+static job g_queue[DLLGUARD_QUEUE_MAX];
+static int g_head, g_count;
+static LONG g_dropped;
+static BOOL g_quit;
+static HANDLE g_work, g_idle, g_thread; /* guarded by g_qlock; NULL when stopped */
+static dllguard_alert_fn g_cb;
+
+static DWORD WINAPI worker(LPVOID arg)
+{
+    job j;
+    wchar_t hash[RULE_SHA256_CCH], path[MAX_PATH];
+    (void)arg;
+    for (;;) {
+        AcquireSRWLockExclusive(&g_qlock);
+        if (g_quit) {
+            ReleaseSRWLockExclusive(&g_qlock);
+            return 0;
+        }
+        if (g_count == 0) {
+            HANDLE work = g_work;
+            SetEvent(g_idle);
+            ReleaseSRWLockExclusive(&g_qlock);
+            WaitForSingleObject(work, INFINITE);
+            continue;
+        }
+        j = g_queue[g_head];
+        g_head = (g_head + 1) % DLLGUARD_QUEUE_MAX;
+        g_count--;
+        ReleaseSRWLockExclusive(&g_qlock);
+
+        if (j.is_exit) {
+            dllguard_forget(j.pid);
+        } else {
+            decision d = dllguard_check(j.pid, j.exe, j.dll, j.base, hash, path);
+            if (d.sev != SEV_NONE && g_cb)
+                g_cb(&d, j.pid, j.exe);
+        }
+    }
+}
+
+BOOL dllguard_start(dllguard_alert_fn cb)
+{
+    HANDLE work, idle, thread;
+    if (g_thread)
+        return TRUE;
+    g_cb = cb;
+    g_quit = FALSE;
+    work = CreateEventW(NULL, FALSE, FALSE, NULL);
+    idle = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!work || !idle)
+        goto fail;
+    AcquireSRWLockExclusive(&g_qlock);
+    g_work = work;
+    g_idle = idle;
+    ReleaseSRWLockExclusive(&g_qlock);
+    thread = CreateThread(NULL, 0, worker, NULL, 0, NULL);
+    if (thread) {
+        g_thread = thread;
+        return TRUE;
+    }
+    AcquireSRWLockExclusive(&g_qlock);
+    g_work = g_idle = NULL;
+    ReleaseSRWLockExclusive(&g_qlock);
+fail:
+    if (work)
+        CloseHandle(work);
+    if (idle)
+        CloseHandle(idle);
+    return FALSE;
+}
+
+void dllguard_stop(void)
+{
+    HANDLE work, idle;
+    if (!g_thread)
+        return;
+    AcquireSRWLockExclusive(&g_qlock);
+    g_quit = TRUE;
+    SetEvent(g_work);
+    ReleaseSRWLockExclusive(&g_qlock);
+    WaitForSingleObject(g_thread, INFINITE);
+    CloseHandle(g_thread);
+    g_thread = NULL;
+    /* Cleared under the lock: a late post then signals nothing instead of a closed handle. */
+    AcquireSRWLockExclusive(&g_qlock);
+    work = g_work;
+    idle = g_idle;
+    g_work = g_idle = NULL;
+    ReleaseSRWLockExclusive(&g_qlock);
+    CloseHandle(work);
+    CloseHandle(idle);
+}
+
+static BOOL post(const job *j)
+{
+    BOOL ok = FALSE;
+    AcquireSRWLockExclusive(&g_qlock);
+    if (g_count < DLLGUARD_QUEUE_MAX) {
+        g_queue[(g_head + g_count) % DLLGUARD_QUEUE_MAX] = *j;
+        g_count++;
+        if (g_idle)
+            ResetEvent(g_idle);
+        if (g_work)
+            SetEvent(g_work);
+        ok = TRUE;
+    } else {
+        g_dropped++;
+    }
+    ReleaseSRWLockExclusive(&g_qlock);
+    return ok;
+}
+
+BOOL dllguard_post_load(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64 base)
+{
+    job j;
+    j.is_exit = FALSE;
+    j.pid = pid;
+    j.base = base;
+    if (!exe || !paths_copy(j.exe, MAX_PATH, exe))
+        j.exe[0] = L'\0';
+    /* Too long: an empty path makes the check alert as unverified, never pass. */
+    if (!dll || !paths_copy(j.dll, MAX_PATH, dll))
+        j.dll[0] = L'\0';
+    return post(&j);
+}
+
+void dllguard_post_exit(DWORD pid)
+{
+    job j;
+    j.is_exit = TRUE;
+    j.pid = pid;
+    j.base = 0;
+    j.exe[0] = j.dll[0] = L'\0';
+    /* A lost exit leaves stale suppression for a reused pid: counted like a lost load. */
+    post(&j);
+}
+
+void dllguard_flush(void)
+{
+    HANDLE idle;
+    AcquireSRWLockShared(&g_qlock);
+    idle = g_thread ? g_idle : NULL;
+    ReleaseSRWLockShared(&g_qlock);
+    if (idle)
+        WaitForSingleObject(idle, INFINITE);
+}
+
+LONG dllguard_dropped(void)
+{
+    LONG n;
+    AcquireSRWLockShared(&g_qlock);
+    n = g_dropped;
+    ReleaseSRWLockShared(&g_qlock);
+    return n;
+}
