@@ -153,7 +153,7 @@ static void dll_signer_text(const wchar_t *path, wchar_t *out, size_t cch)
     wchar_t signer[DLLGUARD_SIGNER_CCH], signer_d[DLLGUARD_SIGNER_CCH];
     BOOL is_signed, microsoft;
 
-    if (!dllcheck_signer(path, &is_signed, &microsoft, signer, ARRAYSIZE(signer))) {
+    if (!dllcheck_signer(path, NULL, &is_signed, &microsoft, signer, ARRAYSIZE(signer))) {
         paths_copy(out, cch, L"doğrulanamadı");
     } else if (!is_signed) {
         paths_copy(out, cch, L"imzasız");
@@ -409,7 +409,7 @@ static void on_allow(void)
     r = DialogBoxParamW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_ALLOW_CONFIRM), g_main,
                         confirm_proc, (LPARAM)&c);
     if (r == IDOK && dll &&
-        (!dllcheck_sha256(a.file, hex, ARRAYSIZE(hex)) || wcscmp(hex, a.sha256) != 0)) {
+        (!dllcheck_sha256(a.file, NULL, hex, ARRAYSIZE(hex)) || wcscmp(hex, a.sha256) != 0)) {
         /* Approve only the content the user was shown, never what the path holds now. */
         ui_message(g_main, L"İzin verilemedi",
                    L"Dosya uyarıdan sonra değişti ya da okunamadı; izin verilmedi.", TRUE);

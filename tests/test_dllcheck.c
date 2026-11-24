@@ -51,9 +51,9 @@ static void test_sha256_abc(void)
 {
     wchar_t f[MAX_PATH], hex[65];
     CHECK(temp_file(f, "abc"));
-    CHECK(dllcheck_sha256(f, hex, ARRAYSIZE(hex)));
+    CHECK(dllcheck_sha256(f, NULL, hex, ARRAYSIZE(hex)));
     CHECK(wcscmp(hex, ABC_SHA256) == 0);
-    CHECK(!dllcheck_sha256(f, hex, 64)); /* no room for the terminator */
+    CHECK(!dllcheck_sha256(f, NULL, hex, 64)); /* no room for the terminator */
     DeleteFileW(f);
 }
 
@@ -67,7 +67,7 @@ static void test_cache_follows_content(void)
     DWORD n = 0;
 
     CHECK(temp_file(f, "abc"));
-    CHECK(dllcheck_sha256(f, h1, ARRAYSIZE(h1)));
+    CHECK(dllcheck_sha256(f, NULL, h1, ARRAYSIZE(h1)));
     h = CreateFileW(f, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
     CHECK(h != INVALID_HANDLE_VALUE);
     CHECK(GetFileInformationByHandleEx(h, FileBasicInfo, &bi, sizeof(bi)));
@@ -75,9 +75,9 @@ static void test_cache_follows_content(void)
     CHECK(SetFileInformationByHandle(h, FileBasicInfo, &bi, sizeof(bi)));
     CloseHandle(h);
 
-    CHECK(dllcheck_sha256(f, h2, ARRAYSIZE(h2)));
+    CHECK(dllcheck_sha256(f, NULL, h2, ARRAYSIZE(h2)));
     CHECK(temp_file(g, "abd"));
-    CHECK(dllcheck_sha256(g, h3, ARRAYSIZE(h3)));
+    CHECK(dllcheck_sha256(g, NULL, h3, ARRAYSIZE(h3)));
     CHECK(wcscmp(h1, h2) != 0);
     CHECK(wcscmp(h2, h3) == 0);
     DeleteFileW(f);
@@ -116,6 +116,101 @@ static void test_mapped_path_follows_rename(void)
         FreeLibrary(m);
     DeleteFileW(a);
     DeleteFileW(b);
+    RemoveDirectoryW(dir);
+}
+
+/* A loaded copy of a system DLL in a new temp folder (dir), at a. */
+static HMODULE load_copy(wchar_t *dir, wchar_t *a)
+{
+    wchar_t src[MAX_PATH];
+    if (!temp_dir(dir) || !paths_format(src, MAX_PATH, L"%ls\\version.dll", g_sys) ||
+        !paths_format(a, MAX_PATH, L"%ls\\tw_a.dll", dir) || !CopyFileW(src, a, TRUE))
+        return NULL;
+    return LoadLibraryExW(a, NULL, 0);
+}
+
+/* While held, the mapped file cannot be renamed away (nor deleted or written), and its
+   signer and hash come from that handle. */
+static void test_hold_blocks_rename(void)
+{
+    wchar_t dir[MAX_PATH], a[MAX_PATH], b[MAX_PATH], h1[65], h2[65], s[DLLGUARD_SIGNER_CCH];
+    HMODULE m = load_copy(dir, a);
+    HANDLE file = NULL;
+    BOOL sg = FALSE, ms = FALSE;
+
+    CHECK(m != NULL);
+    CHECK(paths_format(b, MAX_PATH, L"%ls\\tw_b.dll", dir));
+    CHECK(m && dllcheck_hold(GetCurrentProcessId(), (ULONG64)(ULONG_PTR)m, image_size(m), a,
+                             &file) == DLLGUARD_MAP_OK);
+    CHECK(file != NULL);
+    CHECK(!MoveFileW(a, b));
+    CHECK(!DeleteFileW(a));
+    CHECK(file && dllcheck_sha256(a, file, h1, ARRAYSIZE(h1)));
+    CHECK(file && dllcheck_signer(a, file, &sg, &ms, s, ARRAYSIZE(s)) && sg && ms);
+    CHECK(dllcheck_sha256(a, NULL, h2, ARRAYSIZE(h2)) && wcscmp(h1, h2) == 0);
+    if (file)
+        CloseHandle(file);
+    CHECK(MoveFileW(a, b)); /* the held handle was what blocked it */
+    if (m)
+        FreeLibrary(m);
+    DeleteFileW(a);
+    DeleteFileW(b);
+    RemoveDirectoryW(dir);
+}
+
+/* The race: the loaded DLL is renamed away and another file put at its path between
+   mapped_path and the open. hold must see that the mapping now names another file. */
+static void test_hold_remap_mismatch_fails(void)
+{
+    wchar_t dir[MAX_PATH], a[MAX_PATH], b[MAX_PATH];
+    HMODULE m = load_copy(dir, a);
+    HANDLE h, file = (HANDLE)1;
+    DWORD n = 0;
+
+    CHECK(m != NULL);
+    CHECK(paths_format(b, MAX_PATH, L"%ls\\tw_b.dll", dir));
+    CHECK(MoveFileW(a, b));
+    h = CreateFileW(a, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+    CHECK(h != INVALID_HANDLE_VALUE);
+    if (h != INVALID_HANDLE_VALUE) {
+        CHECK(WriteFile(h, "abc", 3, &n, NULL) && n == 3);
+        CloseHandle(h);
+    }
+    CHECK(m && dllcheck_hold(GetCurrentProcessId(), (ULONG64)(ULONG_PTR)m, image_size(m), a,
+                             &file) == DLLGUARD_MAP_FAIL);
+    CHECK(file == NULL);
+    file = NULL;
+    CHECK(m && dllcheck_hold(GetCurrentProcessId(), (ULONG64)(ULONG_PTR)m, image_size(m), b,
+                             &file) == DLLGUARD_MAP_OK);
+    if (file)
+        CloseHandle(file);
+    if (m)
+        FreeLibrary(m);
+    DeleteFileW(a);
+    DeleteFileW(b);
+    RemoveDirectoryW(dir);
+}
+
+/* Someone already holds the file with rename (DELETE) access: hold cannot keep it still,
+   so after a few tries it fails (the load then alerts as unverified). */
+static void test_hold_sharing_violation_fails(void)
+{
+    wchar_t dir[MAX_PATH], a[MAX_PATH];
+    HMODULE m = load_copy(dir, a);
+    HANDLE other, file = (HANDLE)1;
+
+    CHECK(m != NULL);
+    other = CreateFileW(a, DELETE, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0,
+                        NULL);
+    CHECK(other != INVALID_HANDLE_VALUE);
+    CHECK(m && dllcheck_hold(GetCurrentProcessId(), (ULONG64)(ULONG_PTR)m, image_size(m), a,
+                             &file) == DLLGUARD_MAP_FAIL);
+    CHECK(file == NULL);
+    if (other != INVALID_HANDLE_VALUE)
+        CloseHandle(other);
+    if (m)
+        FreeLibrary(m);
+    DeleteFileW(a);
     RemoveDirectoryW(dir);
 }
 
@@ -183,8 +278,8 @@ static void test_missing_file_fails(void)
     wchar_t s[DLLGUARD_SIGNER_CCH], hex[65];
     BOOL w, sg, ms;
     CHECK(!dllcheck_writable(p, &w));
-    CHECK(!dllcheck_signer(p, &sg, &ms, s, ARRAYSIZE(s)));
-    CHECK(!dllcheck_sha256(p, hex, ARRAYSIZE(hex)));
+    CHECK(!dllcheck_signer(p, NULL, &sg, &ms, s, ARRAYSIZE(s)));
+    CHECK(!dllcheck_sha256(p, NULL, hex, ARRAYSIZE(hex)));
 }
 
 static void test_temp_is_writable(void)
@@ -211,7 +306,7 @@ static void test_kernel32_microsoft(void)
     wchar_t f[MAX_PATH], s[DLLGUARD_SIGNER_CCH];
     BOOL sg = FALSE, ms = FALSE;
     CHECK(paths_format(f, MAX_PATH, L"%ls\\kernel32.dll", g_sys));
-    CHECK(dllcheck_signer(f, &sg, &ms, s, ARRAYSIZE(s)));
+    CHECK(dllcheck_signer(f, NULL, &sg, &ms, s, ARRAYSIZE(s)));
     CHECK(sg && ms);
     CHECK(wcsstr(s, L"Microsoft") != NULL);
 }
@@ -229,7 +324,7 @@ static void test_microsoft_application_root(void)
         printf("test_dllcheck: Edge not installed, application root test skipped\n");
         return;
     }
-    CHECK(dllcheck_signer(f, &sg, &ms, s, ARRAYSIZE(s)));
+    CHECK(dllcheck_signer(f, NULL, &sg, &ms, s, ARRAYSIZE(s)));
     CHECK(sg && ms);
 }
 
@@ -244,7 +339,7 @@ static void test_third_party_signer(void)
         printf("test_dllcheck: Steam not installed, third-party signer test skipped\n");
         return;
     }
-    CHECK(dllcheck_signer(f, &sg, &ms, s, ARRAYSIZE(s)));
+    CHECK(dllcheck_signer(f, NULL, &sg, &ms, s, ARRAYSIZE(s)));
     CHECK(sg && !ms);
     CHECK(wcsstr(s, L"Valve") != NULL);
 }
@@ -255,7 +350,7 @@ static void test_notepad_catalog(void)
     wchar_t f[MAX_PATH], s[DLLGUARD_SIGNER_CCH];
     BOOL sg = FALSE, ms = FALSE;
     CHECK(paths_format(f, MAX_PATH, L"%ls\\notepad.exe", g_sys));
-    CHECK(dllcheck_signer(f, &sg, &ms, s, ARRAYSIZE(s)));
+    CHECK(dllcheck_signer(f, NULL, &sg, &ms, s, ARRAYSIZE(s)));
     CHECK(sg);
 }
 
@@ -264,7 +359,7 @@ static void test_temp_unsigned(void)
     wchar_t f[MAX_PATH], s[DLLGUARD_SIGNER_CCH] = L"x";
     BOOL sg = TRUE, ms = TRUE;
     CHECK(temp_file(f, "MZ not really"));
-    CHECK(dllcheck_signer(f, &sg, &ms, s, ARRAYSIZE(s)));
+    CHECK(dllcheck_signer(f, NULL, &sg, &ms, s, ARRAYSIZE(s)));
     CHECK(!sg && !ms);
     CHECK(s[0] == 0);
     DeleteFileW(f);
@@ -416,7 +511,8 @@ static void test_os_table(void)
 {
     const dllguard_os *os = dllcheck_os();
     CHECK(os->writable == dllcheck_writable && os->signer == dllcheck_signer &&
-          os->sha256 == dllcheck_sha256 && os->mapped_path == dllcheck_mapped_path);
+          os->sha256 == dllcheck_sha256 && os->mapped_path == dllcheck_mapped_path &&
+          os->hold == dllcheck_hold && os->release == dllcheck_release);
 }
 
 int main(void)
@@ -432,6 +528,9 @@ int main(void)
     test_sha256_abc();
     test_cache_follows_content();
     test_mapped_path_follows_rename();
+    test_hold_blocks_rename();
+    test_hold_remap_mismatch_fails();
+    test_hold_sharing_violation_fails();
     test_mapped_path_dead_process_gone();
     test_mapped_path_bad_base_fail();
     test_mapped_path_size_mismatch_fail();

@@ -57,13 +57,24 @@ static const fake_file FILES[] = {
     { EXE_BETA,    FALSE, TRUE,  FALSE, L"CN=Beta Inc", NULL },
 };
 
-static int n_writable, n_signer, n_sha256, n_mapped;
+static int n_writable, n_signer, n_sha256, n_mapped, n_hold;
 static BOOL fail_writable, fail_signer, fail_sha256;
 static const wchar_t *g_mapped;   /* NULL: mapped_path returns g_map_result */
 static int g_map_result;
 static ULONG64 g_last_size;       /* size the last mapped_path call got */
 static const wchar_t *g_new_hash; /* not NULL: every file now hashes to this */
 static BOOL g_seq_hash;           /* every call hashes differently */
+#define FAKE_FILE ((HANDLE)(ULONG_PTR)0x7e57)
+static int g_hold_result;         /* what hold returns */
+static wchar_t g_held[MAX_PATH];  /* path held now, "" when none */
+static int g_held_total, g_released_total, g_bad_file; /* over the whole run */
+
+/* A held path must be read through its handle, any other path never through one. */
+static void check_file(const wchar_t *path, HANDLE file)
+{
+    if (file ? file != FAKE_FILE || wcscmp(path, g_held) != 0 : wcscmp(path, g_held) == 0)
+        g_bad_file++;
+}
 
 static const fake_file *find(const wchar_t *path)
 {
@@ -84,11 +95,12 @@ static BOOL fake_writable(const wchar_t *path, BOOL *out)
     return TRUE;
 }
 
-static BOOL fake_signer(const wchar_t *path, BOOL *is_signed, BOOL *microsoft, wchar_t *signer,
-                        size_t cch)
+static BOOL fake_signer(const wchar_t *path, HANDLE file, BOOL *is_signed, BOOL *microsoft,
+                        wchar_t *signer, size_t cch)
 {
     const fake_file *f = find(path);
     n_signer++;
+    check_file(path, file);
     if (fail_signer || !f)
         return FALSE;
     *is_signed = f->is_signed;
@@ -97,10 +109,11 @@ static BOOL fake_signer(const wchar_t *path, BOOL *is_signed, BOOL *microsoft, w
     return TRUE;
 }
 
-static BOOL fake_sha256(const wchar_t *path, wchar_t *hex, size_t cch)
+static BOOL fake_sha256(const wchar_t *path, HANDLE file, wchar_t *hex, size_t cch)
 {
     const fake_file *f = find(path);
     n_sha256++;
+    check_file(path, file);
     if (fail_sha256 || !f || !f->hash)
         return FALSE;
     if (g_seq_hash)
@@ -121,7 +134,31 @@ static int fake_mapped(DWORD pid, ULONG64 base, ULONG64 size, wchar_t *path, siz
     return DLLGUARD_MAP_OK;
 }
 
-static const dllguard_os FAKE = { fake_writable, fake_signer, fake_sha256, fake_mapped };
+static int fake_hold(DWORD pid, ULONG64 base, ULONG64 size, const wchar_t *path, HANDLE *file)
+{
+    (void)pid;
+    (void)base;
+    (void)size;
+    n_hold++;
+    *file = NULL;
+    if (g_hold_result != DLLGUARD_MAP_OK)
+        return g_hold_result;
+    wcscpy_s(g_held, ARRAYSIZE(g_held), path);
+    g_held_total++;
+    *file = FAKE_FILE;
+    return DLLGUARD_MAP_OK;
+}
+
+static void fake_release(HANDLE file)
+{
+    if (file != FAKE_FILE)
+        g_bad_file++;
+    g_held[0] = L'\0';
+    g_released_total++;
+}
+
+static const dllguard_os FAKE = { fake_writable, fake_signer, fake_sha256, fake_mapped,
+                                  fake_hold, fake_release };
 
 static wchar_t g_ini[MAX_PATH];
 static wchar_t g_hash[RULE_SHA256_CCH], g_path[MAX_PATH];
@@ -137,13 +174,14 @@ static void setup(void)
     rules_add(L"app", dir, NULL, L"C:\\App");
     dllguard_reset();
     dllguard_set_os(&FAKE);
-    n_writable = n_signer = n_sha256 = n_mapped = 0;
+    n_writable = n_signer = n_sha256 = n_mapped = n_hold = 0;
     fail_writable = fail_signer = fail_sha256 = FALSE;
     g_mapped = NULL;
     g_map_result = DLLGUARD_MAP_GONE;
     g_last_size = 0;
     g_new_hash = NULL;
     g_seq_hash = FALSE;
+    g_hold_result = DLLGUARD_MAP_OK;
 }
 
 static decision check(DWORD pid, const wchar_t *exe, const wchar_t *dll)
@@ -153,7 +191,7 @@ static decision check(DWORD pid, const wchar_t *exe, const wchar_t *dll)
 
 static int calls(void)
 {
-    return n_writable + n_signer + n_sha256 + n_mapped;
+    return n_writable + n_signer + n_sha256 + n_mapped + n_hold;
 }
 
 static void test_not_protected(void)
@@ -247,6 +285,8 @@ static void test_uses_mapped_path(void)
     d = check(1, EXE, DLL_A);
     CHECK(d.sev == SEV_YUKSEK);
     CHECK(n_mapped == 1);
+    CHECK(n_hold == 1 && g_held[0] == L'\0'); /* held for the checks, released after */
+    CHECK(n_signer == 1 && n_sha256 == 1);    /* through the handle: see check_file */
     CHECK(d.path == g_path && wcscmp(d.path, DLL_RENAMED) == 0);
     CHECK(d.sha256 && wcscmp(d.sha256, H2) == 0);
     CHECK(g_last_size == 0x2000);
@@ -298,6 +338,48 @@ static void test_mapped_fail_writable_alerts(void)
     CHECK(d.action != NULL && wcscmp(d.action, DLLGUARD_UNVERIFIED) == 0);
     CHECK(d.sha256 == NULL);
     CHECK(n_writable == 1 && n_signer == 0 && n_sha256 == 0);
+}
+
+/* Mapped file renamed again before it could be held, or held open by someone who could
+   rename it: the event path proves nothing, as for MAP_FAIL. */
+static void test_hold_fail_alerts(void)
+{
+    decision d;
+    setup();
+    CHECK(rules_allow_dll(L"app", H1) == ERROR_SUCCESS);
+    g_mapped = DLL_A;
+    g_hold_result = DLLGUARD_MAP_FAIL;
+    d = check(1, EXE, DLL_A);
+    CHECK(d.sev == SEV_YUKSEK);
+    CHECK(d.action != NULL && wcscmp(d.action, DLLGUARD_UNVERIFIED) == 0);
+    CHECK(d.sha256 == NULL);
+    CHECK(n_hold == 1 && n_signer == 0 && n_sha256 == 0);
+
+    setup();
+    g_mapped = DLL_ADMIN;
+    g_hold_result = DLLGUARD_MAP_FAIL;
+    CHECK(check(1, EXE, DLL_ADMIN).sev == SEV_NONE); /* admin-only rule as for MAP_FAIL */
+}
+
+static void test_hold_gone_uses_event_path(void)
+{
+    decision d;
+    setup();
+    g_mapped = DLL_RENAMED;
+    g_hold_result = DLLGUARD_MAP_GONE;
+    d = check(1, EXE, DLL_B);
+    CHECK(d.sev == SEV_YUKSEK);
+    CHECK(d.path != NULL && wcscmp(d.path, DLL_B) == 0);
+    CHECK(d.sha256 != NULL && wcscmp(d.sha256, H2) == 0);
+}
+
+/* The exe's signer is read by path while the DLL is held. */
+static void test_held_dll_exe_by_path(void)
+{
+    setup();
+    g_mapped = DLL_SAME;
+    CHECK(check(1, EXE, DLL_SAME).sev == SEV_NONE);
+    CHECK(n_hold == 1 && n_signer == 2);
 }
 
 static void test_mapped_gone_uses_event_path(void)
@@ -389,7 +471,7 @@ static void test_unverifiable_hash(void)
 /* Not set: every check is "cannot tell", so the load alerts instead of passing. */
 static void test_no_os_fails_closed(void)
 {
-    static const dllguard_os none = { NULL, NULL, NULL, NULL };
+    static const dllguard_os none = { NULL, NULL, NULL, NULL, NULL, NULL };
     setup();
     dllguard_set_os(&none);
     check_unverified();
@@ -604,6 +686,9 @@ int main(void)
     test_mapped_fail_admin_only_is_silent();
     test_mapped_fail_writable_alerts();
     test_mapped_gone_uses_event_path();
+    test_hold_fail_alerts();
+    test_hold_gone_uses_event_path();
+    test_held_dll_exe_by_path();
     test_empty_path_never_suppressed();
     test_unsigned_alerts();
     test_hash_approval_is_content();
@@ -622,6 +707,8 @@ int main(void)
     test_post_wait_blocks_until_space();
     test_post_wait_returns_false_on_stop();
     DeleteFileW(g_ini);
+    CHECK(g_held_total > 0 && g_held_total == g_released_total);
+    CHECK(g_bad_file == 0);
 
     if (g_failed) {
         printf("%d check(s) failed\n", g_failed);

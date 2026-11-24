@@ -24,18 +24,25 @@ typedef struct {
     /* FALSE: cannot tell (file gone, access denied). *out: file or an ancestor folder is
        writable by a non-admin. */
     BOOL (*writable)(const wchar_t *path, BOOL *out);
-    /* FALSE: cannot open/verify. is_signed: valid embedded or catalog signature.
+    /* FALSE: cannot open/verify. file: handle from hold, read instead of opening path
+       (NULL: open path). is_signed: valid embedded or catalog signature.
        microsoft: chain ends in a Microsoft root. signer: leaf subject DN or "". */
-    BOOL (*signer)(const wchar_t *path, BOOL *is_signed, BOOL *microsoft,
+    BOOL (*signer)(const wchar_t *path, HANDLE file, BOOL *is_signed, BOOL *microsoft,
                    wchar_t *signer, size_t cch);
-    /* FALSE: cannot read. hex: 64 lowercase hex chars + NUL. */
-    BOOL (*sha256)(const wchar_t *path, wchar_t *hex, size_t cch);
+    /* FALSE: cannot read. file: as for signer. hex: 64 lowercase hex chars + NUL. */
+    BOOL (*sha256)(const wchar_t *path, HANDLE file, wchar_t *hex, size_t cch);
     /* DOS path of the file really mapped at base in pid (follows renames). size: image
        size from the event (0 = unknown); an image of another size at base is not the
        one loaded. Returns DLLGUARD_MAP_OK; DLLGUARD_MAP_GONE (process exited: the event path is used then);
        DLLGUARD_MAP_FAIL (process alive but mapping unreadable: the load alerts as
        unverified). NULL field with a known base counts as DLLGUARD_MAP_FAIL. */
     int (*mapped_path)(DWORD pid, ULONG64 base, ULONG64 size, wchar_t *path, size_t cch);
+    /* Opens path (from mapped_path) so it cannot be renamed, deleted or written while
+       *file is held, then checks it is still the file mapped at base. Returns a
+       DLLGUARD_MAP_* code; *file is set (non-NULL) only on DLLGUARD_MAP_OK. A NULL field
+       counts as DLLGUARD_MAP_FAIL. */
+    int (*hold)(DWORD pid, ULONG64 base, ULONG64 size, const wchar_t *path, HANDLE *file);
+    void (*release)(HANDLE file); /* closes a handle from hold */
 } dllguard_os;
 
 void dllguard_set_os(const dllguard_os *os);   /* copied; NULL fields = cannot tell */

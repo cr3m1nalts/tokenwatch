@@ -67,8 +67,9 @@ static decision alert(DWORD pid, const rule *r, const wchar_t *action, const wch
     return d;
 }
 
-decision dllguard_check(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64 base,
-                        ULONG64 size, wchar_t *hash_out, wchar_t *path_out)
+/* dllguard_check; *file is the held DLL (NULL if none), released by the caller. */
+static decision check(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64 base,
+                      ULONG64 size, wchar_t *hash_out, wchar_t *path_out, HANDLE *file)
 {
     decision none = { SEV_NONE, NULL, NULL, NULL, NULL };
     wchar_t signer[DLLGUARD_SIGNER_CCH] = L"", exe_signer[DLLGUARD_SIGNER_CCH] = L"";
@@ -79,18 +80,21 @@ decision dllguard_check(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG
     if (!r || (dll && paths_equal(dll, exe)))
         return none;
     /* The loaded file can be renamed away and an approved one put at its path: check the
-       file really mapped in the process.
+       file really mapped in the process, held so it cannot be swapped while checked.
        shortcut: if the process has exited before the worker gets here the mapping is gone
        and the event path is checked, so that rename race stays open only then; revisit in
        the security pass. */
     if (base)
         map = g_os.mapped_path ? g_os.mapped_path(pid, base, size, path_out, MAX_PATH)
                                : DLLGUARD_MAP_FAIL;
+    if (map == DLLGUARD_MAP_OK)
+        map = g_os.hold ? g_os.hold(pid, base, size, path_out, file) : DLLGUARD_MAP_FAIL;
     if (map != DLLGUARD_MAP_OK && !paths_copy(path_out, MAX_PATH, dll ? dll : L""))
         path_out[0] = L'\0';
     /* Alive but unreadable (access denied, renamed past MAX_PATH, image already freed or
-       replaced): the event path proves nothing about the mapped file, unless only admins
-       can write it (then it is outside the threat model whatever is mapped). */
+       replaced, renamed again or locked before it could be held): the event path proves
+       nothing about the mapped file, unless only admins can write it (then it is outside
+       the threat model whatever is mapped). */
     if (map != DLLGUARD_MAP_OK && map != DLLGUARD_MAP_GONE) {
         if (path_out[0] && g_os.writable && g_os.writable(path_out, &writable) && !writable)
             return none;
@@ -103,22 +107,33 @@ decision dllguard_check(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG
     if (!writable)
         return none; /* only admins can plant it there: outside the threat model */
 
-    if (!g_os.signer || !g_os.signer(path_out, &is_signed, &microsoft, signer, ARRAYSIZE(signer)))
+    if (!g_os.signer ||
+        !g_os.signer(path_out, *file, &is_signed, &microsoft, signer, ARRAYSIZE(signer)))
         return alert(pid, r, DLLGUARD_UNVERIFIED, path_out, NULL);
     /* Any valid signature is not enough: a cheap certificate must not pass. */
     if (is_signed &&
         (microsoft || rules_signer_trusted(r, signer) ||
          (signer[0] &&
-          g_os.signer(exe, &exe_signed, &exe_ms, exe_signer, ARRAYSIZE(exe_signer)) &&
+          g_os.signer(exe, NULL, &exe_signed, &exe_ms, exe_signer, ARRAYSIZE(exe_signer)) &&
           exe_signed && wcscmp(signer, exe_signer) == 0)))
         return none;
 
-    if (!g_os.sha256 || !g_os.sha256(path_out, hash_out, RULE_SHA256_CCH) ||
+    if (!g_os.sha256 || !g_os.sha256(path_out, *file, hash_out, RULE_SHA256_CCH) ||
         !rules_valid_sha256(hash_out))
         return alert(pid, r, DLLGUARD_UNVERIFIED, path_out, NULL);
     if (rules_dll_allowed(r, hash_out))
         return none;
     return alert(pid, r, DLLGUARD_SUSPECT, path_out, hash_out);
+}
+
+decision dllguard_check(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64 base,
+                        ULONG64 size, wchar_t *hash_out, wchar_t *path_out)
+{
+    HANDLE file = NULL;
+    decision d = check(pid, exe, dll, base, size, hash_out, path_out, &file);
+    if (file && g_os.release)
+        g_os.release(file);
+    return d;
 }
 
 /* ---- Queue and worker ------------------------------------------------------------- */

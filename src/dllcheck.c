@@ -346,28 +346,16 @@ static int file_find(const file_entry *k)
     return -1;
 }
 
-/* Signature and hash of path, all from one handle that keeps writers out meanwhile. */
-static BOOL inspect(const wchar_t *path, file_entry *e)
+/* Signature, hash and cache key of the open file h (path names it for WinVerifyTrust and
+   the cache). */
+static BOOL inspect_handle(HANDLE h, const wchar_t *path, file_entry *e)
 {
     BY_HANDLE_FILE_INFORMATION bh;
-    HANDLE h;
     int i;
 
     ZeroMemory(e, sizeof(*e));
-    if (!paths_copy(e->path, MAX_PATH, path))
+    if (!paths_copy(e->path, MAX_PATH, path) || !GetFileInformationByHandle(h, &bh))
         return FALSE;
-    /* shortcut: path-swap race. Between mapped_path and this open (and between separate
-       uncached signer()/sha256() opens) the mapped DLL can be renamed away and an approved
-       file put at the path. Fix: open without FILE_SHARE_DELETE and re-query
-       GetMappedFileNameW while the handle is held (needs pid+base); security sweep. */
-    h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL,
-                    OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
-    if (h == INVALID_HANDLE_VALUE)
-        return FALSE;
-    if (!GetFileInformationByHandle(h, &bh)) {
-        CloseHandle(h);
-        return FALSE;
-    }
     e->volume = bh.dwVolumeSerialNumber;
     e->index = ((ULONG64)bh.nFileIndexHigh << 32) | bh.nFileIndexLow;
     e->usn = file_usn(h);
@@ -378,18 +366,13 @@ static BOOL inspect(const wchar_t *path, file_entry *e)
         if (i >= 0)
             *e = g_files[i];
         ReleaseSRWLockShared(&g_lock);
-        if (i >= 0) {
-            CloseHandle(h);
+        if (i >= 0)
             return TRUE;
-        }
     }
 
-    if (!hash_file(h, e->hex)) {
-        CloseHandle(h);
+    if (!hash_file(h, e->hex))
         return FALSE;
-    }
     check_signature(h, path, e);
-    CloseHandle(h);
 
     if (e->usn) {
         AcquireSRWLockExclusive(&g_lock);
@@ -403,21 +386,40 @@ static BOOL inspect(const wchar_t *path, file_entry *e)
     return TRUE;
 }
 
-BOOL dllcheck_signer(const wchar_t *path, BOOL *is_signed, BOOL *microsoft, wchar_t *signer,
-                     size_t cch)
+/* file: a handle from dllcheck_hold; NULL opens path for this one call (still one handle
+   for signature and hash, so a change in between cannot split them). */
+static BOOL inspect(const wchar_t *path, HANDLE file, file_entry *e)
+{
+    HANDLE h = file;
+    BOOL ok;
+
+    if (!h) {
+        h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL,
+                        OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+        if (h == INVALID_HANDLE_VALUE)
+            return FALSE;
+    }
+    ok = inspect_handle(h, path, e);
+    if (!file)
+        CloseHandle(h);
+    return ok;
+}
+
+BOOL dllcheck_signer(const wchar_t *path, HANDLE file, BOOL *is_signed, BOOL *microsoft,
+                     wchar_t *signer, size_t cch)
 {
     file_entry e;
-    if (!inspect(path, &e) || !paths_copy(signer, cch, e.signer))
+    if (!inspect(path, file, &e) || !paths_copy(signer, cch, e.signer))
         return FALSE;
     *is_signed = e.is_signed;
     *microsoft = e.microsoft;
     return TRUE;
 }
 
-BOOL dllcheck_sha256(const wchar_t *path, wchar_t *hex, size_t cch)
+BOOL dllcheck_sha256(const wchar_t *path, HANDLE file, wchar_t *hex, size_t cch)
 {
     file_entry e;
-    return inspect(path, &e) && paths_copy(hex, cch, e.hex);
+    return inspect(path, file, &e) && paths_copy(hex, cch, e.hex);
 }
 
 #define PAGE_ROUND(n) (((ULONG64)(n) + 0xFFF) & ~(ULONG64)0xFFF)
@@ -476,8 +478,48 @@ int dllcheck_mapped_path(DWORD pid, ULONG64 base, ULONG64 size, wchar_t *path, s
     return r;
 }
 
+#define HOLD_TRIES 5
+#define HOLD_WAIT_MS 20
+
+/* The mapped DLL can be renamed away and an approved file put at its path at any time
+   before it is opened. Opened without FILE_SHARE_DELETE / FILE_SHARE_WRITE it cannot be
+   renamed, deleted or written while held, and asking for the mapping again after the open
+   proves the held file is the mapped one. */
+int dllcheck_hold(DWORD pid, ULONG64 base, ULONG64 size, const wchar_t *path, HANDLE *file)
+{
+    wchar_t now[MAX_PATH];
+    HANDLE h;
+    int i, r;
+
+    *file = NULL;
+    for (i = 1;; i++) {
+        h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                        FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+        /* Someone holds it with write or rename rights (an installer, a scanner): wait. */
+        if (h != INVALID_HANDLE_VALUE || GetLastError() != ERROR_SHARING_VIOLATION ||
+            i == HOLD_TRIES)
+            break;
+        Sleep(HOLD_WAIT_MS);
+    }
+    r = dllcheck_mapped_path(pid, base, size, now, ARRAYSIZE(now));
+    if (h == INVALID_HANDLE_VALUE)
+        return r == DLLGUARD_MAP_GONE ? r : DLLGUARD_MAP_FAIL;
+    if (r == DLLGUARD_MAP_OK && !paths_equal(now, path))
+        r = DLLGUARD_MAP_FAIL;
+    if (r == DLLGUARD_MAP_OK)
+        *file = h;
+    else
+        CloseHandle(h);
+    return r;
+}
+
+void dllcheck_release(HANDLE file)
+{
+    CloseHandle(file);
+}
+
 static const dllguard_os g_os = { dllcheck_writable, dllcheck_signer, dllcheck_sha256,
-                                  dllcheck_mapped_path };
+                                  dllcheck_mapped_path, dllcheck_hold, dllcheck_release };
 
 const dllguard_os *dllcheck_os(void)
 {
