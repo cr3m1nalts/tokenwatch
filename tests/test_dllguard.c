@@ -31,6 +31,7 @@ static int g_failed;
 #define DLL_NONAME  L"C:\\App\\noname.dll"
 #define EXE_NONAME  L"C:\\App\\noname.exe"
 #define EXE_FAKED   L"C:\\App\\faked.exe"
+#define EXE_BETA    L"C:\\Beta\\beta.exe"
 
 /* The fake file system: every answer comes from this table, looked up by path. */
 typedef struct {
@@ -53,6 +54,7 @@ static const fake_file FILES[] = {
     { DLL_NONAME,  TRUE,  TRUE,  FALSE, L"",           H3 },
     { EXE_NONAME,  FALSE, TRUE,  FALSE, L"",           NULL },
     { EXE_FAKED,   FALSE, FALSE, FALSE, L"CN=App Inc", NULL }, /* unsigned: name proves nothing */
+    { EXE_BETA,    FALSE, TRUE,  FALSE, L"CN=Beta Inc", NULL },
 };
 
 static int n_writable, n_signer, n_sha256, n_mapped;
@@ -209,6 +211,31 @@ static void test_signer_match_needs_signed_exe(void)
     CHECK(check(1, EXE_FAKED, DLL_SAME).sev == SEV_YUKSEK);
     CHECK(check(2, EXE_NONAME, DLL_NONAME).sev == SEV_YUKSEK);
     CHECK(n_sha256 == 2);
+}
+
+/* A signer listed on one rule is trusted for that rule's processes only. */
+static void test_rule_extra_signer(void)
+{
+    FILE *f;
+    setup();
+    rules_add(L"beta", L"C:\\BetaData", NULL, L"C:\\Beta");
+    CHECK(check(1, EXE, DLL_OTHER).sev == SEV_YUKSEK);
+    CHECK(check(2, EXE_BETA, DLL_OTHER).sev == SEV_YUKSEK);
+    dllguard_reset();
+    CHECK(_wfopen_s(&f, g_ini, L"w") == 0 && f);
+    if (f) {
+        fputws(L"[allow app]\nsigner=CN=Other\n", f);
+        fclose(f);
+    }
+    rules_clear();
+    rules_add(L"app", L"C:\\AppData", NULL, L"C:\\App");
+    rules_add(L"beta", L"C:\\BetaData", NULL, L"C:\\Beta");
+    CHECK(rules_load_ini(g_ini) > 0);
+    CHECK(check(3, EXE, DLL_OTHER).sev == SEV_NONE);
+    CHECK(n_sha256 == 2);
+    CHECK(check(4, EXE_BETA, DLL_OTHER).sev == SEV_YUKSEK);
+    CHECK(check(5, EXE, DLL_A).sev == SEV_YUKSEK); /* unsigned stays suspect */
+    DeleteFileW(g_ini);
 }
 
 static void test_uses_mapped_path(void)
@@ -571,6 +598,7 @@ int main(void)
     test_microsoft_signer();
     test_foreign_signer();
     test_signer_match_needs_signed_exe();
+    test_rule_extra_signer();
     test_uses_mapped_path();
     test_mapped_fail_alerts();
     test_mapped_fail_admin_only_is_silent();

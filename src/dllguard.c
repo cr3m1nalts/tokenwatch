@@ -107,9 +107,10 @@ decision dllguard_check(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG
         return alert(pid, r, DLLGUARD_UNVERIFIED, path_out, NULL);
     /* Any valid signature is not enough: a cheap certificate must not pass. */
     if (is_signed &&
-        (microsoft || (signer[0] &&
-                       g_os.signer(exe, &exe_signed, &exe_ms, exe_signer, ARRAYSIZE(exe_signer)) &&
-                       exe_signed && wcscmp(signer, exe_signer) == 0)))
+        (microsoft || rules_signer_trusted(r, signer) ||
+         (signer[0] &&
+          g_os.signer(exe, &exe_signed, &exe_ms, exe_signer, ARRAYSIZE(exe_signer)) &&
+          exe_signed && wcscmp(signer, exe_signer) == 0)))
         return none;
 
     if (!g_os.sha256 || !g_os.sha256(path_out, hash_out, RULE_SHA256_CCH) ||

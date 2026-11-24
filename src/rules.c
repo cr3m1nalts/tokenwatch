@@ -47,6 +47,7 @@ typedef struct {
     const wchar_t *const *leaves;
     const wchar_t *allow[RULE_MAX_ALLOW];
     const wchar_t *exclude[RULE_MAX_EXCLUDE];
+    const wchar_t *signers[RULE_MAX_SIGNER]; /* DNs as dllcheck_signer prints them */
 } rule_template;
 
 static const rule_template DEFAULT_RULES[] = {
@@ -57,7 +58,11 @@ static const rule_template DEFAULT_RULES[] = {
         L"%ProgramFiles(x86)%\\Microsoft\\EdgeWebView",
         L"%ProgramFiles(x86)%\\Microsoft\\EdgeUpdate" } },
     { L"brave", &GUIDE_BROWSER, L"%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data",
-      BROWSER_LEAVES, { L"%ProgramFiles%\\BraveSoftware\\Brave-Browser\\Application" } },
+      BROWSER_LEAVES, { L"%ProgramFiles%\\BraveSoftware\\Brave-Browser\\Application" }, { NULL },
+      /* Google-signed component DLLs (chrome_screen_ai.dll, Widevine) under User Data. */
+      { L"OID.1.3.6.1.4.1.311.60.2.1.3=US, OID.1.3.6.1.4.1.311.60.2.1.2=Delaware, "
+        L"OID.2.5.4.15=Private Organization, SERIALNUMBER=3582691, C=US, S=California, "
+        L"L=Mountain View, O=Google LLC, CN=Google LLC" } },
     { L"firefox", &GUIDE_BROWSER, L"%APPDATA%\\Mozilla\\Firefox\\Profiles", FIREFOX_LEAVES,
       { L"%ProgramFiles%\\Mozilla Firefox" } },
     { L"discord", &GUIDE_DISCORD, L"%APPDATA%\\discord\\Local Storage\\leveldb", NULL,
@@ -68,7 +73,11 @@ static const rule_template DEFAULT_RULES[] = {
       /* steamservice.exe lives in Common Files (seen duplicating steam.exe handles, M7 run). */
       { L"%ProgramFiles(x86)%\\Steam", L"%ProgramFiles(x86)%\\Common Files\\Steam" },
       /* Games under steamapps are not Steam itself: their exes get no free pass. */
-      { L"%ProgramFiles(x86)%\\Steam\\steamapps" } },
+      { L"%ProgramFiles(x86)%\\Steam\\steamapps" },
+      /* Valve's older certificate (winh264.dll, CSERHelper.dll) and NVIDIA's (GfnRuntimeSdk.dll),
+         measured with dllcheck_signer on a Steam install. */
+      { L"C=US, S=WA, L=Bellevue, O=Valve, CN=Valve",
+        L"C=US, S=California, L=Santa Clara, O=Nvidia Corporation, OU=IT-MIS, CN=Nvidia Corporation" } },
 };
 
 /* Global allow list: (directory, exe names). Directories are admin-writable only. */
@@ -219,8 +228,29 @@ static void add_path_list(wchar_t (*dst)[MAX_PATH], int *count, int max, const w
     }
 }
 
+/* signer= key: exact subject DNs, ';'-separated. */
+static void add_signer_list(rule *r, const wchar_t *section, const wchar_t *path)
+{
+    wchar_t buf[2048];
+    wchar_t *parts[RULE_MAX_SIGNER + 1];
+    int i, n;
+    GetPrivateProfileStringW(section, L"signer", L"", buf, ARRAYSIZE(buf), path);
+    n = split_list(buf, parts, RULE_MAX_SIGNER + 1);
+    for (i = 0; i < n; i++) {
+        if (r->signer_count >= RULE_MAX_SIGNER) {
+            fwprintf(stderr, L"rules.ini [%ls]: en fazla %d signer\n", section, RULE_MAX_SIGNER);
+            return;
+        }
+        if (!paths_copy(r->signers[r->signer_count], ARRAYSIZE(r->signers[0]), parts[i]))
+            fwprintf(stderr, L"rules.ini [%ls]: signer çok uzun, atlandı\n", section);
+        else
+            r->signer_count++;
+    }
+}
+
 static void add_allow_list(rule *r, const wchar_t *section, const wchar_t *path)
 {
+    add_signer_list(r, section, path);
     add_path_list(r->allow, &r->allow_count, RULE_MAX_ALLOW, L"allow", section, path);
     add_path_list(r->exclude, &r->exclude_count, RULE_MAX_EXCLUDE, L"exclude", section, path);
 }
@@ -467,6 +497,9 @@ void rules_init(void)
         for (j = 0; j < RULE_MAX_EXCLUDE && t->exclude[j]; j++)
             if (expand(t->exclude[j], r->exclude[r->exclude_count]))
                 r->exclude_count++;
+        for (j = 0; j < RULE_MAX_SIGNER && t->signers[j]; j++)
+            if (paths_copy(r->signers[r->signer_count], ARRAYSIZE(r->signers[0]), t->signers[j]))
+                r->signer_count++;
         g_rule_count++;
     }
     {
@@ -867,6 +900,19 @@ DWORD rules_allow_dll(const wchar_t *rule_name, const wchar_t *sha256)
         wcscpy_s(r->dll_ok[r->dll_ok_count++], RULE_SHA256_CCH, sha256);
     ReleaseSRWLockExclusive(&g_lock);
     return e;
+}
+
+BOOL rules_signer_trusted(const rule *r, const wchar_t *dn)
+{
+    int i;
+    BOOL ok = FALSE;
+    if (!r || !dn || !dn[0])
+        return FALSE;
+    AcquireSRWLockShared(&g_lock);
+    for (i = 0; i < r->signer_count && !ok; i++)
+        ok = r->signers[i][0] && wcscmp(r->signers[i], dn) == 0;
+    ReleaseSRWLockShared(&g_lock);
+    return ok;
 }
 
 BOOL rules_dll_allowed(const rule *r, const wchar_t *sha256)

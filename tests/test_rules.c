@@ -476,6 +476,53 @@ static void test_explicit_allow_beats_exclude(void)
     DeleteFileW(g_ini);
 }
 
+static void test_signer_from_ini(void)
+{
+    wchar_t text[2048], big[300];
+    const rule *r;
+    int i;
+
+    load_oyun(L"signer=CN=A, O=X ;  CN=B ;;\n", L"[allow oyun]\nsigner=CN=C\n");
+    r = find(L"oyun");
+    CHECK(r && r->signer_count == 3);
+    CHECK(r && wcscmp(r->signers[0], L"CN=A, O=X") == 0 && wcscmp(r->signers[1], L"CN=B") == 0 &&
+          wcscmp(r->signers[2], L"CN=C") == 0);
+    DeleteFileW(g_ini);
+
+    /* Too many entries: the extra ones are dropped. */
+    load_oyun(L"signer=CN=1;CN=2;CN=3;CN=4;CN=5;CN=6\n", L"");
+    r = find(L"oyun");
+    CHECK(r && r->signer_count == RULE_MAX_SIGNER);
+    DeleteFileW(g_ini);
+
+    /* Over-long entry: rejected, the others stay. */
+    for (i = 0; i < 280; i++)
+        big[i] = L'x';
+    big[280] = 0;
+    swprintf_s(text, ARRAYSIZE(text), L"signer=CN=%ls;CN=ok\n", big);
+    load_oyun(text, L"");
+    r = find(L"oyun");
+    CHECK(r && r->signer_count == 1 && wcscmp(r->signers[0], L"CN=ok") == 0);
+    DeleteFileW(g_ini);
+}
+
+static void test_rule_signer_trusted(void)
+{
+    const rule *r;
+    load_oyun(L"signer=CN=Google LLC, O=Google LLC\n", L"");
+    r = find(L"oyun");
+    CHECK(r != NULL);
+    CHECK(r && rules_signer_trusted(r, L"CN=Google LLC, O=Google LLC"));
+    CHECK(r && !rules_signer_trusted(r, L"cn=google llc, o=google llc")); /* exact */
+    CHECK(r && !rules_signer_trusted(r, L"CN=Google LLC"));               /* not a prefix */
+    CHECK(r && !rules_signer_trusted(r, L"CN=Google LLC, O=Google LLC, X=1"));
+    CHECK(r && !rules_signer_trusted(r, L""));
+    CHECK(!rules_signer_trusted(NULL, L"CN=Google LLC, O=Google LLC"));
+    CHECK(r && !rules_signer_trusted(r, NULL));
+    CHECK(!rules_signer_trusted(find(L"edge"), L"CN=Google LLC, O=Google LLC")); /* per rule */
+    DeleteFileW(g_ini);
+}
+
 static void test_exclude_prefix_not_substring(void)
 {
     load_oyun(L"exclude=C:\\PF\\Steam\\steamapps\n", L"");
@@ -564,6 +611,8 @@ int main(void)
     test_exclude_from_ini();
     test_exclude_in_allow_section();
     test_explicit_allow_beats_exclude();
+    test_signer_from_ini();
+    test_rule_signer_trusted();
     test_exclude_prefix_not_substring();
     test_utf16_file_edits_reach_disk();
     test_unallow_unloaded_rule();
