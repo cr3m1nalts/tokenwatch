@@ -537,6 +537,13 @@ static BOOL excluded(const rule *r, const wchar_t *exe)
     return FALSE;
 }
 
+/* An allow entry that itself lies under an exclude prefix is an explicit user/built-in choice
+   and beats the exclude; the exclude only removes the implicit coverage of its parent entry. */
+static BOOL excluded_for(const rule *r, const wchar_t *exe, const wchar_t *allow_entry)
+{
+    return excluded(r, exe) && !excluded(r, allow_entry);
+}
+
 /* Caller holds g_lock. */
 static const rule *owner_locked(const wchar_t *exe)
 {
@@ -544,9 +551,10 @@ static const rule *owner_locked(const wchar_t *exe)
     if (!exe)
         return NULL;
     for (i = 0; i < g_rule_count; i++)
-        if (!g_rules[i].disabled && !excluded(&g_rules[i], exe))
+        if (!g_rules[i].disabled)
             for (j = 0; j < g_rules[i].allow_count; j++)
-                if (paths_match(exe, g_rules[i].allow[j], NULL))
+                if (paths_match(exe, g_rules[i].allow[j], NULL) &&
+                    !excluded_for(&g_rules[i], exe, g_rules[i].allow[j]))
                     return &g_rules[i];
     return NULL;
 }
@@ -603,10 +611,8 @@ static int allowed_locked(const rule *r, DWORD pid, const wchar_t *exe)
         return ALLOWED;
     if (!exe)
         return DENIED;
-    if (excluded(r, exe))
-        return DENIED;
     for (i = 0; i < r->allow_count; i++)
-        if (paths_under_dir(exe, r->allow[i]))
+        if (paths_under_dir(exe, r->allow[i]) && !excluded_for(r, exe, r->allow[i]))
             return ALLOWED_IF_SIGNED;
     return DENIED;
 }

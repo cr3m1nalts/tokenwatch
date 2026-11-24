@@ -461,6 +461,21 @@ static void test_exclude_in_allow_section(void)
     DeleteFileW(g_ini);
 }
 
+static void test_explicit_allow_beats_exclude(void)
+{
+    const rule *r;
+    load_oyun(L"exclude=C:\\PF\\Steam\\steamapps\n",
+              L"[allow oyun]\nallow=C:\\PF\\Steam\\steamapps\\common\\G\n");
+    r = find(L"oyun");
+    CHECK(r != NULL);
+    CHECK(rules_owner(L"C:\\PF\\Steam\\steamapps\\common\\G\\g.exe") == r);
+    CHECK(r && rules_allowed(r, 10, L"C:\\PF\\Steam\\steamapps\\common\\G\\g.exe"));
+    /* Only the listed folder: its neighbours stay excluded. */
+    CHECK(rules_owner(L"C:\\PF\\Steam\\steamapps\\common\\H\\h.exe") == NULL);
+    CHECK(r && !rules_allowed(r, 10, L"C:\\PF\\Steam\\steamapps\\common\\H\\h.exe"));
+    DeleteFileW(g_ini);
+}
+
 static void test_exclude_prefix_not_substring(void)
 {
     load_oyun(L"exclude=C:\\PF\\Steam\\steamapps\n", L"");
@@ -548,6 +563,7 @@ int main(void)
     test_dll_section_bad_hash_skipped();
     test_exclude_from_ini();
     test_exclude_in_allow_section();
+    test_explicit_allow_beats_exclude();
     test_exclude_prefix_not_substring();
     test_utf16_file_edits_reach_disk();
     test_unallow_unloaded_rule();
