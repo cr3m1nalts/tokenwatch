@@ -101,15 +101,17 @@ static BOOL untrusted_rights(const wchar_t *path, DWORD *granted)
 static BOOL dir_rights(const wchar_t *dir, DWORD *granted)
 {
     dir_entry *e;
+    BOOL hit;
     int i;
 
     AcquireSRWLockShared(&g_lock);
     for (i = 0; i < g_dir_count && !paths_equal(g_dirs[i].path, dir); i++)
         ;
-    if (i < g_dir_count)
+    hit = i < g_dir_count; /* decided under the lock: g_dir_count may grow once released */
+    if (hit)
         *granted = g_dirs[i].granted;
     ReleaseSRWLockShared(&g_lock);
-    if (i < g_dir_count)
+    if (hit)
         return TRUE;
 
     if (!untrusted_rights(dir, granted))
@@ -214,6 +216,9 @@ static BOOL trust(WINTRUST_DATA *wd, file_entry *e)
         pd = WTHelperProvDataFromStateData(wd->hWVTStateData);
         sg = pd ? WTHelperGetProvSignerFromChain(pd, 0, FALSE, 0) : NULL;
         leaf = sg ? WTHelperGetProvCertFromChain(sg, 0) : NULL;
+        /* shortcut: the signer match uses the subject DN only, so a chain to a root the
+           same user added in CurrentUser\Root passes. Fix: bind to a LocalMachine root or
+           append the root thumbprint; security sweep. */
         /* A truncated DN could equal another signer's: leave it empty instead. */
         if (leaf && leaf->pCert &&
             CertNameToStrW(X509_ASN_ENCODING, &leaf->pCert->pCertInfo->Subject,
@@ -343,6 +348,10 @@ static BOOL inspect(const wchar_t *path, file_entry *e)
     ZeroMemory(e, sizeof(*e));
     if (!paths_copy(e->path, MAX_PATH, path))
         return FALSE;
+    /* shortcut: path-swap race. Between mapped_path and this open (and between separate
+       uncached signer()/sha256() opens) the mapped DLL can be renamed away and an approved
+       file put at the path. Fix: open without FILE_SHARE_DELETE and re-query
+       GetMappedFileNameW while the handle is held (needs pid+base); security sweep. */
     h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL,
                     OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
     if (h == INVALID_HANDLE_VALUE)
