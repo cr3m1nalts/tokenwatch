@@ -1,7 +1,7 @@
 #ifndef TW_UI_RES_H
 #define TW_UI_RES_H
 
-/* Resource ids shared by ui.rc and ui.c. Tab order = order of the IDD_TAB_* below. */
+/* Resource ids shared by ui.rc and ui.c. Page order is set in ui.c (TAB_*). */
 
 #define IDD_MAIN         100
 #define IDD_TAB_RULES    101
@@ -9,14 +9,21 @@
 #define IDD_TAB_ALERTS   103
 #define IDD_TAB_ABOUT    104
 #define IDD_ALLOW_CONFIRM 105
+#define IDD_TAB_STATUS   106
+#define IDD_MESSAGE      107
 
-#define IDC_TABS         200
+#define IDI_APP                1
+#define IDI_TRAY_NORMAL_LIGHT  10
+#define IDI_TRAY_NORMAL_DARK   11
+#define IDI_TRAY_UYARI_LIGHT   12
+#define IDI_TRAY_UYARI_DARK    13
+#define IDI_TRAY_KISITLI_LIGHT 14
+#define IDI_TRAY_KISITLI_DARK  15
 
-#define IDC_ABOUT_VERSION 300
-#define IDC_ABOUT_DESC    301
-#define IDC_ABOUT_STATUS  302
+#define IDC_NAV          201
+
 #define IDC_ABOUT_SOURCE  303
-#define IDC_ABOUT_PRIVACY 304
+#define IDC_ABOUT_LICENSE 305
 
 #define IDC_ALERT_LIST   400
 #define IDC_ALERT_DETAIL 401
@@ -26,16 +33,23 @@
 
 #define IDC_CONFIRM_TEXT 410
 #define IDC_CONFIRM_EXE  411
+#define IDC_MSG_TEXT     412
+#define IDC_CONFIRM_ENTER 413 /* default id of the confirm dialog: Enter acts on the focused button */
 
 #define IDC_HIST_FILTER  420
 #define IDC_HIST_WEEK    421
 #define IDC_HIST_LIST    422
 
-#define IDC_RULES_ALLOW_LABEL 430
 #define IDC_RULES_ALLOW_LIST  431
-#define IDC_RULES_REMOVE      432
 #define IDC_RULES_LIST        433
 #define IDC_RULES_RAWDISK     434
-#define IDC_RULES_PROT_LABEL  435
+
+/* Durum: owner-drawn unread alert rows (IDC_STATUS_ROW0 + i) and the "+N uyarı daha" link. */
+#define IDC_STATUS_ROW0  500
+#define IDC_STATUS_ROW1  501
+#define IDC_STATUS_ROW2  502
+#define IDC_STATUS_ROW3  503
+#define IDC_STATUS_ROW4  504
+#define IDC_STATUS_MORE  505
 
 #endif

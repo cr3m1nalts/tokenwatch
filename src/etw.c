@@ -25,6 +25,7 @@ typedef struct {
 
 static TRACEHANDLE g_session;
 static BOOL g_audit;
+static BOOL g_audit_disabled; /* --no-audit */
 static TRACEHANDLE g_trace = INVALID_PROCESSTRACE_HANDLE;
 static HANDLE g_thread;
 static etw_callback g_cb;
@@ -125,9 +126,9 @@ DWORD etw_start(etw_callback cb, void *ctx)
     {
         static const USHORT audit_ids[] = { KA_EVENT_OPEN_PROCESS };
         /* M7a is optional: without it file monitoring still works. */
-        g_audit = enable_filtered(&KERNEL_AUDIT_API_PROVIDER, 0, audit_ids,
-                                  ARRAYSIZE(audit_ids)) == ERROR_SUCCESS;
-        if (!g_audit)
+        g_audit = !g_audit_disabled && enable_filtered(&KERNEL_AUDIT_API_PROVIDER, 0, audit_ids,
+                                                       ARRAYSIZE(audit_ids)) == ERROR_SUCCESS;
+        if (!g_audit && !g_audit_disabled)
             fwprintf(stderr, L"uyarı: süreç erişim izleme açılamadı; enjeksiyon tespiti kapalı\n");
     }
 
@@ -151,6 +152,11 @@ DWORD etw_start(etw_callback cb, void *ctx)
 fail:
     etw_stop();
     return rc;
+}
+
+void etw_disable_audit(void)
+{
+    g_audit_disabled = TRUE;
 }
 
 BOOL etw_audit_enabled(void)

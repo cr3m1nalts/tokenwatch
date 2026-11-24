@@ -1,7 +1,8 @@
 #ifndef TW_UI_H
 #define TW_UI_H
 
-/* The native window: tabbed modeless dialog, hidden until the tray icon is clicked. */
+/* The native window: modeless dialog with a left menu and pages (Windows 11 Settings
+   layout), hidden until the tray icon is clicked. */
 
 #include <windows.h>
 

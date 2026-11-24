@@ -19,8 +19,9 @@ static HANDLE g_stop_event;
 
 static void print_usage(void)
 {
-    fwprintf(stderr, L"kullanım: tokenwatch [--version | --install-decoys | --remove-decoys]\n"
-                     L"argümansız: izlemeyi başlatır (yönetici gerekir)\n");
+    fwprintf(stderr, L"kullanım: tokenwatch [--version | --install-decoys | --remove-decoys | --no-audit]\n"
+                     L"argümansız: izlemeyi başlatır (yönetici gerekir)\n"
+                     L"--no-audit: süreç erişimi izlemesi kapalı başlatır (test için)\n");
 }
 
 static BOOL WINAPI on_ctrl(DWORD type)
@@ -253,6 +254,24 @@ static BOOL is_elevated(void)
     return ok;
 }
 
+/* csrss and other boot-time processes deny even PROCESS_QUERY_LIMITED_INFORMATION
+   to Administrators; SeDebugPrivilege lets proc_lookup read their real image path. */
+static BOOL enable_debug_privilege(void)
+{
+    HANDLE tok;
+    TOKEN_PRIVILEGES tp;
+    BOOL ok;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &tok))
+        return FALSE;
+    tp.PrivilegeCount = 1;
+    tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+    ok = LookupPrivilegeValueW(NULL, SE_DEBUG_NAME, &tp.Privileges[0].Luid)
+         && AdjustTokenPrivileges(tok, FALSE, &tp, 0, NULL, NULL)
+         && GetLastError() != ERROR_NOT_ALL_ASSIGNED;
+    CloseHandle(tok);
+    return ok;
+}
+
 static int run(void)
 {
     DWORD rc;
@@ -262,6 +281,10 @@ static int run(void)
         fwprintf(stderr, L"hata: yönetici yetkisi gerekli. Terminali yönetici olarak açın.\n");
         return 1;
     }
+    /* Fail closed: without it, unreadable callers keep exe=NULL and still alert. */
+    if (!enable_debug_privilege())
+        fwprintf(stderr, L"uyarı: SeDebugPrivilege açılamadı (%lu); bazı sistem süreçleri 'bilinmiyor' görünebilir\n",
+                 GetLastError());
     paths_init();
     rules_init();
     rules_set_signature_check(proc_signature_ok);
@@ -322,6 +345,11 @@ int wmain(int argc, wchar_t **argv)
     }
     if (argc == 1)
         return run();
+    if (argc == 2 && wcscmp(argv[1], L"--no-audit") == 0) {
+        etw_disable_audit();
+        wprintf(L"Süreç erişimi izleme kapalı (--no-audit).\n");
+        return run();
+    }
     if (argc == 2 && (wcscmp(argv[1], L"--install-decoys") == 0 ||
                       wcscmp(argv[1], L"--remove-decoys") == 0)) {
         if (!is_elevated()) {
