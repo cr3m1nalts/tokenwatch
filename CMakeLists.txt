@@ -26,6 +26,7 @@ add_library(twcore STATIC
   src/decoy.c
   src/history.c
   src/status.c
+  src/dllguard.c
 )
 target_link_libraries(twcore PUBLIC advapi32 shell32 user32)
 
@@ -51,7 +52,7 @@ target_link_libraries(tokenwatch PRIVATE twcore advapi32 tdh wintrust comctl32 o
 add_executable(fake_reader tools/fake_reader.c)
 
 enable_testing()
-foreach(t test_paths test_detect test_alert test_decoy test_rules test_history test_status)
+foreach(t test_paths test_detect test_alert test_decoy test_rules test_history test_status test_dllguard)
   add_executable(${t} tests/${t}.c)
   target_link_libraries(${t} PRIVATE twcore)
   add_test(NAME ${t} COMMAND ${t})

@@ -1,0 +1,368 @@
+#include <stdio.h>
+#include <wchar.h>
+
+#include "../src/dllguard.h"
+#include "../src/rules.h"
+
+static int g_failed;
+
+#define CHECK(cond)                                                     \
+    do {                                                                \
+        if (!(cond)) {                                                  \
+            printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);      \
+            g_failed++;                                                 \
+        }                                                               \
+    } while (0)
+
+#define X8(s) s s s s s s s s
+#define H1 X8(L"11111111")
+#define H2 X8(L"22222222")
+#define H3 X8(L"33333333")
+
+#define EXE         L"C:\\App\\app.exe"
+#define EXE_NOSIG   L"C:\\App\\nosig.exe"
+#define DLL_A       L"C:\\App\\a.dll"
+#define DLL_B       L"C:\\App\\b.dll"
+#define DLL_ADMIN   L"C:\\App\\admin.dll"
+#define DLL_SAME    L"C:\\App\\same.dll"
+#define DLL_MS      L"C:\\App\\ms.dll"
+#define DLL_OTHER   L"C:\\App\\other.dll"
+#define DLL_RENAMED L"C:\\App\\renamed.dll"
+#define DLL_NONAME  L"C:\\App\\noname.dll"
+#define EXE_NONAME  L"C:\\App\\noname.exe"
+#define EXE_FAKED   L"C:\\App\\faked.exe"
+
+/* The fake file system: every answer comes from this table, looked up by path. */
+typedef struct {
+    const wchar_t *path;
+    BOOL writable, is_signed, microsoft;
+    const wchar_t *signer;
+    const wchar_t *hash;
+} fake_file;
+
+static const fake_file FILES[] = {
+    { EXE,         FALSE, TRUE,  FALSE, L"CN=App Inc", NULL },
+    { EXE_NOSIG,   FALSE, FALSE, FALSE, L"",           NULL },
+    { DLL_A,       TRUE,  FALSE, FALSE, L"",           H1 },
+    { DLL_B,       TRUE,  FALSE, FALSE, L"",           H2 },
+    { DLL_ADMIN,   FALSE, FALSE, FALSE, L"",           H3 },
+    { DLL_SAME,    TRUE,  TRUE,  FALSE, L"CN=App Inc", H3 },
+    { DLL_MS,      TRUE,  TRUE,  TRUE,  L"CN=Microsoft Windows", H3 },
+    { DLL_OTHER,   TRUE,  TRUE,  FALSE, L"CN=Other",   H3 },
+    { DLL_RENAMED, TRUE,  FALSE, FALSE, L"",           H2 },
+    { DLL_NONAME,  TRUE,  TRUE,  FALSE, L"",           H3 },
+    { EXE_NONAME,  FALSE, TRUE,  FALSE, L"",           NULL },
+    { EXE_FAKED,   FALSE, FALSE, FALSE, L"CN=App Inc", NULL }, /* unsigned: name proves nothing */
+};
+
+static int n_writable, n_signer, n_sha256, n_mapped;
+static BOOL fail_writable, fail_signer, fail_sha256;
+static const wchar_t *g_mapped;   /* NULL: mapped_path fails */
+static const wchar_t *g_new_hash; /* not NULL: every file now hashes to this */
+
+static const fake_file *find(const wchar_t *path)
+{
+    size_t i;
+    for (i = 0; i < ARRAYSIZE(FILES); i++)
+        if (wcscmp(FILES[i].path, path) == 0)
+            return &FILES[i];
+    return NULL;
+}
+
+static BOOL fake_writable(const wchar_t *path, BOOL *out)
+{
+    const fake_file *f = find(path);
+    n_writable++;
+    if (fail_writable || !f)
+        return FALSE;
+    *out = f->writable;
+    return TRUE;
+}
+
+static BOOL fake_signer(const wchar_t *path, BOOL *is_signed, BOOL *microsoft, wchar_t *signer,
+                        size_t cch)
+{
+    const fake_file *f = find(path);
+    n_signer++;
+    if (fail_signer || !f)
+        return FALSE;
+    *is_signed = f->is_signed;
+    *microsoft = f->microsoft;
+    wcscpy_s(signer, cch, f->signer);
+    return TRUE;
+}
+
+static BOOL fake_sha256(const wchar_t *path, wchar_t *hex, size_t cch)
+{
+    const fake_file *f = find(path);
+    n_sha256++;
+    if (fail_sha256 || !f || !f->hash)
+        return FALSE;
+    wcscpy_s(hex, cch, g_new_hash ? g_new_hash : f->hash);
+    return TRUE;
+}
+
+static BOOL fake_mapped(DWORD pid, ULONG64 base, wchar_t *path, size_t cch)
+{
+    (void)pid;
+    (void)base;
+    n_mapped++;
+    if (!g_mapped)
+        return FALSE;
+    wcscpy_s(path, cch, g_mapped);
+    return TRUE;
+}
+
+static const dllguard_os FAKE = { fake_writable, fake_signer, fake_sha256, fake_mapped };
+
+static wchar_t g_ini[MAX_PATH];
+static wchar_t g_hash[RULE_SHA256_CCH], g_path[MAX_PATH];
+
+static void setup(void)
+{
+    wchar_t dir[MAX_PATH];
+    GetTempPathW(MAX_PATH, dir);
+    swprintf_s(g_ini, MAX_PATH, L"%lstw_dllguard_test_%lu.ini", dir, GetCurrentProcessId());
+    DeleteFileW(g_ini);
+    rules_clear();
+    rules_set_ini_path(g_ini);
+    rules_add(L"app", dir, NULL, L"C:\\App");
+    dllguard_reset();
+    dllguard_set_os(&FAKE);
+    n_writable = n_signer = n_sha256 = n_mapped = 0;
+    fail_writable = fail_signer = fail_sha256 = FALSE;
+    g_mapped = NULL;
+    g_new_hash = NULL;
+}
+
+static decision check(DWORD pid, const wchar_t *exe, const wchar_t *dll)
+{
+    return dllguard_check(pid, exe, dll, 0x10000, g_hash, g_path);
+}
+
+static int calls(void)
+{
+    return n_writable + n_signer + n_sha256 + n_mapped;
+}
+
+static void test_not_protected(void)
+{
+    setup();
+    CHECK(check(1, L"C:\\Other\\x.exe", DLL_A).sev == SEV_NONE);
+    CHECK(check(1, NULL, DLL_A).sev == SEV_NONE);
+    CHECK(calls() == 0);
+}
+
+static void test_self_image(void)
+{
+    setup();
+    CHECK(check(1, EXE, L"c:\\app\\APP.exe").sev == SEV_NONE);
+    CHECK(calls() == 0);
+}
+
+static void test_admin_only_folder(void)
+{
+    setup();
+    CHECK(check(1, EXE, DLL_ADMIN).sev == SEV_NONE);
+    CHECK(n_writable == 1);
+    CHECK(n_signer == 0 && n_sha256 == 0);
+}
+
+static void test_same_signer(void)
+{
+    setup();
+    CHECK(check(1, EXE, DLL_SAME).sev == SEV_NONE);
+    CHECK(n_signer == 2);
+    CHECK(n_sha256 == 0);
+}
+
+static void test_microsoft_signer(void)
+{
+    setup();
+    CHECK(check(1, EXE_NOSIG, DLL_MS).sev == SEV_NONE);
+    CHECK(n_sha256 == 0);
+}
+
+static void test_foreign_signer(void)
+{
+    decision d;
+    setup();
+    d = check(1, EXE, DLL_OTHER);
+    CHECK(d.sev == SEV_YUKSEK);
+    CHECK(d.action != NULL && wcscmp(d.action, DLLGUARD_SUSPECT) == 0);
+    CHECK(d.sha256 == g_hash && wcscmp(d.sha256, H3) == 0);
+}
+
+/* Matching signers count only when both are signed and the subject is not empty. */
+static void test_signer_match_needs_signed_exe(void)
+{
+    setup();
+    CHECK(check(1, EXE_FAKED, DLL_SAME).sev == SEV_YUKSEK);
+    CHECK(check(2, EXE_NONAME, DLL_NONAME).sev == SEV_YUKSEK);
+    CHECK(n_sha256 == 2);
+}
+
+static void test_uses_mapped_path(void)
+{
+    decision d;
+    setup();
+    CHECK(rules_allow_dll(L"app", H1) == ERROR_SUCCESS);
+    g_mapped = DLL_RENAMED;
+    d = check(1, EXE, DLL_A);
+    CHECK(d.sev == SEV_YUKSEK);
+    CHECK(n_mapped == 1);
+    CHECK(d.path == g_path && wcscmp(d.path, DLL_RENAMED) == 0);
+    CHECK(d.sha256 && wcscmp(d.sha256, H2) == 0);
+
+    /* Unknown base: nothing to look up, the event path is checked. */
+    n_mapped = 0;
+    d = dllguard_check(2, EXE, DLL_A, 0, g_hash, g_path);
+    CHECK(n_mapped == 0);
+    CHECK(d.sev == SEV_NONE);
+}
+
+static void test_unsigned_alerts(void)
+{
+    decision d;
+    setup();
+    d = check(1, EXE, DLL_A);
+    CHECK(d.sev == SEV_YUKSEK);
+    CHECK(d.action != NULL && wcscmp(d.action, DLLGUARD_SUSPECT) == 0);
+    CHECK(d.path != NULL && wcscmp(d.path, DLL_A) == 0);
+    CHECK(d.rule == rules_owner(EXE) && d.rule != NULL);
+    CHECK(d.sha256 != NULL && wcslen(d.sha256) == 64);
+}
+
+static void test_hash_approval_is_content(void)
+{
+    setup();
+    CHECK(rules_allow_dll(L"app", H1) == ERROR_SUCCESS);
+    CHECK(check(1, EXE, DLL_A).sev == SEV_NONE);
+    /* Same path, new content. */
+    g_new_hash = H2;
+    CHECK(check(1, EXE, DLL_A).sev == SEV_YUKSEK);
+}
+
+static void check_unverified(void)
+{
+    decision d = check(1, EXE, DLL_A);
+    CHECK(d.sev == SEV_YUKSEK);
+    CHECK(d.action != NULL && wcscmp(d.action, DLLGUARD_UNVERIFIED) == 0);
+    CHECK(d.sha256 == NULL);
+    CHECK(d.path != NULL && wcscmp(d.path, DLL_A) == 0);
+}
+
+static void test_unverifiable_writable(void)
+{
+    setup();
+    fail_writable = TRUE;
+    check_unverified();
+    CHECK(n_signer == 0 && n_sha256 == 0);
+}
+
+static void test_unverifiable_signer(void)
+{
+    setup();
+    fail_signer = TRUE;
+    check_unverified();
+    CHECK(n_sha256 == 0);
+}
+
+static void test_unverifiable_hash(void)
+{
+    setup();
+    fail_sha256 = TRUE;
+    check_unverified();
+}
+
+/* Not set: every check is "cannot tell", so the load alerts instead of passing. */
+static void test_no_os_fails_closed(void)
+{
+    static const dllguard_os none = { NULL, NULL, NULL, NULL };
+    setup();
+    dllguard_set_os(&none);
+    check_unverified();
+}
+
+static void test_unverified_suppressed_by_path(void)
+{
+    setup();
+    fail_writable = TRUE;
+    CHECK(check(1, EXE, DLL_A).sev == SEV_YUKSEK);
+    CHECK(check(1, EXE, DLL_A).sev == SEV_NONE);
+    CHECK(check(1, EXE, DLL_B).sev == SEV_YUKSEK);
+}
+
+static void test_two_dlls_two_alerts(void)
+{
+    setup();
+    CHECK(check(1, EXE, DLL_A).sev == SEV_YUKSEK);
+    CHECK(check(1, EXE, DLL_B).sev == SEV_YUKSEK);
+}
+
+static void test_suppressed_per_process(void)
+{
+    setup();
+    CHECK(check(1, EXE, DLL_A).sev == SEV_YUKSEK);
+    CHECK(check(1, EXE, DLL_A).sev == SEV_NONE);
+    CHECK(check(2, EXE, DLL_A).sev == SEV_YUKSEK);
+    dllguard_forget(1);
+    CHECK(check(1, EXE, DLL_A).sev == SEV_YUKSEK);
+    CHECK(check(2, EXE, DLL_A).sev == SEV_NONE);
+}
+
+static void test_suppress_ring_overwrites_oldest(void)
+{
+    DWORD pid;
+    setup();
+    for (pid = 1; pid <= DLLGUARD_SUPPRESS_MAX + 1; pid++)
+        CHECK(check(pid, EXE, DLL_A).sev == SEV_YUKSEK);
+    CHECK(check(1, EXE, DLL_A).sev == SEV_YUKSEK); /* oldest entry was overwritten */
+    CHECK(check(DLLGUARD_SUPPRESS_MAX + 1, EXE, DLL_A).sev == SEV_NONE);
+}
+
+static void test_excluded_exe(void)
+{
+    FILE *f;
+    setup();
+    CHECK(_wfopen_s(&f, g_ini, L"w") == 0 && f);
+    if (f) {
+        fputs("[allow app]\nexclude=C:\\App\\Games\n", f);
+        fclose(f);
+    }
+    CHECK(rules_load_ini(g_ini) == 1);
+    CHECK(check(1, L"C:\\App\\Games\\g.exe", DLL_A).sev == SEV_NONE);
+    CHECK(calls() == 0);
+    CHECK(check(1, EXE, DLL_A).sev == SEV_YUKSEK);
+}
+
+int main(void)
+{
+    test_not_protected();
+    test_self_image();
+    test_admin_only_folder();
+    test_same_signer();
+    test_microsoft_signer();
+    test_foreign_signer();
+    test_signer_match_needs_signed_exe();
+    test_uses_mapped_path();
+    test_unsigned_alerts();
+    test_hash_approval_is_content();
+    test_unverifiable_writable();
+    test_unverifiable_signer();
+    test_unverifiable_hash();
+    test_no_os_fails_closed();
+    test_unverified_suppressed_by_path();
+    test_two_dlls_two_alerts();
+    test_suppressed_per_process();
+    test_suppress_ring_overwrites_oldest();
+    test_excluded_exe();
+    DeleteFileW(g_ini);
+
+    if (g_failed) {
+        printf("%d check(s) failed\n", g_failed);
+        return 1;
+    }
+    printf("test_dllguard: all passed\n");
+    return 0;
+}
