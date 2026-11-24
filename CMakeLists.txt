@@ -51,6 +51,8 @@ target_compile_definitions(tokenwatch PRIVATE TW_VERSION=L"${PROJECT_VERSION}")
 target_link_libraries(tokenwatch PRIVATE twcore advapi32 tdh wintrust crypt32 bcrypt comctl32 ole32 d2d1 dwmapi uxtheme)
 
 add_executable(fake_reader tools/fake_reader.c)
+add_library(tw_test_dll SHARED tools/tw_test_dll.c)
+add_executable(dll_loader tools/dll_loader.c)
 
 enable_testing()
 foreach(t test_paths test_detect test_alert test_decoy test_rules test_history test_status test_dllguard)
