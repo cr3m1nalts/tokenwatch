@@ -274,6 +274,47 @@ static BOOL apply_rule_section(const wchar_t *section, const wchar_t *name, cons
     return TRUE;
 }
 
+BOOL rules_valid_sha256(const wchar_t *hex)
+{
+    int i;
+    if (!hex)
+        return FALSE;
+    for (i = 0; i < RULE_SHA256_CCH - 1; i++)
+        if (!((hex[i] >= L'0' && hex[i] <= L'9') || (hex[i] >= L'a' && hex[i] <= L'f')))
+            return FALSE;
+    return hex[i] == L'\0';
+}
+
+static BOOL dll_known(const rule *r, const wchar_t *sha256)
+{
+    int i;
+    for (i = 0; i < r->dll_ok_count; i++)
+        if (wcscmp(r->dll_ok[i], sha256) == 0)
+            return TRUE;
+    return FALSE;
+}
+
+static void apply_dll_section(rule *r, const wchar_t *section, const wchar_t *path)
+{
+    wchar_t buf[4096]; /* 32 digests of 65 chars fit */
+    wchar_t *parts[RULE_MAX_DLL + 1];
+    int i, n;
+    GetPrivateProfileStringW(section, L"sha256", L"", buf, ARRAYSIZE(buf), path);
+    n = split_list(buf, parts, RULE_MAX_DLL + 1);
+    for (i = 0; i < n; i++) {
+        if (!rules_valid_sha256(parts[i])) {
+            fwprintf(stderr, L"rules.ini [%ls]: geçersiz özet: %ls\n", section, parts[i]);
+        } else if (dll_known(r, parts[i])) {
+            continue;
+        } else if (r->dll_ok_count >= RULE_MAX_DLL) {
+            fwprintf(stderr, L"rules.ini [%ls]: en fazla %d özet\n", section, RULE_MAX_DLL);
+            return;
+        } else {
+            wcscpy_s(r->dll_ok[r->dll_ok_count++], RULE_SHA256_CCH, parts[i]);
+        }
+    }
+}
+
 static BOOL apply_global_section(const wchar_t *section, const wchar_t *path)
 {
     wchar_t buf[4096];
@@ -307,6 +348,14 @@ int rules_load_ini(const wchar_t *path)
             rule *r = find_rule(sec + 6);
             if (r) {
                 add_allow_list(r, sec, path);
+                applied++;
+            } else {
+                fwprintf(stderr, L"rules.ini [%ls]: böyle etkin bir kural yok\n", sec);
+            }
+        } else if (_wcsnicmp(sec, L"dll ", 4) == 0) {
+            rule *r = find_rule(sec + 4);
+            if (r) {
+                apply_dll_section(r, sec, path);
                 applied++;
             } else {
                 fwprintf(stderr, L"rules.ini [%ls]: böyle etkin bir kural yok\n", sec);
@@ -788,6 +837,41 @@ DWORD rules_allow_app(const wchar_t *rule_name, const wchar_t *exe)
     }
     ReleaseSRWLockExclusive(&g_lock);
     return e;
+}
+
+DWORD rules_allow_dll(const wchar_t *rule_name, const wchar_t *sha256)
+{
+    wchar_t section[80];
+    rule *r;
+    DWORD e;
+
+    if (!rule_name || !rules_valid_sha256(sha256) ||
+        !paths_format(section, ARRAYSIZE(section), L"dll %ls", rule_name))
+        return ERROR_INVALID_PARAMETER;
+
+    AcquireSRWLockExclusive(&g_lock);
+    r = find_rule(rule_name);
+    if (!r)
+        e = ERROR_NOT_FOUND;
+    else if (dll_known(r, sha256))
+        e = ERROR_SUCCESS;
+    else if (r->dll_ok_count >= RULE_MAX_DLL)
+        e = ERROR_INSUFFICIENT_BUFFER;
+    else if ((e = list_edit(section, L"sha256", sha256, TRUE, NULL)) == ERROR_SUCCESS)
+        wcscpy_s(r->dll_ok[r->dll_ok_count++], RULE_SHA256_CCH, sha256);
+    ReleaseSRWLockExclusive(&g_lock);
+    return e;
+}
+
+BOOL rules_dll_allowed(const rule *r, const wchar_t *sha256)
+{
+    BOOL ok;
+    if (!r || !sha256)
+        return FALSE;
+    AcquireSRWLockShared(&g_lock);
+    ok = dll_known(r, sha256);
+    ReleaseSRWLockShared(&g_lock);
+    return ok;
 }
 
 DWORD rules_unallow(const wchar_t *rule_name, const wchar_t *exe)

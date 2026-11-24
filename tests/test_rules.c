@@ -468,8 +468,84 @@ static void test_exclude_prefix_not_substring(void)
     DeleteFileW(g_ini);
 }
 
+static const wchar_t *const H1 =
+    L"00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+static const wchar_t *const H2 =
+    L"ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100";
+
+static void test_valid_sha256(void)
+{
+    wchar_t s[80];
+    CHECK(rules_valid_sha256(H1));
+    CHECK(!rules_valid_sha256(NULL));
+    CHECK(!rules_valid_sha256(L""));
+    wcscpy_s(s, ARRAYSIZE(s), H1);
+    s[63] = 0;
+    CHECK(!rules_valid_sha256(s));
+    wcscat_s(s, ARRAYSIZE(s), L"ab");
+    CHECK(!rules_valid_sha256(s));
+    wcscpy_s(s, ARRAYSIZE(s), H1);
+    s[10] = L'g';
+    CHECK(!rules_valid_sha256(s));
+    wcscpy_s(s, ARRAYSIZE(s), H1);
+    s[10] = L'A';
+    CHECK(!rules_valid_sha256(s));
+}
+
+static void test_allow_dll_roundtrip(void)
+{
+    wchar_t raw[1024];
+    setup(FALSE);
+    rules_add(L"chrome", L"C:\\U\\Chrome\\User Data", BROWSER, L"C:\\PF\\Chrome");
+    CHECK(rules_allow_dll(L"chrome", H1) == ERROR_SUCCESS);
+    CHECK(rules_dll_allowed(find(L"chrome"), H1));
+    CHECK(!rules_dll_allowed(find(L"chrome"), H2));
+    CHECK(!rules_dll_allowed(find(L"edge"), H1));
+    read_ini_raw(raw, ARRAYSIZE(raw));
+    CHECK(wcsstr(raw, L"[dll chrome]") != NULL && wcsstr(raw, H1) != NULL);
+
+    rules_clear();
+    rules_add(L"chrome", L"C:\\U\\Chrome\\User Data", BROWSER, L"C:\\PF\\Chrome");
+    rules_load_ini(g_ini);
+    CHECK(rules_dll_allowed(find(L"chrome"), H1));
+    DeleteFileW(g_ini);
+}
+
+static void test_allow_dll_rejects(void)
+{
+    wchar_t got[512];
+    setup(FALSE);
+    rules_add(L"chrome", L"C:\\U\\Chrome\\User Data", BROWSER, L"C:\\PF\\Chrome");
+    CHECK(rules_allow_dll(L"chrome", L"nothex") == ERROR_INVALID_PARAMETER);
+    CHECK(GetFileAttributesW(g_ini) == INVALID_FILE_ATTRIBUTES);
+    CHECK(rules_allow_dll(L"nope", H1) == ERROR_NOT_FOUND);
+    CHECK(rules_allow_dll(L"chrome", H1) == ERROR_SUCCESS);
+    CHECK(rules_allow_dll(L"chrome", H1) == ERROR_SUCCESS);
+    CHECK(find(L"chrome")->dll_ok_count == 1);
+    GetPrivateProfileStringW(L"dll chrome", L"sha256", L"", got, ARRAYSIZE(got), g_ini);
+    CHECK(wcscmp(got, H1) == 0);
+    DeleteFileW(g_ini);
+}
+
+static void test_dll_section_bad_hash_skipped(void)
+{
+    wchar_t text[512];
+    setup(FALSE);
+    rules_add(L"chrome", L"C:\\U\\Chrome\\User Data", BROWSER, L"C:\\PF\\Chrome");
+    swprintf_s(text, ARRAYSIZE(text), L"[dll chrome]\nsha256=zz;%ls\n", H1);
+    write_ini(text);
+    rules_load_ini(g_ini);
+    CHECK(find(L"chrome")->dll_ok_count == 1);
+    CHECK(rules_dll_allowed(find(L"chrome"), H1));
+    DeleteFileW(g_ini);
+}
+
 int main(void)
 {
+    test_valid_sha256();
+    test_allow_dll_roundtrip();
+    test_allow_dll_rejects();
+    test_dll_section_bad_hash_skipped();
     test_exclude_from_ini();
     test_exclude_in_allow_section();
     test_exclude_prefix_not_substring();
