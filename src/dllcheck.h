@@ -15,7 +15,8 @@ BOOL dllcheck_signer(const wchar_t *path, HANDLE file, BOOL *is_signed, BOOL *mi
                      wchar_t *signer, size_t cch);
 BOOL dllcheck_sha256(const wchar_t *path, HANDLE file, wchar_t *hex, size_t cch);
 int dllcheck_mapped_path(DWORD pid, ULONG64 base, ULONG64 size, wchar_t *path, size_t cch);
-int dllcheck_hold(DWORD pid, ULONG64 base, ULONG64 size, const wchar_t *path, HANDLE *file);
+int dllcheck_hold(DWORD pid, ULONG64 base, ULONG64 size, const wchar_t *path, ULONG64 loaded,
+                  HANDLE *file);
 void dllcheck_release(HANDLE file);
 
 const dllguard_os *dllcheck_os(void);

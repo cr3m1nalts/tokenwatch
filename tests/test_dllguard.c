@@ -65,7 +65,10 @@ static ULONG64 g_last_size;       /* size the last mapped_path call got */
 static const wchar_t *g_new_hash; /* not NULL: every file now hashes to this */
 static BOOL g_seq_hash;           /* every call hashes differently */
 #define FAKE_FILE ((HANDLE)(ULONG_PTR)0x7e57)
-static int g_hold_result;         /* what hold returns */
+static int g_hold_result;         /* what hold returns for a mapped file (base != 0) */
+#define LOADED 1000000ULL          /* load time check() reports */
+static ULONG64 g_changed;          /* time of the held file's last change (USN record) */
+static ULONG64 g_last_loaded, g_last_hold_base;
 static wchar_t g_held[MAX_PATH];  /* path held now, "" when none */
 static int g_held_total, g_released_total, g_bad_file; /* over the whole run */
 
@@ -134,15 +137,21 @@ static int fake_mapped(DWORD pid, ULONG64 base, ULONG64 size, wchar_t *path, siz
     return DLLGUARD_MAP_OK;
 }
 
-static int fake_hold(DWORD pid, ULONG64 base, ULONG64 size, const wchar_t *path, HANDLE *file)
+/* Models dllcheck_hold: base 0 holds the path only (never GONE); a file changed at or
+   after the load fails. */
+static int fake_hold(DWORD pid, ULONG64 base, ULONG64 size, const wchar_t *path, ULONG64 loaded,
+                     HANDLE *file)
 {
     (void)pid;
-    (void)base;
     (void)size;
     n_hold++;
+    g_last_loaded = loaded;
+    g_last_hold_base = base;
     *file = NULL;
-    if (g_hold_result != DLLGUARD_MAP_OK)
+    if (base && g_hold_result != DLLGUARD_MAP_OK)
         return g_hold_result;
+    if (!loaded || g_changed >= loaded)
+        return DLLGUARD_MAP_FAIL;
     wcscpy_s(g_held, ARRAYSIZE(g_held), path);
     g_held_total++;
     *file = FAKE_FILE;
@@ -182,11 +191,13 @@ static void setup(void)
     g_new_hash = NULL;
     g_seq_hash = FALSE;
     g_hold_result = DLLGUARD_MAP_OK;
+    g_changed = 1;
+    g_last_loaded = g_last_hold_base = 0;
 }
 
 static decision check(DWORD pid, const wchar_t *exe, const wchar_t *dll)
 {
-    return dllguard_check(pid, exe, dll, 0x10000, 0x2000, g_hash, g_path);
+    return dllguard_check(pid, exe, dll, 0x10000, 0x2000, LOADED, g_hash, g_path);
 }
 
 static int calls(void)
@@ -293,7 +304,7 @@ static void test_uses_mapped_path(void)
 
     /* Unknown base: nothing to look up, the event path is checked. */
     n_mapped = 0;
-    d = dllguard_check(2, EXE, DLL_A, 0, 0, g_hash, g_path);
+    d = dllguard_check(2, EXE, DLL_A, 0, 0, LOADED, g_hash, g_path);
     CHECK(n_mapped == 0);
     CHECK(d.sev == SEV_NONE);
 }
@@ -368,9 +379,64 @@ static void test_hold_gone_uses_event_path(void)
     g_mapped = DLL_RENAMED;
     g_hold_result = DLLGUARD_MAP_GONE;
     d = check(1, EXE, DLL_B);
+    CHECK(n_hold == 2 && g_last_hold_base == 0); /* then the event path is held */
+    CHECK(n_signer == 1 && n_sha256 == 1);      /* through its handle: see check_file */
     CHECK(d.sev == SEV_YUKSEK);
     CHECK(d.path != NULL && wcscmp(d.path, DLL_B) == 0);
     CHECK(d.sha256 != NULL && wcscmp(d.sha256, H2) == 0);
+}
+
+/* The file at the mapped path changed after the load (a hard link kept the loaded file,
+   its name was refilled): not the loaded file, so unverified, unless only admins can
+   write it. */
+static void test_changed_after_load_alerts(void)
+{
+    decision d;
+    setup();
+    CHECK(rules_allow_dll(L"app", H1) == ERROR_SUCCESS);
+    g_mapped = DLL_A;
+    g_changed = LOADED;
+    d = check(1, EXE, DLL_A);
+    CHECK(g_last_loaded == LOADED && g_last_hold_base == 0x10000);
+    CHECK(d.sev == SEV_YUKSEK);
+    CHECK(d.action != NULL && wcscmp(d.action, DLLGUARD_UNVERIFIED) == 0);
+    CHECK(d.sha256 == NULL && n_signer == 0 && n_sha256 == 0);
+
+    setup();
+    g_mapped = DLL_ADMIN;
+    g_changed = LOADED + 1;
+    CHECK(check(1, EXE, DLL_ADMIN).sev == SEV_NONE);
+}
+
+/* Older than the load: the checks go on (an approved digest passes). */
+static void test_older_than_load_proceeds(void)
+{
+    setup();
+    CHECK(rules_allow_dll(L"app", H1) == ERROR_SUCCESS);
+    g_mapped = DLL_A;
+    g_changed = LOADED - 1;
+    CHECK(check(1, EXE, DLL_A).sev == SEV_NONE);
+    CHECK(n_hold == 1 && n_sha256 == 1);
+}
+
+/* Process gone: the event path is held and dated the same way. */
+static void test_gone_changed_after_load_alerts(void)
+{
+    decision d;
+    setup();
+    CHECK(rules_allow_dll(L"app", H1) == ERROR_SUCCESS);
+    g_map_result = DLLGUARD_MAP_GONE;
+    g_changed = LOADED + 5;
+    d = check(1, EXE, DLL_A);
+    CHECK(n_hold == 1 && g_last_hold_base == 0 && g_last_loaded == LOADED);
+    CHECK(d.sev == SEV_YUKSEK && wcscmp(d.action, DLLGUARD_UNVERIFIED) == 0);
+    CHECK(n_signer == 0 && n_sha256 == 0);
+
+    setup();
+    CHECK(rules_allow_dll(L"app", H1) == ERROR_SUCCESS);
+    g_map_result = DLLGUARD_MAP_GONE;
+    CHECK(check(1, EXE, DLL_A).sev == SEV_NONE); /* unchanged, approved */
+    CHECK(n_hold == 1 && n_sha256 == 1);
 }
 
 /* The exe's signer is read by path while the DLL is held. */
@@ -553,8 +619,8 @@ static void start_queue(void)
 static void test_queue_alerts_via_callback(void)
 {
     start_queue();
-    CHECK(dllguard_post_load(7, EXE, DLL_A, 0x10000, 0x3000));
-    CHECK(dllguard_post_load(7, EXE, DLL_B, 0x20000, 0x5000));
+    CHECK(dllguard_post_load(7, EXE, DLL_A, 0x10000, 0x3000, LOADED));
+    CHECK(dllguard_post_load(7, EXE, DLL_B, 0x20000, 0x5000, LOADED));
     dllguard_flush();
     CHECK(g_alerts == 2 && g_alerts_high == 2);
     CHECK(g_last_size == 0x5000); /* the size rides the queue */
@@ -565,9 +631,9 @@ static void test_queue_alerts_via_callback(void)
 static void test_exit_clears_suppression_in_order(void)
 {
     start_queue();
-    CHECK(dllguard_post_load(7, EXE, DLL_A, 0x10000, 0));
+    CHECK(dllguard_post_load(7, EXE, DLL_A, 0x10000, 0, LOADED));
     dllguard_post_exit(7);
-    CHECK(dllguard_post_load(7, EXE, DLL_A, 0x10000, 0));
+    CHECK(dllguard_post_load(7, EXE, DLL_A, 0x10000, 0, LOADED));
     dllguard_flush();
     CHECK(g_alerts == 2);
     dllguard_stop();
@@ -580,8 +646,8 @@ static void test_queue_full_counts(void)
     g_seq_hash = TRUE;
     g_alerts = g_alerts_high = 0;
     for (i = 0; i < DLLGUARD_QUEUE_MAX; i++)
-        CHECK(dllguard_post_load(7, EXE, DLL_A, 0x10000, 0));
-    CHECK(!dllguard_post_load(7, EXE, DLL_A, 0x10000, 0));
+        CHECK(dllguard_post_load(7, EXE, DLL_A, 0x10000, 0, LOADED));
+    CHECK(!dllguard_post_load(7, EXE, DLL_A, 0x10000, 0, LOADED));
     CHECK(dllguard_dropped() == 1);
     CHECK(dllguard_start(on_alert));
     dllguard_flush();
@@ -594,7 +660,7 @@ static volatile LONG g_wait_result;
 static DWORD WINAPI wait_poster(LPVOID arg)
 {
     (void)arg;
-    g_wait_result = dllguard_post_load_wait(8, EXE, DLL_B, 0x30000, 0);
+    g_wait_result = dllguard_post_load_wait(8, EXE, DLL_B, 0x30000, 0, LOADED);
     return 0;
 }
 
@@ -616,11 +682,11 @@ static HANDLE block_waiting_post(void)
     g_wait_result = -1;
     g_gate = CreateEventW(NULL, TRUE, FALSE, NULL);
     CHECK(dllguard_start(on_alert));
-    CHECK(dllguard_post_load(7, EXE, DLL_A, 0x10000, 0));
+    CHECK(dllguard_post_load(7, EXE, DLL_A, 0x10000, 0, LOADED));
     while (g_alerts == 0)
         Sleep(1);
     for (i = 0; i < DLLGUARD_QUEUE_MAX; i++)
-        CHECK(dllguard_post_load(7, EXE, DLL_A, 0x10000, 0));
+        CHECK(dllguard_post_load(7, EXE, DLL_A, 0x10000, 0, LOADED));
     t = CreateThread(NULL, 0, wait_poster, NULL, 0, NULL);
     CHECK(t != NULL);
     CHECK(WaitForSingleObject(t, 200) == WAIT_TIMEOUT);
@@ -663,7 +729,7 @@ static void test_post_wait_returns_false_on_stop(void)
     release_gate();
     WaitForSingleObject(s, INFINITE);
     CloseHandle(s);
-    CHECK(!dllguard_post_load_wait(8, EXE, DLL_B, 0x30000, 0)); /* stopped: no new waits */
+    CHECK(!dllguard_post_load_wait(8, EXE, DLL_B, 0x30000, 0, LOADED)); /* stopped: no new waits */
     CHECK(g_alerts_pid8 == 0);
     /* Process what stop left queued so the queue is empty again. */
     CHECK(dllguard_start(on_alert));
@@ -689,6 +755,9 @@ int main(void)
     test_hold_fail_alerts();
     test_hold_gone_uses_event_path();
     test_held_dll_exe_by_path();
+    test_changed_after_load_alerts();
+    test_older_than_load_proceeds();
+    test_gone_changed_after_load_alerts();
     test_empty_path_never_suppressed();
     test_unsigned_alerts();
     test_hash_approval_is_content();

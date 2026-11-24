@@ -480,16 +480,74 @@ int dllcheck_mapped_path(DWORD pid, ULONG64 base, ULONG64 size, wchar_t *path, s
 
 #define HOLD_TRIES 5
 #define HOLD_WAIT_MS 20
+/* A USN record carries the kernel clock of its tick (measured up to 0.8 ms early here,
+   up to 15.6 ms at the default timer rate): a change in the load's own tick can look
+   older than the load. Two ticks of margin; a file written that close to its load fails
+   closed. */
+#define USN_SLACK (32 * 10000LL)
 
-/* The mapped DLL can be renamed away and an approved file put at its path at any time
-   before it is opened. Opened without FILE_SHARE_DELETE / FILE_SHARE_WRITE it cannot be
-   renamed, deleted or written while held, and asking for the mapping again after the open
-   proves the held file is the mapped one. */
-int dllcheck_hold(DWORD pid, ULONG64 base, ULONG64 size, const wchar_t *path, HANDLE *file)
+/* Time of the first USN record at or after usn that h's volume journal still holds; exact:
+   that record must be usn itself. The unprivileged read needs no admin and no volume handle
+   but may skip records of files the caller cannot open, so a later one only ever makes
+   the time later. */
+static BOOL usn_time(HANDLE h, USN usn, DWORDLONG journal, BOOL exact, LONGLONG *ts)
+{
+    union {
+        USN next;
+        BYTE raw[sizeof(USN) + sizeof(USN_RECORD_V2) + MAX_PATH * sizeof(wchar_t)];
+    } buf;
+    const USN_RECORD_V2 *r = (const USN_RECORD_V2 *)(buf.raw + sizeof(USN));
+    READ_USN_JOURNAL_DATA_V0 rd;
+    DWORD n = 0;
+
+    ZeroMemory(&rd, sizeof(rd));
+    rd.StartUsn = usn;
+    rd.ReasonMask = 0xFFFFFFFF;
+    rd.UsnJournalID = journal;
+    if (!DeviceIoControl(h, FSCTL_READ_UNPRIVILEGED_USN_JOURNAL, &rd, sizeof(rd), &buf,
+                         sizeof(buf), &n, NULL) ||
+        n < sizeof(USN) + sizeof(*r) || r->MajorVersion != 2 ||
+        (exact ? r->Usn != usn : r->Usn < usn))
+        return FALSE;
+    *ts = r->TimeStamp.QuadPart;
+    return TRUE;
+}
+
+/* TRUE only if the kernel-written journal proves h's file has not changed since loaded:
+   any write, rename, new or removed link or attribute change after the load writes a
+   newer record, and the user cannot back-date one (unlike the file times). No journal,
+   no USN, unknown load time: cannot tell. */
+static BOOL unchanged_since(HANDLE h, ULONG64 loaded)
+{
+    USN_JOURNAL_DATA_V0 jd;
+    USN usn = file_usn(h);
+    LONGLONG ts;
+    DWORD n = 0;
+
+    if (!usn || !loaded ||
+        !DeviceIoControl(h, FSCTL_QUERY_USN_JOURNAL, NULL, 0, &jd, sizeof(jd), &n, NULL) ||
+        n < sizeof(jd))
+        return FALSE;
+    /* Record purged: it is older than the oldest kept one, so that one decides. Not simply
+       TRUE: a user can churn the journal to purge a fresh record. */
+    if (!usn_time(h, usn < jd.FirstUsn ? jd.FirstUsn : usn, jd.UsnJournalID, usn >= jd.FirstUsn,
+                  &ts))
+        return FALSE;
+    return ts + USN_SLACK < (LONGLONG)loaded;
+}
+
+/* The mapped DLL can be renamed away and another file put at its path at any time before
+   it is opened. Opened without FILE_SHARE_DELETE / FILE_SHARE_WRITE it cannot be renamed,
+   deleted or written while held. The name alone does not prove the held file is the
+   loaded one (a hard link keeps the loaded file while its name is freed and refilled; a
+   case-sensitive folder holds x.dll and X.dll), so it must also be unchanged since the
+   load. */
+int dllcheck_hold(DWORD pid, ULONG64 base, ULONG64 size, const wchar_t *path, ULONG64 loaded,
+                  HANDLE *file)
 {
     wchar_t now[MAX_PATH];
     HANDLE h;
-    int i, r;
+    int i, r = DLLGUARD_MAP_OK;
 
     *file = NULL;
     for (i = 1;; i++) {
@@ -501,10 +559,14 @@ int dllcheck_hold(DWORD pid, ULONG64 base, ULONG64 size, const wchar_t *path, HA
             break;
         Sleep(HOLD_WAIT_MS);
     }
-    r = dllcheck_mapped_path(pid, base, size, now, ARRAYSIZE(now));
+    if (base)
+        r = dllcheck_mapped_path(pid, base, size, now, ARRAYSIZE(now));
     if (h == INVALID_HANDLE_VALUE)
         return r == DLLGUARD_MAP_GONE ? r : DLLGUARD_MAP_FAIL;
-    if (r == DLLGUARD_MAP_OK && !paths_equal(now, path))
+    /* Exact: both strings come from dllcheck_mapped_path. */
+    if (r == DLLGUARD_MAP_OK && base && wcscmp(now, path) != 0)
+        r = DLLGUARD_MAP_FAIL;
+    if (r == DLLGUARD_MAP_OK && !unchanged_since(h, loaded))
         r = DLLGUARD_MAP_FAIL;
     if (r == DLLGUARD_MAP_OK)
         *file = h;

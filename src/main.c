@@ -84,7 +84,10 @@ static void on_image_load(PEVENT_RECORD rec)
     if (!etw_get_wstr(rec, L"ImageName", nt, ARRAYSIZE(nt)) ||
         !paths_nt_to_dos(nt, dos, ARRAYSIZE(dos)))
         dos[0] = L'\0';
-    dllguard_post_load((DWORD)pid, exe, dos, base, size);
+    /* Without PROCESS_TRACE_MODE_RAW_TIMESTAMP, ETW hands out TimeStamp as FILETIME
+       system time whatever the session's ClockType. */
+    dllguard_post_load((DWORD)pid, exe, dos, base, size,
+                       (ULONG64)rec->EventHeader.TimeStamp.QuadPart);
 }
 
 static void on_process_event(PEVENT_RECORD rec)
@@ -330,8 +333,13 @@ static DWORD WINAPI scan_running(LPVOID arg)
     HANDLE procs = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     PROCESSENTRY32W pe;
     BOOL more, stopped = FALSE;
+    FILETIME ft;
+    ULONG64 start;
 
     (void)arg;
+    /* Every module listed below was loaded before now: a file changed later is not it. */
+    GetSystemTimePreciseAsFileTime(&ft);
+    start = ((ULONG64)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
     if (procs == INVALID_HANDLE_VALUE)
         return 0;
     pe.dwSize = sizeof(pe);
@@ -366,7 +374,7 @@ static DWORD WINAPI scan_running(LPVOID arg)
         for (m = Module32FirstW(mods, &me); m && !stopped; m = Module32NextW(mods, &me))
             stopped = !dllguard_post_load_wait(pe.th32ProcessID, exe, me.szExePath,
                                                (ULONG64)(ULONG_PTR)me.modBaseAddr,
-                                               me.modBaseSize);
+                                               me.modBaseSize, start);
         CloseHandle(mods);
     }
     CloseHandle(procs);

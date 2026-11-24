@@ -119,29 +119,53 @@ static void test_mapped_path_follows_rename(void)
     RemoveDirectoryW(dir);
 }
 
-/* A loaded copy of a system DLL in a new temp folder (dir), at a. */
-static HMODULE load_copy(wchar_t *dir, wchar_t *a)
+/* Now, as FILETIME 100 ns units (the load time a test passes to hold). */
+static ULONG64 now_ft(void)
+{
+    FILETIME ft;
+    GetSystemTimePreciseAsFileTime(&ft);
+    return ((ULONG64)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
+}
+
+/* Past the USN slack, so a file written before it is provably older. */
+#define AFTER_SLACK_MS 100
+
+/* A loaded copy of a system DLL at dir\name (dir: a new temp folder unless it already
+   holds a path). *loaded: the time just after the load. */
+static HMODULE load_copy(wchar_t *dir, const wchar_t *name, wchar_t *a, ULONG64 *loaded)
 {
     wchar_t src[MAX_PATH];
-    if (!temp_dir(dir) || !paths_format(src, MAX_PATH, L"%ls\\version.dll", g_sys) ||
-        !paths_format(a, MAX_PATH, L"%ls\\tw_a.dll", dir) || !CopyFileW(src, a, TRUE))
+    HMODULE m;
+    if ((!dir[0] && !temp_dir(dir)) || !paths_format(src, MAX_PATH, L"%ls\\version.dll", g_sys) ||
+        !paths_format(a, MAX_PATH, L"%ls\\%ls", dir, name) || !CopyFileW(src, a, TRUE))
         return NULL;
-    return LoadLibraryExW(a, NULL, 0);
+    Sleep(AFTER_SLACK_MS);
+    m = LoadLibraryExW(a, NULL, 0);
+    *loaded = now_ft();
+    return m;
+}
+
+static int hold_module(HMODULE m, const wchar_t *path, ULONG64 loaded, HANDLE *file)
+{
+    *file = (HANDLE)1;
+    return m ? dllcheck_hold(GetCurrentProcessId(), (ULONG64)(ULONG_PTR)m, image_size(m), path,
+                             loaded, file)
+             : -1;
 }
 
 /* While held, the mapped file cannot be renamed away (nor deleted or written), and its
    signer and hash come from that handle. */
 static void test_hold_blocks_rename(void)
 {
-    wchar_t dir[MAX_PATH], a[MAX_PATH], b[MAX_PATH], h1[65], h2[65], s[DLLGUARD_SIGNER_CCH];
-    HMODULE m = load_copy(dir, a);
-    HANDLE file = NULL;
+    wchar_t dir[MAX_PATH] = L"", a[MAX_PATH], b[MAX_PATH], h1[65], h2[65], s[DLLGUARD_SIGNER_CCH];
+    ULONG64 loaded;
+    HMODULE m = load_copy(dir, L"tw_a.dll", a, &loaded);
+    HANDLE file;
     BOOL sg = FALSE, ms = FALSE;
 
     CHECK(m != NULL);
     CHECK(paths_format(b, MAX_PATH, L"%ls\\tw_b.dll", dir));
-    CHECK(m && dllcheck_hold(GetCurrentProcessId(), (ULONG64)(ULONG_PTR)m, image_size(m), a,
-                             &file) == DLLGUARD_MAP_OK);
+    CHECK(hold_module(m, a, loaded, &file) == DLLGUARD_MAP_OK);
     CHECK(file != NULL);
     CHECK(!MoveFileW(a, b));
     CHECK(!DeleteFileW(a));
@@ -159,12 +183,14 @@ static void test_hold_blocks_rename(void)
 }
 
 /* The race: the loaded DLL is renamed away and another file put at its path between
-   mapped_path and the open. hold must see that the mapping now names another file. */
+   mapped_path and the open. hold must see that the mapping now names another file; the
+   renamed original was changed (renamed) after the load, so it does not pass either. */
 static void test_hold_remap_mismatch_fails(void)
 {
-    wchar_t dir[MAX_PATH], a[MAX_PATH], b[MAX_PATH];
-    HMODULE m = load_copy(dir, a);
-    HANDLE h, file = (HANDLE)1;
+    wchar_t dir[MAX_PATH] = L"", a[MAX_PATH], b[MAX_PATH], got[MAX_PATH];
+    ULONG64 loaded;
+    HMODULE m = load_copy(dir, L"tw_a.dll", a, &loaded);
+    HANDLE h, file;
     DWORD n = 0;
 
     CHECK(m != NULL);
@@ -176,14 +202,13 @@ static void test_hold_remap_mismatch_fails(void)
         CHECK(WriteFile(h, "abc", 3, &n, NULL) && n == 3);
         CloseHandle(h);
     }
-    CHECK(m && dllcheck_hold(GetCurrentProcessId(), (ULONG64)(ULONG_PTR)m, image_size(m), a,
-                             &file) == DLLGUARD_MAP_FAIL);
+    CHECK(hold_module(m, a, loaded, &file) == DLLGUARD_MAP_FAIL);
     CHECK(file == NULL);
-    file = NULL;
-    CHECK(m && dllcheck_hold(GetCurrentProcessId(), (ULONG64)(ULONG_PTR)m, image_size(m), b,
-                             &file) == DLLGUARD_MAP_OK);
-    if (file)
-        CloseHandle(file);
+    CHECK(m && dllcheck_mapped_path(GetCurrentProcessId(), (ULONG64)(ULONG_PTR)m, image_size(m),
+                                    got, ARRAYSIZE(got)) == DLLGUARD_MAP_OK &&
+          paths_equal(got, b));
+    CHECK(hold_module(m, got, loaded, &file) == DLLGUARD_MAP_FAIL);
+    CHECK(file == NULL);
     if (m)
         FreeLibrary(m);
     DeleteFileW(a);
@@ -195,16 +220,16 @@ static void test_hold_remap_mismatch_fails(void)
    so after a few tries it fails (the load then alerts as unverified). */
 static void test_hold_sharing_violation_fails(void)
 {
-    wchar_t dir[MAX_PATH], a[MAX_PATH];
-    HMODULE m = load_copy(dir, a);
-    HANDLE other, file = (HANDLE)1;
+    wchar_t dir[MAX_PATH] = L"", a[MAX_PATH];
+    ULONG64 loaded;
+    HMODULE m = load_copy(dir, L"tw_a.dll", a, &loaded);
+    HANDLE other, file;
 
     CHECK(m != NULL);
     other = CreateFileW(a, DELETE, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0,
                         NULL);
     CHECK(other != INVALID_HANDLE_VALUE);
-    CHECK(m && dllcheck_hold(GetCurrentProcessId(), (ULONG64)(ULONG_PTR)m, image_size(m), a,
-                             &file) == DLLGUARD_MAP_FAIL);
+    CHECK(hold_module(m, a, loaded, &file) == DLLGUARD_MAP_FAIL);
     CHECK(file == NULL);
     if (other != INVALID_HANDLE_VALUE)
         CloseHandle(other);
@@ -212,6 +237,146 @@ static void test_hold_sharing_violation_fails(void)
         FreeLibrary(m);
     DeleteFileW(a);
     RemoveDirectoryW(dir);
+}
+
+/* Reviewer repro: a hard link keeps the loaded file alive, so its name can be deleted and
+   refilled while GetMappedFileNameW still reports that name. Same name, other file. */
+static void test_hold_hardlink_refill_fails(void)
+{
+    wchar_t dir[MAX_PATH] = L"", a[MAX_PATH], b[MAX_PATH], got[MAX_PATH];
+    ULONG64 loaded;
+    HMODULE m = load_copy(dir, L"h.dll", a, &loaded);
+    HANDLE h, file;
+    DWORD n = 0;
+
+    CHECK(m != NULL);
+    CHECK(paths_format(b, MAX_PATH, L"%ls\\h2.dll", dir));
+    CHECK(CreateHardLinkW(b, a, NULL));
+    CHECK(DeleteFileW(a));
+    h = CreateFileW(a, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+    CHECK(h != INVALID_HANDLE_VALUE);
+    if (h != INVALID_HANDLE_VALUE) {
+        CHECK(WriteFile(h, "abc", 3, &n, NULL) && n == 3);
+        CloseHandle(h);
+    }
+    CHECK(m && dllcheck_mapped_path(GetCurrentProcessId(), (ULONG64)(ULONG_PTR)m, image_size(m),
+                                    got, ARRAYSIZE(got)) == DLLGUARD_MAP_OK);
+    CHECK(paths_equal(got, a)); /* the name the attack relies on */
+    CHECK(hold_module(m, got, loaded, &file) == DLLGUARD_MAP_FAIL);
+    CHECK(file == NULL);
+    if (m)
+        FreeLibrary(m);
+    DeleteFileW(a);
+    DeleteFileW(b);
+    RemoveDirectoryW(dir);
+}
+
+/* Reviewer repro: in a case-sensitive folder x.dll and X.dll are two files. The loaded
+   x.dll is renamed to X.dll and another file put at x.dll. */
+static void test_hold_case_rename_fails(void)
+{
+    wchar_t dir[MAX_PATH] = L"", a[MAX_PATH], A[MAX_PATH], got[MAX_PATH];
+    FILE_CASE_SENSITIVE_INFO cs = { FILE_CS_FLAG_CASE_SENSITIVE_DIR };
+    ULONG64 loaded;
+    HMODULE m;
+    HANDLE d, h, file;
+    DWORD n = 0;
+    BOOL ok;
+
+    CHECK(temp_dir(dir));
+    d = CreateFileW(dir, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                    OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    ok = d != INVALID_HANDLE_VALUE &&
+         SetFileInformationByHandle(d, FileCaseSensitiveInfo, &cs, sizeof(cs));
+    if (d != INVALID_HANDLE_VALUE)
+        CloseHandle(d);
+    if (!ok) {
+        printf("test_dllcheck: case-sensitive folder unavailable (%lu), case rename test "
+               "skipped\n", GetLastError());
+        RemoveDirectoryW(dir);
+        return;
+    }
+    m = load_copy(dir, L"x.dll", a, &loaded);
+    CHECK(m != NULL);
+    CHECK(paths_format(A, MAX_PATH, L"%ls\\X.dll", dir));
+    CHECK(m && dllcheck_mapped_path(GetCurrentProcessId(), (ULONG64)(ULONG_PTR)m, image_size(m),
+                                    got, ARRAYSIZE(got)) == DLLGUARD_MAP_OK);
+    CHECK(MoveFileW(a, A));
+    h = CreateFileW(a, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+    CHECK(h != INVALID_HANDLE_VALUE);
+    if (h != INVALID_HANDLE_VALUE) {
+        CHECK(WriteFile(h, "abc", 3, &n, NULL) && n == 3);
+        CloseHandle(h);
+    }
+    CHECK(hold_module(m, got, loaded, &file) == DLLGUARD_MAP_FAIL);
+    CHECK(file == NULL);
+    if (m)
+        FreeLibrary(m);
+    DeleteFileW(a);
+    DeleteFileW(A);
+    RemoveDirectoryW(dir);
+}
+
+/* No base (process gone): only the path is held, and only a file older than the load
+   passes. */
+static void test_hold_path_needs_old_file(void)
+{
+    wchar_t f[MAX_PATH];
+    ULONG64 before = now_ft(), loaded;
+    HANDLE file = NULL;
+
+    CHECK(temp_file(f, "abc"));
+    CHECK(dllcheck_hold(GetCurrentProcessId(), 0, 0, f, before, &file) == DLLGUARD_MAP_FAIL);
+    CHECK(file == NULL);
+    CHECK(dllcheck_hold(GetCurrentProcessId(), 0, 0, f, 0, &file) == DLLGUARD_MAP_FAIL);
+    Sleep(AFTER_SLACK_MS);
+    loaded = now_ft();
+    CHECK(dllcheck_hold(GetCurrentProcessId(), 0, 0, f, loaded, &file) == DLLGUARD_MAP_OK);
+    CHECK(file != NULL);
+    if (file)
+        CloseHandle(file);
+    DeleteFileW(f);
+}
+
+/* A system DLL loaded long ago and untouched since passes, read and dated without admin. */
+static void test_hold_system_dll(void)
+{
+    wchar_t got[MAX_PATH];
+    HMODULE m = GetModuleHandleW(L"kernel32.dll");
+    HANDLE file = NULL;
+    CHECK(m && dllcheck_mapped_path(GetCurrentProcessId(), (ULONG64)(ULONG_PTR)m, image_size(m),
+                                    got, ARRAYSIZE(got)) == DLLGUARD_MAP_OK);
+    CHECK(hold_module(m, got, now_ft(), &file) == DLLGUARD_MAP_OK);
+    if (file && file != (HANDLE)1)
+        CloseHandle(file);
+}
+
+/* Signer and hash read the handle given, not whatever the path names now. */
+static void test_reads_come_from_handle(void)
+{
+    wchar_t f[MAX_PATH], g[MAX_PATH], h1[65], h2[65];
+    HANDLE file, h;
+    DWORD n = 0;
+
+    CHECK(temp_file(f, "abc"));
+    CHECK(paths_format(g, MAX_PATH, L"%ls.moved", f));
+    file = CreateFileW(f, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL,
+                       OPEN_EXISTING, 0, NULL);
+    CHECK(file != INVALID_HANDLE_VALUE);
+    CHECK(MoveFileW(f, g));
+    h = CreateFileW(f, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+    CHECK(h != INVALID_HANDLE_VALUE);
+    if (h != INVALID_HANDLE_VALUE) {
+        CHECK(WriteFile(h, "abd", 3, &n, NULL) && n == 3);
+        CloseHandle(h);
+    }
+    CHECK(file != INVALID_HANDLE_VALUE && dllcheck_sha256(f, file, h1, ARRAYSIZE(h1)));
+    CHECK(wcscmp(h1, ABC_SHA256) == 0);
+    CHECK(dllcheck_sha256(f, NULL, h2, ARRAYSIZE(h2)) && wcscmp(h2, ABC_SHA256) != 0);
+    if (file != INVALID_HANDLE_VALUE)
+        CloseHandle(file);
+    DeleteFileW(f);
+    DeleteFileW(g);
 }
 
 static void test_mapped_path_dead_process_gone(void)
@@ -531,6 +696,11 @@ int main(void)
     test_hold_blocks_rename();
     test_hold_remap_mismatch_fails();
     test_hold_sharing_violation_fails();
+    test_hold_hardlink_refill_fails();
+    test_hold_case_rename_fails();
+    test_hold_path_needs_old_file();
+    test_hold_system_dll();
+    test_reads_come_from_handle();
     test_mapped_path_dead_process_gone();
     test_mapped_path_bad_base_fail();
     test_mapped_path_size_mismatch_fail();
