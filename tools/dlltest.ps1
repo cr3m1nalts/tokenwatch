@@ -27,15 +27,21 @@ $jsonl = "$twDir\events.jsonl"
 # restored even if the console window is closed and no finally block runs.
 $bak = "$twDir\rules.ini.dlltest-bak"
 $none = "$twDir\rules.ini.dlltest-none"
+$own = "$twDir\rules.ini.dlltest-hash" # SHA-256 of the rules.ini this script wrote
 function Restore-Ini {
     if (Test-Path -LiteralPath "$bak.tmp") { Remove-Item -LiteralPath "$bak.tmp" -Force } # never trusted
     if (Test-Path -LiteralPath $bak) {
         [IO.File]::WriteAllBytes($ini, [IO.File]::ReadAllBytes($bak))
         Remove-Item -LiteralPath $bak -Force
     } elseif (Test-Path -LiteralPath $none) {
-        # Never delete: a rules.ini that appeared after the marker may be the user's. Set it aside.
-        if (Test-Path -LiteralPath $ini) { Rename-Item -LiteralPath $ini -NewName ('rules.ini.dlltest-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.bak') -ErrorAction Stop }
+        # Delete only the script's own unchanged file; anything else may be the user's: set it aside.
+        if (Test-Path -LiteralPath $ini) {
+            $mine = (Test-Path -LiteralPath $own) -and ((Get-Content -LiteralPath $own -Raw).Trim() -eq (Get-FileHash -LiteralPath $ini -Algorithm SHA256).Hash)
+            if ($mine) { Remove-Item -LiteralPath $ini -Force }
+            else { Rename-Item -LiteralPath $ini -NewName ('rules.ini.dlltest-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.bak') -ErrorAction Stop }
+        }
         Remove-Item -LiteralPath $none -Force
+        Remove-Item -LiteralPath $own -Force -ErrorAction SilentlyContinue
     }
 }
 try {
@@ -97,6 +103,7 @@ New-Variant $dll $null
 
 # UTF-16 with BOM. The exclude is there from the start so step 6 needs no second edit.
 [IO.File]::WriteAllText($ini, "[rule dlltest]`r`nprefix=$data`r`nleaves=*`r`nallow=$app`r`n[allow dlltest]`r`nexclude=$sub`r`n", [Text.Encoding]::Unicode)
+Set-Content -LiteralPath $own -Value (Get-FileHash -LiteralPath $ini -Algorithm SHA256).Hash
 
 function Start-TW {
     $realLocal = $env:LOCALAPPDATA; $realRoam = $env:APPDATA
