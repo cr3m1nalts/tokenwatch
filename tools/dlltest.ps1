@@ -33,7 +33,8 @@ function Restore-Ini {
         [IO.File]::WriteAllBytes($ini, [IO.File]::ReadAllBytes($bak))
         Remove-Item -LiteralPath $bak -Force
     } elseif (Test-Path -LiteralPath $none) {
-        if (Test-Path -LiteralPath $ini) { Remove-Item -LiteralPath $ini -Force }
+        # Never delete: a rules.ini that appeared after the marker may be the user's. Set it aside.
+        if (Test-Path -LiteralPath $ini) { Rename-Item -LiteralPath $ini -NewName ('rules.ini.dlltest-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.bak') -ErrorAction Stop }
         Remove-Item -LiteralPath $none -Force
     }
 }
