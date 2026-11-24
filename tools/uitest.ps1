@@ -73,9 +73,15 @@ New-Junk $cookies
 $fr1 = "$Work\fake_reader.exe"
 $fr2 = "$Work\ikinci_okuyucu.exe"
 $fr3 = "$Work\ucuncu_okuyucu.exe"
+# Own exes for the switch steps: an exe that alerted is silent for 60 s (DETECT_SUPPRESS_MS),
+# so reusing $fr1 there made "chrome-on" read +0 whatever the switch did.
+$fr4 = "$Work\kapali_okuyucu.exe"
+$fr5 = "$Work\acik_okuyucu.exe"
 Copy-Item "$Bin\fake_reader.exe" $fr1
 Copy-Item "$Bin\fake_reader.exe" $fr2
 Copy-Item "$Bin\fake_reader.exe" $fr3
+Copy-Item "$Bin\fake_reader.exe" $fr4
+Copy-Item "$Bin\fake_reader.exe" $fr5
 
 # Hand-written allow in %VAR% form (tests the unallow %VAR% fix). UTF-16 with BOM.
 [IO.File]::WriteAllText($ini, "[allow chrome]`r`nallow=%ProgramData%\TokenWatch\elle-izin.exe`r`n", [Text.Encoding]::Unicode)
@@ -130,7 +136,7 @@ Read-Host "Kutu aciksa Enter'a bas (iki yeni uyari uretecegim)"
 $n = Read-Alert $fr2
 Start-Sleep 2
 $n += Read-Alert $fr3
-Note "modal: jsonl +$n while box open (2 expected)"
+Note "modal: jsonl +$n while box open (4 expected: 2 lines per read)"
 Ask "9-modal-balon" "Kutu ACIKKEN yeni bildirim balonu geldi mi? Konsolda iki yeni uyari satiri var mi?"
 Ask "9b-modal-tema" "Kutu temaya uygun mu (zemin, yazi, 'Tamam' dugmesi)? Metin secilip kopyalanabiliyor mu? Esc ve Enter kutuyu kapatiyor mu? (Kapattiysan tekrar cift tikla ve ACIK BIRAK.)"
 Ask "10-modal-sonra" "Simdi kutuyu kapat. Hata/donma yok mu? Uyarilar sayfasinda 3 satir, menu rozeti 3 mu? Gecmis listesi yeni olaylari gosteriyor mu?"
@@ -145,10 +151,10 @@ Ask "14-kurulu-degil" "'Korunan uygulamalar' listesi: Chrome acik mi? Kurulu olm
 Write-Host "Chrome anahtarini KAPAT (fareyle)."
 Read-Host "Kapattiysan Enter (Chrome okumasini deneyecegim, uyari GELMEMELI)"
 Note "rules.ini after Chrome off:`r`n$(Get-Content $ini -Raw -Encoding Unicode)"
-Note "chrome-off: jsonl +$(Read-Alert $fr1) (0 expected)"
+Note "chrome-off: jsonl +$(Read-Alert $fr4) (0 expected)"
 Write-Host "Chrome anahtarini TEKRAR ac."
 Read-Host "Actiysan Enter (bu sefer uyari GELMELI)"
-Note "chrome-on: jsonl +$(Read-Alert $fr1) (>=1 expected)"
+Note "chrome-on: jsonl +$(Read-Alert $fr5) (2 expected)"
 Ask "15-chrome" "Anahtar kapaliyken uyari gelmedi, acinca geldi mi?"
 Ask "16-hamdisk" "'Ham disk erisimini kaydet' satirini ac, sonra kapat. Hata kutusu cikmadi mi?"
 
