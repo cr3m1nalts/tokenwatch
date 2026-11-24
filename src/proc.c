@@ -1,5 +1,7 @@
 #include "proc.h"
 
+#include "trustroot.h" /* brings wincrypt.h, which softpub.h needs */
+
 #include <softpub.h>
 #include <wchar.h>
 #include <wintrust.h>
@@ -23,7 +25,9 @@ static BOOL verify(const wchar_t *exe)
     GUID action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
     WINTRUST_FILE_INFO fi;
     WINTRUST_DATA wd;
-    LONG st;
+    CRYPT_PROVIDER_DATA *pd;
+    CRYPT_PROVIDER_SGNR *sg;
+    BOOL ok;
 
     ZeroMemory(&fi, sizeof(fi));
     fi.cbStruct = sizeof(fi);
@@ -38,10 +42,13 @@ static BOOL verify(const wchar_t *exe)
     wd.dwStateAction = WTD_STATEACTION_VERIFY;
     wd.dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_REVOCATION_CHECK_NONE;
 
-    st = WinVerifyTrust((HWND)INVALID_HANDLE_VALUE, &action, &wd);
+    ok = WinVerifyTrust((HWND)INVALID_HANDLE_VALUE, &action, &wd) == ERROR_SUCCESS;
+    pd = ok ? WTHelperProvDataFromStateData(wd.hWVTStateData) : NULL;
+    sg = pd ? WTHelperGetProvSignerFromChain(pd, 0, FALSE, 0) : NULL;
+    ok = sg && trustroot_machine(sg->pChainContext);
     wd.dwStateAction = WTD_STATEACTION_CLOSE;
     WinVerifyTrust((HWND)INVALID_HANDLE_VALUE, &action, &wd);
-    return st == ERROR_SUCCESS;
+    return ok;
 }
 
 /* Index of exe in the cache, or -1. Caller holds g_sig_lock (shared is enough). */

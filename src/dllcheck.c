@@ -11,6 +11,7 @@
 #include <wchar.h>
 
 #include "paths.h"
+#include "trustroot.h"
 
 #define HASH_HEX 65
 #define CHUNK (64 * 1024)
@@ -212,13 +213,11 @@ static BOOL trust(WINTRUST_DATA *wd, file_entry *e)
     wd->dwStateAction = WTD_STATEACTION_VERIFY;
     wd->dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_REVOCATION_CHECK_NONE;
     ok = WinVerifyTrust((HWND)INVALID_HANDLE_VALUE, &action, wd) == ERROR_SUCCESS;
+    pd = ok ? WTHelperProvDataFromStateData(wd->hWVTStateData) : NULL;
+    sg = pd ? WTHelperGetProvSignerFromChain(pd, 0, FALSE, 0) : NULL;
+    ok = sg && trustroot_machine(sg->pChainContext);
     if (ok) {
-        pd = WTHelperProvDataFromStateData(wd->hWVTStateData);
-        sg = pd ? WTHelperGetProvSignerFromChain(pd, 0, FALSE, 0) : NULL;
-        leaf = sg ? WTHelperGetProvCertFromChain(sg, 0) : NULL;
-        /* shortcut: the signer match uses the subject DN only, so a chain to a root the
-           same user added in CurrentUser\Root passes. Fix: bind to a LocalMachine root or
-           append the root thumbprint; security sweep. */
+        leaf = WTHelperGetProvCertFromChain(sg, 0);
         /* A truncated DN could equal another signer's: leave it empty instead. */
         if (leaf && leaf->pCert &&
             CertNameToStrW(X509_ASN_ENCODING, &leaf->pCert->pCertInfo->Subject,
@@ -229,11 +228,10 @@ static BOOL trust(WINTRUST_DATA *wd, file_entry *e)
         para.cbSize = sizeof(para);
         ZeroMemory(&status, sizeof(status));
         status.cbSize = sizeof(status);
-        e->microsoft = sg && sg->pChainContext &&
-                       CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_MICROSOFT_ROOT,
+        e->microsoft = CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_MICROSOFT_ROOT,
                                                         sg->pChainContext, &para, &status) &&
                        status.dwError == 0;
-        if (!e->microsoft && sg && sg->pChainContext) {
+        if (!e->microsoft) {
             /* Microsoft Root 2011 (Edge, Store apps) is an "application root", off by default.
                Only that flag: the 2020 Identity Verification root stays rejected. */
             para.dwFlags = MICROSOFT_ROOT_CERT_CHAIN_POLICY_CHECK_APPLICATION_ROOT_FLAG;

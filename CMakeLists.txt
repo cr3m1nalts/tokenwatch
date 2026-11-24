@@ -36,6 +36,7 @@ add_executable(tokenwatch
   src/proc.c
   src/procguard.c
   src/dllcheck.c
+  src/trustroot.c
   src/ui.c
   src/ui_alerts.c
   src/ui_history.c
@@ -61,13 +62,13 @@ foreach(t test_paths test_detect test_alert test_decoy test_rules test_history t
   add_test(NAME ${t} COMMAND ${t})
 endforeach()
 
-# proc.c needs WinVerifyTrust, so it is not part of twcore.
-add_executable(test_proc tests/test_proc.c src/proc.c)
-target_link_libraries(test_proc PRIVATE twcore wintrust)
+# proc.c needs WinVerifyTrust (and trustroot.c the certificate store API), so it is not part of twcore.
+add_executable(test_proc tests/test_proc.c src/proc.c src/trustroot.c)
+target_link_libraries(test_proc PRIVATE twcore wintrust crypt32)
 add_test(NAME test_proc COMMAND test_proc)
 
 # dllcheck.c needs WinVerifyTrust, the catalog API and CNG, so it is not part of twcore.
-add_executable(test_dllcheck tests/test_dllcheck.c src/dllcheck.c)
+add_executable(test_dllcheck tests/test_dllcheck.c src/dllcheck.c src/trustroot.c)
 target_link_libraries(test_dllcheck PRIVATE twcore wintrust crypt32 bcrypt)
 add_test(NAME test_dllcheck COMMAND test_dllcheck)
 
