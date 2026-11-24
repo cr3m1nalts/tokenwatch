@@ -4,6 +4,7 @@
 #include <shlobj.h>
 #include <wchar.h>
 
+#include "dllcheck.h"
 #include "paths.h"
 #include "proc.h"
 #include "rules.h"
@@ -88,6 +89,8 @@ static void paint_alerts(HWND d, HDC dc)
 typedef struct {
     const wchar_t *exe;
     const wchar_t *rule;
+    const wchar_t *sha256;      /* DLL alert; NULL = the exe text */
+    const wchar_t *signer_text;
 } confirm_args;
 
 static HWND alerts_item(int id)
@@ -137,10 +140,37 @@ static BOOL exe_signed(const wchar_t *exe)
     return g_sig_ok;
 }
 
+static BOOL is_dll_alert(const alert_rec *a)
+{
+    return a->action &&
+           (wcscmp(a->action, DLLGUARD_SUSPECT) == 0 || wcscmp(a->action, DLLGUARD_UNVERIFIED) == 0);
+}
+
+/* "imzasız", "imzacı <name>" or "doğrulanamadı" for a DLL (file I/O + WinVerifyTrust: call
+   on selection or approval only). */
+static void dll_signer_text(const wchar_t *path, wchar_t *out, size_t cch)
+{
+    wchar_t signer[DLLGUARD_SIGNER_CCH], signer_d[DLLGUARD_SIGNER_CCH];
+    BOOL is_signed, microsoft;
+
+    if (!dllcheck_signer(path, &is_signed, &microsoft, signer, ARRAYSIZE(signer))) {
+        paths_copy(out, cch, L"doğrulanamadı");
+    } else if (!is_signed) {
+        paths_copy(out, cch, L"imzasız");
+    } else {
+        paths_display(signer_d, ARRAYSIZE(signer_d), signer);
+        if (!paths_format(out, cch, L"imzacı %ls", signer_d[0] ? signer_d : L"bilinmiyor"))
+            paths_copy(out, cch, L"imzacı bilinmiyor");
+    }
+}
+
 static BOOL allow_blocked(const alert_rec *a)
 {
     if (!a->exe[0] || !a->rule || a->rule->is_decoy || a->rule == rules_raw_disk())
         return TRUE;
+    /* A DLL is approved by its digest, so the exe signature does not matter here. */
+    if (is_dll_alert(a))
+        return wcscmp(a->action, DLLGUARD_UNVERIFIED) == 0 || !a->sha256[0];
     if (a->action && (wcscmp(a->action, L"hata ayıklama portuyla başlattı") == 0 ||
                       wcscmp(a->action, L"gölge kopyadan açtı") == 0))
         return TRUE;
@@ -203,6 +233,15 @@ static void update_alert_detail(void)
         int n = 0, k;
 
         unsigned_exe = append_detail(text, ARRAYSIZE(text), a.exe, a.pid, a.file, TRUE);
+        if (is_dll_alert(&a)) {
+            wchar_t st[DLLGUARD_SIGNER_CCH + 16];
+            unsigned_exe = FALSE; /* the exe-only hint below does not apply to a DLL */
+            dll_signer_text(a.file, st, ARRAYSIZE(st));
+            if (paths_format(line, ARRAYSIZE(line), L"DLL imzası: %ls\r\n", st))
+                append_text(text, ARRAYSIZE(text), line);
+            if (a.sha256[0] && paths_format(line, ARRAYSIZE(line), L"SHA-256: %ls\r\n", a.sha256))
+                append_text(text, ARRAYSIZE(text), line);
+        }
         append_text(text, ARRAYSIZE(text),
                     L"\r\nBu adımları mümkünse telefondan yapın: zararlı hâlâ çalışıyor olabilir.\r\n");
         if (a.rule && rules_guide(a.rule))
@@ -291,17 +330,24 @@ static INT_PTR CALLBACK confirm_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
     switch (msg) {
     case WM_INITDIALOG: {
         const confirm_args *c = (const confirm_args *)lp;
-        wchar_t t[512], exe_d[MAX_PATH];
+        wchar_t t[1024], exe_d[MAX_PATH * 2];
         /* The full path in a wrapping, scrollable box: a long path must never be cut off. */
         paths_display(exe_d, ARRAYSIZE(exe_d), c->exe);
         SetDlgItemTextW(dlg, IDC_CONFIRM_EXE, exe_d);
-        /* Only signed exes get here (allow_blocked), so the signature is valid. */
-        if (paths_format(t, ARRAYSIZE(t),
-                         L"İmza: geçerli\n\nBu program sadece %ls dosyalarına ve süreçlerine "
-                         L"erişebilecek. Diğer uygulamalara dokunursa yine uyarı gelir.\n\nBu "
-                         L"programı tanımıyorsanız izin vermeyin.",
-                         c->rule))
+        if (c->sha256) {
+            if (paths_format(t, ARRAYSIZE(t),
+                             L"İmza: %ls\nSHA-256: %ls\n\nBu DLL yalnızca bu içerikle %ls için "
+                             L"sessize alınır. Dosya değişirse yine uyarı gelir.\n\nBu dosyayı "
+                             L"tanımıyorsanız izin vermeyin.",
+                             c->signer_text, c->sha256, c->rule))
+                SetDlgItemTextW(dlg, IDC_CONFIRM_TEXT, t);
+        } else if (paths_format(t, ARRAYSIZE(t), /* only signed exes get here (allow_blocked) */
+                                L"İmza: geçerli\n\nBu program sadece %ls dosyalarına ve süreçlerine "
+                                L"erişebilecek. Diğer uygulamalara dokunursa yine uyarı gelir.\n\nBu "
+                                L"programı tanımıyorsanız izin vermeyin.",
+                                c->rule)) {
             SetDlgItemTextW(dlg, IDC_CONFIRM_TEXT, t);
+        }
         theme_apply_window(dlg);
         theme_apply_control(GetDlgItem(dlg, IDC_CONFIRM_EXE));
         /* Owner-draw buttons do not take Enter themselves: a private default id lets
@@ -333,18 +379,33 @@ static void on_allow(void)
 {
     alert_rec a; /* a copy: new alerts may arrive while the dialog is open */
     confirm_args c;
+    wchar_t signer_text[DLLGUARD_SIGNER_CCH + 16], hex[RULE_SHA256_CCH];
+    BOOL dll;
     INT_PTR r;
     DWORD err;
     int i;
 
     if (!selected_alert(&a) || allow_blocked(&a))
         return;
-    c.exe = a.exe;
+    dll = is_dll_alert(&a);
+    c.exe = dll ? a.file : a.exe;
     c.rule = a.rule->name;
+    c.sha256 = NULL;
+    c.signer_text = NULL;
+    if (dll) {
+        dll_signer_text(a.file, signer_text, ARRAYSIZE(signer_text));
+        c.sha256 = a.sha256;
+        c.signer_text = signer_text;
+    }
     r = DialogBoxParamW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_ALLOW_CONFIRM), g_main,
                         confirm_proc, (LPARAM)&c);
-    if (r == IDOK) {
-        err = rules_allow_app(a.rule->name, a.exe);
+    if (r == IDOK && dll &&
+        (!dllcheck_sha256(a.file, hex, ARRAYSIZE(hex)) || wcscmp(hex, a.sha256) != 0)) {
+        /* Approve only the content the user was shown, never what the path holds now. */
+        ui_message(g_main, L"İzin verilemedi",
+                   L"Dosya uyarıdan sonra değişti ya da okunamadı; izin verilmedi.", TRUE);
+    } else if (r == IDOK) {
+        err = dll ? rules_allow_dll(a.rule->name, a.sha256) : rules_allow_app(a.rule->name, a.exe);
         if (err != ERROR_SUCCESS) {
             error_box(g_main, L"İzin verilemedi", err);
         } else {
