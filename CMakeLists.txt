@@ -35,6 +35,7 @@ add_executable(tokenwatch
   src/etw.c
   src/proc.c
   src/procguard.c
+  src/dllcheck.c
   src/ui.c
   src/ui_alerts.c
   src/ui_history.c
@@ -47,7 +48,7 @@ add_executable(tokenwatch
   src/tokenwatch.manifest
 )
 target_compile_definitions(tokenwatch PRIVATE TW_VERSION=L"${PROJECT_VERSION}")
-target_link_libraries(tokenwatch PRIVATE twcore advapi32 tdh wintrust comctl32 ole32 d2d1 dwmapi uxtheme)
+target_link_libraries(tokenwatch PRIVATE twcore advapi32 tdh wintrust crypt32 bcrypt comctl32 ole32 d2d1 dwmapi uxtheme)
 
 add_executable(fake_reader tools/fake_reader.c)
 
@@ -62,6 +63,11 @@ endforeach()
 add_executable(test_proc tests/test_proc.c src/proc.c)
 target_link_libraries(test_proc PRIVATE twcore wintrust)
 add_test(NAME test_proc COMMAND test_proc)
+
+# dllcheck.c needs WinVerifyTrust, the catalog API and CNG, so it is not part of twcore.
+add_executable(test_dllcheck tests/test_dllcheck.c src/dllcheck.c)
+target_link_libraries(test_dllcheck PRIVATE twcore wintrust crypt32 bcrypt)
+add_test(NAME test_dllcheck COMMAND test_dllcheck)
 
 # theme.c (+ its C++ Direct2D wrapper) needs Direct2D, DWM and uxtheme, so it is not part of twcore.
 add_executable(test_theme tests/test_theme.c src/theme.c src/d2d.cpp)
