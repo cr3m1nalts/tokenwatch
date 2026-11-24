@@ -83,6 +83,13 @@ static void test_cache_follows_content(void)
     DeleteFileW(g);
 }
 
+/* SizeOfImage from the PE header of a module mapped in this process. */
+static ULONG64 image_size(HMODULE m)
+{
+    const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)m;
+    return ((const IMAGE_NT_HEADERS *)((const BYTE *)m + dos->e_lfanew))->OptionalHeader.SizeOfImage;
+}
+
 /* A loaded DLL cannot be deleted but can be renamed: the mapped path follows the rename. */
 static void test_mapped_path_follows_rename(void)
 {
@@ -97,11 +104,13 @@ static void test_mapped_path_follows_rename(void)
     m = LoadLibraryW(a);
     CHECK(m != NULL);
     CHECK(MoveFileW(a, b));
-    CHECK(dllcheck_mapped_path(GetCurrentProcessId(), (ULONG64)(ULONG_PTR)m, got,
-                               ARRAYSIZE(got)) == DLLGUARD_MAP_OK);
+    CHECK(dllcheck_mapped_path(GetCurrentProcessId(), (ULONG64)(ULONG_PTR)m, image_size(m),
+                               got, ARRAYSIZE(got)) == DLLGUARD_MAP_OK);
     CHECK(paths_equal(got, b));
-    CHECK(dllcheck_mapped_path(GetCurrentProcessId(), (ULONG64)(ULONG_PTR)m, got, 4) ==
-          DLLGUARD_MAP_FAIL);
+    CHECK(dllcheck_mapped_path(GetCurrentProcessId(), (ULONG64)(ULONG_PTR)m, 0, got,
+                               ARRAYSIZE(got)) == DLLGUARD_MAP_OK); /* size unknown */
+    CHECK(dllcheck_mapped_path(GetCurrentProcessId(), (ULONG64)(ULONG_PTR)m, image_size(m),
+                               got, 4) == DLLGUARD_MAP_FAIL);
     if (m)
         FreeLibrary(m);
     DeleteFileW(a);
@@ -112,7 +121,8 @@ static void test_mapped_path_follows_rename(void)
 static void test_mapped_path_dead_process_gone(void)
 {
     wchar_t got[MAX_PATH];
-    CHECK(dllcheck_mapped_path(0xFFFFFFF0, 0x10000, got, ARRAYSIZE(got)) == DLLGUARD_MAP_GONE);
+    CHECK(dllcheck_mapped_path(0xFFFFFFF0, 0x10000, 0, got, ARRAYSIZE(got)) ==
+          DLLGUARD_MAP_GONE);
 }
 
 /* Live process, nothing mapped from a file at base: never GONE (that would fall back to
@@ -121,8 +131,49 @@ static void test_mapped_path_bad_base_fail(void)
 {
     wchar_t got[MAX_PATH];
     int stack_var = 0;
-    CHECK(dllcheck_mapped_path(GetCurrentProcessId(), (ULONG64)(ULONG_PTR)&stack_var, got,
+    CHECK(dllcheck_mapped_path(GetCurrentProcessId(), (ULONG64)(ULONG_PTR)&stack_var, 0, got,
                                ARRAYSIZE(got)) == DLLGUARD_MAP_FAIL);
+}
+
+/* A DLL can unload itself and map another image at its old base: an image of another
+   size there is not the one the event reported. */
+static void test_mapped_path_size_mismatch_fail(void)
+{
+    wchar_t got[MAX_PATH];
+    HMODULE m = GetModuleHandleW(NULL);
+    ULONG64 base = (ULONG64)(ULONG_PTR)m, size = image_size(m);
+    CHECK(dllcheck_mapped_path(GetCurrentProcessId(), base, size, got, ARRAYSIZE(got)) ==
+          DLLGUARD_MAP_OK);
+    CHECK(dllcheck_mapped_path(GetCurrentProcessId(), base, size + 0x1000, got,
+                               ARRAYSIZE(got)) == DLLGUARD_MAP_FAIL);
+}
+
+/* A plain data view of a file is not a loaded image, whatever file it names. */
+static void test_mapped_path_data_view_fail(void)
+{
+    wchar_t f[MAX_PATH], got[MAX_PATH];
+    HANDLE h, map = NULL;
+    void *view = NULL;
+
+    CHECK(temp_file(f, "not an image"));
+    h = CreateFileW(f, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    CHECK(h != INVALID_HANDLE_VALUE);
+    if (h != INVALID_HANDLE_VALUE)
+        map = CreateFileMappingW(h, NULL, PAGE_READONLY, 0, 0, NULL);
+    CHECK(map != NULL);
+    if (map)
+        view = MapViewOfFile(map, FILE_MAP_READ, 0, 0, 0);
+    CHECK(view != NULL);
+    if (view) {
+        CHECK(dllcheck_mapped_path(GetCurrentProcessId(), (ULONG64)(ULONG_PTR)view, 0, got,
+                                   ARRAYSIZE(got)) == DLLGUARD_MAP_FAIL);
+        UnmapViewOfFile(view);
+    }
+    if (map)
+        CloseHandle(map);
+    if (h != INVALID_HANDLE_VALUE)
+        CloseHandle(h);
+    DeleteFileW(f);
 }
 
 static void test_missing_file_fails(void)
@@ -245,6 +296,8 @@ int main(void)
     test_mapped_path_follows_rename();
     test_mapped_path_dead_process_gone();
     test_mapped_path_bad_base_fail();
+    test_mapped_path_size_mismatch_fail();
+    test_mapped_path_data_view_fail();
     test_missing_file_fails();
     test_temp_is_writable();
     test_system32_not_writable();

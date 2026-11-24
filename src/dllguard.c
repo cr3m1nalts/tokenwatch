@@ -68,7 +68,7 @@ static decision alert(DWORD pid, const rule *r, const wchar_t *action, const wch
 }
 
 decision dllguard_check(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64 base,
-                        wchar_t *hash_out, wchar_t *path_out)
+                        ULONG64 size, wchar_t *hash_out, wchar_t *path_out)
 {
     decision none = { SEV_NONE, NULL, NULL, NULL, NULL };
     wchar_t signer[DLLGUARD_SIGNER_CCH] = L"", exe_signer[DLLGUARD_SIGNER_CCH] = L"";
@@ -84,14 +84,18 @@ decision dllguard_check(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG
        and the event path is checked, so that rename race stays open only then; revisit in
        the security pass. */
     if (base)
-        map = g_os.mapped_path ? g_os.mapped_path(pid, base, path_out, MAX_PATH)
+        map = g_os.mapped_path ? g_os.mapped_path(pid, base, size, path_out, MAX_PATH)
                                : DLLGUARD_MAP_FAIL;
     if (map != DLLGUARD_MAP_OK && !paths_copy(path_out, MAX_PATH, dll ? dll : L""))
         path_out[0] = L'\0';
-    /* Alive but unreadable (access denied, renamed past MAX_PATH): the event path proves
-       nothing about the mapped file. */
-    if (map != DLLGUARD_MAP_OK && map != DLLGUARD_MAP_GONE)
+    /* Alive but unreadable (access denied, renamed past MAX_PATH, image already freed or
+       replaced): the event path proves nothing about the mapped file, unless only admins
+       can write it (then it is outside the threat model whatever is mapped). */
+    if (map != DLLGUARD_MAP_OK && map != DLLGUARD_MAP_GONE) {
+        if (path_out[0] && g_os.writable && g_os.writable(path_out, &writable) && !writable)
+            return none;
         return alert(pid, r, DLLGUARD_UNVERIFIED, path_out, NULL);
+    }
 
     /* Fail closed: a DLL that cannot be checked (deleted after load, locked) alerts. */
     if (!path_out[0] || !g_os.writable || !g_os.writable(path_out, &writable))
@@ -121,7 +125,7 @@ decision dllguard_check(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG
 typedef struct {
     BOOL is_exit;
     DWORD pid;
-    ULONG64 base;
+    ULONG64 base, size;
     wchar_t exe[MAX_PATH];
     wchar_t dll[MAX_PATH];
 } job;
@@ -164,7 +168,7 @@ static DWORD WINAPI worker(LPVOID arg)
         if (j.is_exit) {
             dllguard_forget(j.pid);
         } else {
-            decision d = dllguard_check(j.pid, j.exe, j.dll, j.base, hash, path);
+            decision d = dllguard_check(j.pid, j.exe, j.dll, j.base, j.size, hash, path);
             if (d.sev != SEV_NONE && g_cb)
                 g_cb(&d, j.pid, j.exe);
         }
@@ -249,12 +253,13 @@ static BOOL post(const job *j, BOOL wait)
 }
 
 static BOOL post_load(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64 base,
-                      BOOL wait)
+                      ULONG64 size, BOOL wait)
 {
     job j;
     j.is_exit = FALSE;
     j.pid = pid;
     j.base = base;
+    j.size = size;
     if (!exe || !paths_copy(j.exe, MAX_PATH, exe))
         j.exe[0] = L'\0';
     /* Too long: an empty path makes the check alert as unverified, never pass. */
@@ -263,14 +268,16 @@ static BOOL post_load(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64
     return post(&j, wait);
 }
 
-BOOL dllguard_post_load(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64 base)
+BOOL dllguard_post_load(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64 base,
+                        ULONG64 size)
 {
-    return post_load(pid, exe, dll, base, FALSE);
+    return post_load(pid, exe, dll, base, size, FALSE);
 }
 
-BOOL dllguard_post_load_wait(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64 base)
+BOOL dllguard_post_load_wait(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64 base,
+                             ULONG64 size)
 {
-    return post_load(pid, exe, dll, base, TRUE);
+    return post_load(pid, exe, dll, base, size, TRUE);
 }
 
 void dllguard_post_exit(DWORD pid)
@@ -278,7 +285,7 @@ void dllguard_post_exit(DWORD pid)
     job j;
     j.is_exit = TRUE;
     j.pid = pid;
-    j.base = 0;
+    j.base = j.size = 0;
     j.exe[0] = j.dll[0] = L'\0';
     /* A lost exit leaves stale suppression for a reused pid: counted like a lost load. */
     post(&j, FALSE);

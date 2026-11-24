@@ -59,6 +59,7 @@ static int n_writable, n_signer, n_sha256, n_mapped;
 static BOOL fail_writable, fail_signer, fail_sha256;
 static const wchar_t *g_mapped;   /* NULL: mapped_path returns g_map_result */
 static int g_map_result;
+static ULONG64 g_last_size;       /* size the last mapped_path call got */
 static const wchar_t *g_new_hash; /* not NULL: every file now hashes to this */
 static BOOL g_seq_hash;           /* every call hashes differently */
 
@@ -106,11 +107,12 @@ static BOOL fake_sha256(const wchar_t *path, wchar_t *hex, size_t cch)
     return TRUE;
 }
 
-static int fake_mapped(DWORD pid, ULONG64 base, wchar_t *path, size_t cch)
+static int fake_mapped(DWORD pid, ULONG64 base, ULONG64 size, wchar_t *path, size_t cch)
 {
     (void)pid;
     (void)base;
     n_mapped++;
+    g_last_size = size;
     if (!g_mapped)
         return g_map_result;
     wcscpy_s(path, cch, g_mapped);
@@ -137,13 +139,14 @@ static void setup(void)
     fail_writable = fail_signer = fail_sha256 = FALSE;
     g_mapped = NULL;
     g_map_result = DLLGUARD_MAP_GONE;
+    g_last_size = 0;
     g_new_hash = NULL;
     g_seq_hash = FALSE;
 }
 
 static decision check(DWORD pid, const wchar_t *exe, const wchar_t *dll)
 {
-    return dllguard_check(pid, exe, dll, 0x10000, g_hash, g_path);
+    return dllguard_check(pid, exe, dll, 0x10000, 0x2000, g_hash, g_path);
 }
 
 static int calls(void)
@@ -219,10 +222,11 @@ static void test_uses_mapped_path(void)
     CHECK(n_mapped == 1);
     CHECK(d.path == g_path && wcscmp(d.path, DLL_RENAMED) == 0);
     CHECK(d.sha256 && wcscmp(d.sha256, H2) == 0);
+    CHECK(g_last_size == 0x2000);
 
     /* Unknown base: nothing to look up, the event path is checked. */
     n_mapped = 0;
-    d = dllguard_check(2, EXE, DLL_A, 0, g_hash, g_path);
+    d = dllguard_check(2, EXE, DLL_A, 0, 0, g_hash, g_path);
     CHECK(n_mapped == 0);
     CHECK(d.sev == SEV_NONE);
 }
@@ -234,11 +238,39 @@ static void test_mapped_fail_alerts(void)
     setup();
     CHECK(rules_allow_dll(L"app", H1) == ERROR_SUCCESS);
     g_map_result = DLLGUARD_MAP_FAIL;
+    fail_writable = TRUE; /* event path's ACL unreadable too */
     d = check(1, EXE, DLL_A);
     CHECK(d.sev == SEV_YUKSEK);
     CHECK(d.action != NULL && wcscmp(d.action, DLLGUARD_UNVERIFIED) == 0);
     CHECK(d.sha256 == NULL);
-    CHECK(n_writable == 0 && n_signer == 0 && n_sha256 == 0);
+    CHECK(n_signer == 0 && n_sha256 == 0);
+
+    /* No event path: nothing to fall back on. */
+    d = check(2, EXE, L"");
+    CHECK(d.sev == SEV_YUKSEK && wcscmp(d.action, DLLGUARD_UNVERIFIED) == 0);
+}
+
+/* Mapping already gone (image freed before the worker looked): a file only admins can
+   write is outside the threat model, wherever it is mapped. */
+static void test_mapped_fail_admin_only_is_silent(void)
+{
+    setup();
+    g_map_result = DLLGUARD_MAP_FAIL;
+    CHECK(check(1, EXE, DLL_ADMIN).sev == SEV_NONE);
+    CHECK(n_writable == 1 && n_signer == 0 && n_sha256 == 0);
+}
+
+static void test_mapped_fail_writable_alerts(void)
+{
+    decision d;
+    setup();
+    CHECK(rules_allow_dll(L"app", H1) == ERROR_SUCCESS);
+    g_map_result = DLLGUARD_MAP_FAIL;
+    d = check(1, EXE, DLL_A);
+    CHECK(d.sev == SEV_YUKSEK);
+    CHECK(d.action != NULL && wcscmp(d.action, DLLGUARD_UNVERIFIED) == 0);
+    CHECK(d.sha256 == NULL);
+    CHECK(n_writable == 1 && n_signer == 0 && n_sha256 == 0);
 }
 
 static void test_mapped_gone_uses_event_path(void)
@@ -412,10 +444,11 @@ static void start_queue(void)
 static void test_queue_alerts_via_callback(void)
 {
     start_queue();
-    CHECK(dllguard_post_load(7, EXE, DLL_A, 0x10000));
-    CHECK(dllguard_post_load(7, EXE, DLL_B, 0x20000));
+    CHECK(dllguard_post_load(7, EXE, DLL_A, 0x10000, 0x3000));
+    CHECK(dllguard_post_load(7, EXE, DLL_B, 0x20000, 0x5000));
     dllguard_flush();
     CHECK(g_alerts == 2 && g_alerts_high == 2);
+    CHECK(g_last_size == 0x5000); /* the size rides the queue */
     dllguard_stop();
     dllguard_stop(); /* safe twice */
 }
@@ -423,9 +456,9 @@ static void test_queue_alerts_via_callback(void)
 static void test_exit_clears_suppression_in_order(void)
 {
     start_queue();
-    CHECK(dllguard_post_load(7, EXE, DLL_A, 0x10000));
+    CHECK(dllguard_post_load(7, EXE, DLL_A, 0x10000, 0));
     dllguard_post_exit(7);
-    CHECK(dllguard_post_load(7, EXE, DLL_A, 0x10000));
+    CHECK(dllguard_post_load(7, EXE, DLL_A, 0x10000, 0));
     dllguard_flush();
     CHECK(g_alerts == 2);
     dllguard_stop();
@@ -438,8 +471,8 @@ static void test_queue_full_counts(void)
     g_seq_hash = TRUE;
     g_alerts = g_alerts_high = 0;
     for (i = 0; i < DLLGUARD_QUEUE_MAX; i++)
-        CHECK(dllguard_post_load(7, EXE, DLL_A, 0x10000));
-    CHECK(!dllguard_post_load(7, EXE, DLL_A, 0x10000));
+        CHECK(dllguard_post_load(7, EXE, DLL_A, 0x10000, 0));
+    CHECK(!dllguard_post_load(7, EXE, DLL_A, 0x10000, 0));
     CHECK(dllguard_dropped() == 1);
     CHECK(dllguard_start(on_alert));
     dllguard_flush();
@@ -452,7 +485,7 @@ static volatile LONG g_wait_result;
 static DWORD WINAPI wait_poster(LPVOID arg)
 {
     (void)arg;
-    g_wait_result = dllguard_post_load_wait(8, EXE, DLL_B, 0x30000);
+    g_wait_result = dllguard_post_load_wait(8, EXE, DLL_B, 0x30000, 0);
     return 0;
 }
 
@@ -474,11 +507,11 @@ static HANDLE block_waiting_post(void)
     g_wait_result = -1;
     g_gate = CreateEventW(NULL, TRUE, FALSE, NULL);
     CHECK(dllguard_start(on_alert));
-    CHECK(dllguard_post_load(7, EXE, DLL_A, 0x10000));
+    CHECK(dllguard_post_load(7, EXE, DLL_A, 0x10000, 0));
     while (g_alerts == 0)
         Sleep(1);
     for (i = 0; i < DLLGUARD_QUEUE_MAX; i++)
-        CHECK(dllguard_post_load(7, EXE, DLL_A, 0x10000));
+        CHECK(dllguard_post_load(7, EXE, DLL_A, 0x10000, 0));
     t = CreateThread(NULL, 0, wait_poster, NULL, 0, NULL);
     CHECK(t != NULL);
     CHECK(WaitForSingleObject(t, 200) == WAIT_TIMEOUT);
@@ -521,7 +554,7 @@ static void test_post_wait_returns_false_on_stop(void)
     release_gate();
     WaitForSingleObject(s, INFINITE);
     CloseHandle(s);
-    CHECK(!dllguard_post_load_wait(8, EXE, DLL_B, 0x30000)); /* stopped: no new waits */
+    CHECK(!dllguard_post_load_wait(8, EXE, DLL_B, 0x30000, 0)); /* stopped: no new waits */
     CHECK(g_alerts_pid8 == 0);
     /* Process what stop left queued so the queue is empty again. */
     CHECK(dllguard_start(on_alert));
@@ -540,6 +573,8 @@ int main(void)
     test_signer_match_needs_signed_exe();
     test_uses_mapped_path();
     test_mapped_fail_alerts();
+    test_mapped_fail_admin_only_is_silent();
+    test_mapped_fail_writable_alerts();
     test_mapped_gone_uses_event_path();
     test_empty_path_never_suppressed();
     test_unsigned_alerts();

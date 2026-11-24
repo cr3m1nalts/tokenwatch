@@ -30,21 +30,22 @@ typedef struct {
                    wchar_t *signer, size_t cch);
     /* FALSE: cannot read. hex: 64 lowercase hex chars + NUL. */
     BOOL (*sha256)(const wchar_t *path, wchar_t *hex, size_t cch);
-    /* DOS path of the file really mapped at base in pid (follows renames). Returns
-       DLLGUARD_MAP_OK; DLLGUARD_MAP_GONE (process exited: the event path is used then);
+    /* DOS path of the file really mapped at base in pid (follows renames). size: image
+       size from the event (0 = unknown); an image of another size at base is not the
+       one loaded. Returns DLLGUARD_MAP_OK; DLLGUARD_MAP_GONE (process exited: the event path is used then);
        DLLGUARD_MAP_FAIL (process alive but mapping unreadable: the load alerts as
        unverified). NULL field with a known base counts as DLLGUARD_MAP_FAIL. */
-    int (*mapped_path)(DWORD pid, ULONG64 base, wchar_t *path, size_t cch);
+    int (*mapped_path)(DWORD pid, ULONG64 base, ULONG64 size, wchar_t *path, size_t cch);
 } dllguard_os;
 
 void dllguard_set_os(const dllguard_os *os);   /* copied; NULL fields = cannot tell */
 void dllguard_reset(void);                      /* clears suppression state (tests) */
 
 /* One image load. exe: process exe (DOS path); dll: path from the event; base: image
-   base (0 = unknown). hash_out: RULE_SHA256_CCH buffer the returned decision's sha256
+   base (0 = unknown); size: image size (0 = unknown). hash_out: RULE_SHA256_CCH buffer the returned decision's sha256
    points into; path_out: MAX_PATH buffer the decision's path points into. */
 decision dllguard_check(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64 base,
-                        wchar_t *hash_out, wchar_t *path_out);
+                        ULONG64 size, wchar_t *hash_out, wchar_t *path_out);
 
 void dllguard_forget(DWORD pid);                /* process exited: drop its suppression */
 
@@ -53,10 +54,12 @@ typedef void (*dllguard_alert_fn)(const decision *d, DWORD pid, const wchar_t *e
 BOOL dllguard_start(dllguard_alert_fn cb);  /* worker thread; FALSE on failure */
 void dllguard_stop(void);                    /* drains nothing more, joins; safe twice */
 /* Any thread; copies. FALSE when the queue is full (counted, see dllguard_dropped). */
-BOOL dllguard_post_load(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64 base);
+BOOL dllguard_post_load(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64 base,
+                        ULONG64 size);
 /* Not for the ETW callback: blocks while the queue is full. FALSE once dllguard_stop has
    begun (until the next start). */
-BOOL dllguard_post_load_wait(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64 base);
+BOOL dllguard_post_load_wait(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64 base,
+                             ULONG64 size);
 void dllguard_post_exit(DWORD pid);          /* queued behind earlier loads of pid */
 void dllguard_flush(void);                   /* waits until the queue is empty and processed */
 LONG dllguard_dropped(void);

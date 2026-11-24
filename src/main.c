@@ -67,7 +67,7 @@ static void check_start(DWORD pid, const wchar_t *exe, PEVENT_RECORD rec)
    pid filter here; the ACL, signature and hash checks run on the DLL worker. */
 static void on_image_load(PEVENT_RECORD rec)
 {
-    ULONG64 pid = 0, base = 0;
+    ULONG64 pid = 0, base = 0, size = 0;
     const wchar_t *exe;
     wchar_t nt[MAX_PATH * 2], dos[MAX_PATH * 2];
 
@@ -78,11 +78,13 @@ static void on_image_load(PEVENT_RECORD rec)
         return;
     if (!etw_get_fixed(rec, L"ImageBase", &base))
         base = 0;
+    if (!etw_get_fixed(rec, L"ImageSize", &size))
+        size = 0;
     /* Unreadable name: an empty path still gets checked (mapped file or unverified). */
     if (!etw_get_wstr(rec, L"ImageName", nt, ARRAYSIZE(nt)) ||
         !paths_nt_to_dos(nt, dos, ARRAYSIZE(dos)))
         dos[0] = L'\0';
-    dllguard_post_load((DWORD)pid, exe, dos, base);
+    dllguard_post_load((DWORD)pid, exe, dos, base, size);
 }
 
 static void on_process_event(PEVENT_RECORD rec)
@@ -363,7 +365,8 @@ static DWORD WINAPI scan_running(LPVOID arg)
         me.dwSize = sizeof(me);
         for (m = Module32FirstW(mods, &me); m && !stopped; m = Module32NextW(mods, &me))
             stopped = !dllguard_post_load_wait(pe.th32ProcessID, exe, me.szExePath,
-                                               (ULONG64)(ULONG_PTR)me.modBaseAddr);
+                                               (ULONG64)(ULONG_PTR)me.modBaseAddr,
+                                               me.modBaseSize);
         CloseHandle(mods);
     }
     CloseHandle(procs);

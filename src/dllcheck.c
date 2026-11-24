@@ -412,7 +412,33 @@ BOOL dllcheck_sha256(const wchar_t *path, wchar_t *hex, size_t cch)
     return inspect(path, &e) && paths_copy(hex, cch, e.hex);
 }
 
-int dllcheck_mapped_path(DWORD pid, ULONG64 base, wchar_t *path, size_t cch)
+#define PAGE_ROUND(n) (((ULONG64)(n) + 0xFFF) & ~(ULONG64)0xFFF)
+
+/* TRUE if an image view starts at base (not free, not a plain data view, not the middle of
+   something else) and, when size is known, its SizeOfImage matches the event's.
+   SizeOfImage sits at the same offset in PE32 and PE32+, so the 32-bit header reads both.
+   The view's committed regions cannot be summed instead: they run a page past SizeOfImage
+   on current builds. */
+static BOOL image_at(HANDLE h, ULONG64 base, ULONG64 size)
+{
+    MEMORY_BASIC_INFORMATION mbi;
+    IMAGE_DOS_HEADER dos;
+    IMAGE_NT_HEADERS32 nt;
+    if (VirtualQueryEx(h, (LPCVOID)(ULONG_PTR)base, &mbi, sizeof(mbi)) != sizeof(mbi) ||
+        mbi.Type != MEM_IMAGE || (ULONG64)(ULONG_PTR)mbi.AllocationBase != base)
+        return FALSE;
+    if (!size)
+        return TRUE;
+    if (!ReadProcessMemory(h, (LPCVOID)(ULONG_PTR)base, &dos, sizeof(dos), NULL) ||
+        dos.e_magic != IMAGE_DOS_SIGNATURE || dos.e_lfanew <= 0 ||
+        !ReadProcessMemory(h, (LPCVOID)(ULONG_PTR)(base + (ULONG64)dos.e_lfanew), &nt,
+                           sizeof(nt), NULL) ||
+        nt.Signature != IMAGE_NT_SIGNATURE)
+        return FALSE;
+    return PAGE_ROUND(nt.OptionalHeader.SizeOfImage) == PAGE_ROUND(size);
+}
+
+int dllcheck_mapped_path(DWORD pid, ULONG64 base, ULONG64 size, wchar_t *path, size_t cch)
 {
     wchar_t nt[1024];
     HANDLE h;
@@ -421,10 +447,17 @@ int dllcheck_mapped_path(DWORD pid, ULONG64 base, wchar_t *path, size_t cch)
 
     /* Only a process that has really exited is GONE: for a live one the event path may
        already name a different file (rename after load). */
-    h = OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, pid);
+    h = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, pid);
     if (!h)
         return GetLastError() == ERROR_INVALID_PARAMETER ? DLLGUARD_MAP_GONE : DLLGUARD_MAP_FAIL;
-    n = GetMappedFileNameW(h, (LPVOID)(ULONG_PTR)base, nt, ARRAYSIZE(nt));
+    /* A DLL can unload itself and map another file at its base: only an image starting at
+       base, of the size the event reported, is the one loaded.
+       shortcut: TimeDateStamp/ImageCheckSum from the event are not compared yet, and
+       SizeOfImage comes from the in-process header (writable by code already running
+       there), so a same-size image remapped there passes; add in the security sweep. */
+    n = image_at(h, base, size)
+            ? GetMappedFileNameW(h, (LPVOID)(ULONG_PTR)base, nt, ARRAYSIZE(nt))
+            : 0;
     if (n && n < ARRAYSIZE(nt) - 1) {
         if (paths_nt_to_dos(nt, path, cch))
             r = DLLGUARD_MAP_OK;

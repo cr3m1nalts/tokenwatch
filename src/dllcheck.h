@@ -14,7 +14,7 @@ BOOL dllcheck_writable(const wchar_t *path, BOOL *out);
 BOOL dllcheck_signer(const wchar_t *path, BOOL *is_signed, BOOL *microsoft, wchar_t *signer,
                      size_t cch);
 BOOL dllcheck_sha256(const wchar_t *path, wchar_t *hex, size_t cch);
-int dllcheck_mapped_path(DWORD pid, ULONG64 base, wchar_t *path, size_t cch);
+int dllcheck_mapped_path(DWORD pid, ULONG64 base, ULONG64 size, wchar_t *path, size_t cch);
 
 const dllguard_os *dllcheck_os(void);
 
