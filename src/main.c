@@ -308,18 +308,33 @@ static BOOL enable_debug_privilege(void)
     return ok;
 }
 
-/* M7.5: DLLs already loaded before the session started. Main thread, so no proc_lookup
-   (ETW thread only); loads ETW also reports are deduplicated by the suppression table. */
-static void scan_running(void)
+/* Fails with ERROR_BAD_LENGTH while the process is loading modules: try again. */
+static HANDLE snapshot_modules(DWORD pid)
+{
+    HANDLE h;
+    int tries = 0;
+    while ((h = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid)) ==
+               INVALID_HANDLE_VALUE &&
+           GetLastError() == ERROR_BAD_LENGTH && ++tries < 5)
+        Sleep(20);
+    return h;
+}
+
+/* M7.5: DLLs already loaded before the session started. Own thread, so no proc_lookup
+   (ETW thread only); loads ETW also reports are deduplicated by the suppression table.
+   Waits for queue space instead of dropping; ends once dllguard_stop has begun. */
+static DWORD WINAPI scan_running(LPVOID arg)
 {
     HANDLE procs = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     PROCESSENTRY32W pe;
-    BOOL more;
+    BOOL more, stopped = FALSE;
 
+    (void)arg;
     if (procs == INVALID_HANDLE_VALUE)
-        return;
+        return 0;
     pe.dwSize = sizeof(pe);
-    for (more = Process32FirstW(procs, &pe); more; more = Process32NextW(procs, &pe)) {
+    for (more = Process32FirstW(procs, &pe); more && !stopped;
+         more = Process32NextW(procs, &pe)) {
         wchar_t exe[MAX_PATH];
         DWORD n = MAX_PATH;
         HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
@@ -334,21 +349,32 @@ static void scan_running(void)
         CloseHandle(h);
         if (n == 0 || !rules_owner(exe))
             continue;
-        mods = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pe.th32ProcessID);
-        if (mods == INVALID_HANDLE_VALUE)
+        mods = snapshot_modules(pe.th32ProcessID);
+        if (mods == INVALID_HANDLE_VALUE) {
+            DWORD err = GetLastError();
+            wchar_t shown[MAX_PATH];
+            if (err != ERROR_ACCESS_DENIED) {
+                paths_display(shown, ARRAYSIZE(shown), exe);
+                fwprintf(stderr, L"uyarı: %lu (%ls) modülleri okunamadı (%lu); DLL'leri denetlenmedi\n",
+                         pe.th32ProcessID, shown, err);
+            }
             continue;
+        }
         me.dwSize = sizeof(me);
-        for (m = Module32FirstW(mods, &me); m; m = Module32NextW(mods, &me))
-            dllguard_post_load(pe.th32ProcessID, exe, me.szExePath,
-                               (ULONG64)(ULONG_PTR)me.modBaseAddr);
+        for (m = Module32FirstW(mods, &me); m && !stopped; m = Module32NextW(mods, &me))
+            stopped = !dllguard_post_load_wait(pe.th32ProcessID, exe, me.szExePath,
+                                               (ULONG64)(ULONG_PTR)me.modBaseAddr);
         CloseHandle(mods);
     }
     CloseHandle(procs);
+    return 0;
 }
 
 static int run(void)
 {
     DWORD rc;
+    HANDLE scan = NULL;
+    BOOL dll_ok;
 
     /* Check first, so a non-elevated run creates nothing under %ProgramData%. */
     if (!is_elevated()) {
@@ -382,7 +408,8 @@ static int run(void)
                  GetLastError());
 
     dllguard_set_os(dllcheck_os());
-    if (!dllguard_start(alert_emit))
+    dll_ok = dllguard_start(alert_emit);
+    if (!dll_ok)
         fwprintf(stderr, L"uyarı: DLL denetimi başlatılamadı (%lu); DLL yüklemeleri denetlenmeyecek\n",
                  GetLastError());
 
@@ -402,13 +429,23 @@ static int run(void)
         st.audit_ok = etw_audit_enabled();
         ui_set_status(&st);
     }
-    scan_running();
+    /* Own thread: main_loop keeps draining alerts while the scan fills the queue. Not
+       without a worker: nothing would free space and stop could not wake the scan. */
+    if (dll_ok)
+        scan = CreateThread(NULL, 0, scan_running, NULL, 0, NULL);
+    if (dll_ok && !scan)
+        fwprintf(stderr, L"uyarı: açılış DLL taraması başlatılamadı (%lu)\n", GetLastError());
     wprintf(L"izleniyor (çıkmak için Ctrl+C)\n");
     fflush(stdout);
 
     main_loop();
     etw_stop();
+    /* Stop wakes a scan waiting for queue space; it then ends at its next post. */
     dllguard_stop();
+    if (scan) {
+        WaitForSingleObject(scan, INFINITE);
+        CloseHandle(scan);
+    }
     alert_drain();
     ui_shutdown();
     alert_shutdown();

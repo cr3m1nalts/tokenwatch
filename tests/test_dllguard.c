@@ -388,14 +388,18 @@ static void test_excluded_exe(void)
     CHECK(check(1, EXE, DLL_A).sev == SEV_YUKSEK);
 }
 
-static volatile LONG g_alerts, g_alerts_high;
+static volatile LONG g_alerts, g_alerts_high, g_alerts_pid8;
+static HANDLE g_gate; /* not NULL: the callback holds the worker until it is set */
 
 static void on_alert(const decision *d, DWORD pid, const wchar_t *exe)
 {
-    (void)pid;
     InterlockedIncrement(&g_alerts);
     if (d->sev == SEV_YUKSEK && exe && wcscmp(exe, EXE) == 0)
         InterlockedIncrement(&g_alerts_high);
+    if (pid == 8)
+        InterlockedIncrement(&g_alerts_pid8);
+    if (g_gate)
+        WaitForSingleObject(g_gate, INFINITE);
 }
 
 static void start_queue(void)
@@ -443,6 +447,88 @@ static void test_queue_full_counts(void)
     CHECK(g_alerts == DLLGUARD_QUEUE_MAX && g_alerts_high == DLLGUARD_QUEUE_MAX);
 }
 
+static volatile LONG g_wait_result;
+
+static DWORD WINAPI wait_poster(LPVOID arg)
+{
+    (void)arg;
+    g_wait_result = dllguard_post_load_wait(8, EXE, DLL_B, 0x30000);
+    return 0;
+}
+
+static DWORD WINAPI stopper(LPVOID arg)
+{
+    (void)arg;
+    dllguard_stop();
+    return 0;
+}
+
+/* Worker held inside a callback and the queue full: the waiting post must block. */
+static HANDLE block_waiting_post(void)
+{
+    HANDLE t;
+    int i;
+    setup();
+    g_seq_hash = TRUE;
+    g_alerts = g_alerts_high = g_alerts_pid8 = 0;
+    g_wait_result = -1;
+    g_gate = CreateEventW(NULL, TRUE, FALSE, NULL);
+    CHECK(dllguard_start(on_alert));
+    CHECK(dllguard_post_load(7, EXE, DLL_A, 0x10000));
+    while (g_alerts == 0)
+        Sleep(1);
+    for (i = 0; i < DLLGUARD_QUEUE_MAX; i++)
+        CHECK(dllguard_post_load(7, EXE, DLL_A, 0x10000));
+    t = CreateThread(NULL, 0, wait_poster, NULL, 0, NULL);
+    CHECK(t != NULL);
+    CHECK(WaitForSingleObject(t, 200) == WAIT_TIMEOUT);
+    CHECK(g_wait_result == -1);
+    return t;
+}
+
+static void release_gate(void)
+{
+    SetEvent(g_gate);
+    CloseHandle(g_gate);
+    g_gate = NULL;
+}
+
+static void test_post_wait_blocks_until_space(void)
+{
+    LONG dropped = dllguard_dropped();
+    HANDLE t = block_waiting_post();
+    SetEvent(g_gate);
+    CHECK(WaitForSingleObject(t, 10000) == WAIT_OBJECT_0);
+    CloseHandle(t);
+    dllguard_flush();
+    CHECK(g_wait_result == TRUE);
+    CHECK(g_alerts_pid8 == 1);
+    CHECK(g_alerts == DLLGUARD_QUEUE_MAX + 2);
+    CHECK(dllguard_dropped() == dropped);
+    dllguard_stop();
+    release_gate();
+}
+
+static void test_post_wait_returns_false_on_stop(void)
+{
+    HANDLE t = block_waiting_post(), s;
+    s = CreateThread(NULL, 0, stopper, NULL, 0, NULL);
+    CHECK(s != NULL);
+    /* Woken by stop while the worker is still held: stop must not wait for space. */
+    CHECK(WaitForSingleObject(t, 10000) == WAIT_OBJECT_0);
+    CloseHandle(t);
+    CHECK(g_wait_result == FALSE);
+    release_gate();
+    WaitForSingleObject(s, INFINITE);
+    CloseHandle(s);
+    CHECK(!dllguard_post_load_wait(8, EXE, DLL_B, 0x30000)); /* stopped: no new waits */
+    CHECK(g_alerts_pid8 == 0);
+    /* Process what stop left queued so the queue is empty again. */
+    CHECK(dllguard_start(on_alert));
+    dllguard_flush();
+    dllguard_stop();
+}
+
 int main(void)
 {
     test_not_protected();
@@ -470,6 +556,8 @@ int main(void)
     test_queue_alerts_via_callback();
     test_exit_clears_suppression_in_order();
     test_queue_full_counts();
+    test_post_wait_blocks_until_space();
+    test_post_wait_returns_false_on_stop();
     DeleteFileW(g_ini);
 
     if (g_failed) {

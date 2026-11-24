@@ -132,7 +132,8 @@ static SRWLOCK g_qlock = SRWLOCK_INIT;
 static job g_queue[DLLGUARD_QUEUE_MAX];
 static int g_head, g_count;
 static LONG g_dropped;
-static BOOL g_quit;
+static BOOL g_quit; /* set by stop, cleared by start; ends post_load_wait */
+static CONDITION_VARIABLE g_space = CONDITION_VARIABLE_INIT; /* a slot freed, or stop */
 static HANDLE g_work, g_idle, g_thread; /* guarded by g_qlock; NULL when stopped */
 static dllguard_alert_fn g_cb;
 
@@ -158,6 +159,7 @@ static DWORD WINAPI worker(LPVOID arg)
         g_head = (g_head + 1) % DLLGUARD_QUEUE_MAX;
         g_count--;
         ReleaseSRWLockExclusive(&g_qlock);
+        WakeConditionVariable(&g_space);
 
         if (j.is_exit) {
             dllguard_forget(j.pid);
@@ -175,12 +177,12 @@ BOOL dllguard_start(dllguard_alert_fn cb)
     if (g_thread)
         return TRUE;
     g_cb = cb;
-    g_quit = FALSE;
     work = CreateEventW(NULL, FALSE, FALSE, NULL);
     idle = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (!work || !idle)
         goto fail;
     AcquireSRWLockExclusive(&g_qlock);
+    g_quit = FALSE;
     g_work = work;
     g_idle = idle;
     ReleaseSRWLockExclusive(&g_qlock);
@@ -209,6 +211,7 @@ void dllguard_stop(void)
     g_quit = TRUE;
     SetEvent(g_work);
     ReleaseSRWLockExclusive(&g_qlock);
+    WakeAllConditionVariable(&g_space);
     WaitForSingleObject(g_thread, INFINITE);
     CloseHandle(g_thread);
     g_thread = NULL;
@@ -222,11 +225,15 @@ void dllguard_stop(void)
     CloseHandle(idle);
 }
 
-static BOOL post(const job *j)
+static BOOL post(const job *j, BOOL wait)
 {
     BOOL ok = FALSE;
     AcquireSRWLockExclusive(&g_qlock);
-    if (g_count < DLLGUARD_QUEUE_MAX) {
+    while (wait && !g_quit && g_count == DLLGUARD_QUEUE_MAX)
+        SleepConditionVariableSRW(&g_space, &g_qlock, INFINITE, 0);
+    if (wait && g_quit) {
+        /* Stopping: nothing will free a slot, so the waiter gives up uncounted. */
+    } else if (g_count < DLLGUARD_QUEUE_MAX) {
         g_queue[(g_head + g_count) % DLLGUARD_QUEUE_MAX] = *j;
         g_count++;
         if (g_idle)
@@ -241,7 +248,8 @@ static BOOL post(const job *j)
     return ok;
 }
 
-BOOL dllguard_post_load(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64 base)
+static BOOL post_load(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64 base,
+                      BOOL wait)
 {
     job j;
     j.is_exit = FALSE;
@@ -252,7 +260,17 @@ BOOL dllguard_post_load(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG
     /* Too long: an empty path makes the check alert as unverified, never pass. */
     if (!dll || !paths_copy(j.dll, MAX_PATH, dll))
         j.dll[0] = L'\0';
-    return post(&j);
+    return post(&j, wait);
+}
+
+BOOL dllguard_post_load(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64 base)
+{
+    return post_load(pid, exe, dll, base, FALSE);
+}
+
+BOOL dllguard_post_load_wait(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64 base)
+{
+    return post_load(pid, exe, dll, base, TRUE);
 }
 
 void dllguard_post_exit(DWORD pid)
@@ -263,7 +281,7 @@ void dllguard_post_exit(DWORD pid)
     j.base = 0;
     j.exe[0] = j.dll[0] = L'\0';
     /* A lost exit leaves stale suppression for a reused pid: counted like a lost load. */
-    post(&j);
+    post(&j, FALSE);
 }
 
 void dllguard_flush(void)

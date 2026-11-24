@@ -54,6 +54,9 @@ BOOL dllguard_start(dllguard_alert_fn cb);  /* worker thread; FALSE on failure *
 void dllguard_stop(void);                    /* drains nothing more, joins; safe twice */
 /* Any thread; copies. FALSE when the queue is full (counted, see dllguard_dropped). */
 BOOL dllguard_post_load(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64 base);
+/* Not for the ETW callback: blocks while the queue is full. FALSE once dllguard_stop has
+   begun (until the next start). */
+BOOL dllguard_post_load_wait(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64 base);
 void dllguard_post_exit(DWORD pid);          /* queued behind earlier loads of pid */
 void dllguard_flush(void);                   /* waits until the queue is empty and processed */
 LONG dllguard_dropped(void);
