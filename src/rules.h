@@ -7,6 +7,7 @@
 
 #define RULE_MAX_ALLOW 8
 #define RULE_MAX_LEAVES 16
+#define RULE_MAX_EXCLUDE 4
 
 /* Response steps shown after a high severity alert (window detail pane and console). */
 typedef struct {
@@ -21,6 +22,8 @@ typedef struct {
     const wchar_t *const *leaves;         /* NULL-terminated; NULL = every file */
     wchar_t allow[RULE_MAX_ALLOW][MAX_PATH]; /* expanded allowed exe directory prefixes */
     int allow_count;
+    wchar_t exclude[RULE_MAX_EXCLUDE][MAX_PATH]; /* exes under these never belong to the rule */
+    int exclude_count;
     BOOL is_decoy;
     BOOL disabled;                        /* rules.ini [rule-off]; skipped by matching */
     /* Storage for rules defined in rules.ini. */

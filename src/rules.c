@@ -46,6 +46,7 @@ typedef struct {
     const wchar_t *prefix;
     const wchar_t *const *leaves;
     const wchar_t *allow[RULE_MAX_ALLOW];
+    const wchar_t *exclude[RULE_MAX_EXCLUDE];
 } rule_template;
 
 static const rule_template DEFAULT_RULES[] = {
@@ -65,7 +66,9 @@ static const rule_template DEFAULT_RULES[] = {
       { L"%APPDATA%\\Telegram Desktop" } },
     { L"steam", &GUIDE_STEAM, L"%ProgramFiles(x86)%\\Steam\\config", STEAM_LEAVES,
       /* steamservice.exe lives in Common Files (seen duplicating steam.exe handles, M7 run). */
-      { L"%ProgramFiles(x86)%\\Steam", L"%ProgramFiles(x86)%\\Common Files\\Steam" } },
+      { L"%ProgramFiles(x86)%\\Steam", L"%ProgramFiles(x86)%\\Common Files\\Steam" },
+      /* Games under steamapps are not Steam itself: their exes get no free pass. */
+      { L"%ProgramFiles(x86)%\\Steam\\steamapps" } },
 };
 
 /* Global allow list: (directory, exe names). Directories are admin-writable only. */
@@ -197,21 +200,29 @@ static BOOL expand_absolute(const wchar_t *tmpl, wchar_t *out, const wchar_t *se
     return TRUE;
 }
 
-static void add_allow_list(rule *r, const wchar_t *section, const wchar_t *path)
+/* Reads the ';' list key of a rules.ini section into dst (expanded, absolute). */
+static void add_path_list(wchar_t (*dst)[MAX_PATH], int *count, int max, const wchar_t *key,
+                          const wchar_t *section, const wchar_t *path)
 {
     wchar_t buf[2048];
     wchar_t *parts[RULE_MAX_ALLOW];
     int i, n;
-    GetPrivateProfileStringW(section, L"allow", L"", buf, ARRAYSIZE(buf), path);
-    n = split_list(buf, parts, RULE_MAX_ALLOW);
+    GetPrivateProfileStringW(section, key, L"", buf, ARRAYSIZE(buf), path);
+    n = split_list(buf, parts, max);
     for (i = 0; i < n; i++) {
-        if (r->allow_count >= RULE_MAX_ALLOW) {
-            fwprintf(stderr, L"rules.ini [%ls]: en fazla %d izin\n", section, RULE_MAX_ALLOW);
+        if (*count >= max) {
+            fwprintf(stderr, L"rules.ini [%ls]: en fazla %d %ls\n", section, max, key);
             return;
         }
-        if (expand_absolute(parts[i], r->allow[r->allow_count], section))
-            r->allow_count++;
+        if (expand_absolute(parts[i], dst[*count], section))
+            (*count)++;
     }
+}
+
+static void add_allow_list(rule *r, const wchar_t *section, const wchar_t *path)
+{
+    add_path_list(r->allow, &r->allow_count, RULE_MAX_ALLOW, L"allow", section, path);
+    add_path_list(r->exclude, &r->exclude_count, RULE_MAX_EXCLUDE, L"exclude", section, path);
 }
 
 static rule *find_rule(const wchar_t *name)
@@ -404,6 +415,9 @@ void rules_init(void)
         for (j = 0; j < RULE_MAX_ALLOW && t->allow[j]; j++)
             if (expand(t->allow[j], r->allow[r->allow_count]))
                 r->allow_count++;
+        for (j = 0; j < RULE_MAX_EXCLUDE && t->exclude[j]; j++)
+            if (expand(t->exclude[j], r->exclude[r->exclude_count]))
+                r->exclude_count++;
         g_rule_count++;
     }
     {
@@ -465,6 +479,15 @@ const rule *rules_match_shadow(const wchar_t *rest)
     return found;
 }
 
+static BOOL excluded(const rule *r, const wchar_t *exe)
+{
+    int i;
+    for (i = 0; i < r->exclude_count; i++)
+        if (paths_under_dir(exe, r->exclude[i]))
+            return TRUE;
+    return FALSE;
+}
+
 /* Caller holds g_lock. */
 static const rule *owner_locked(const wchar_t *exe)
 {
@@ -472,7 +495,7 @@ static const rule *owner_locked(const wchar_t *exe)
     if (!exe)
         return NULL;
     for (i = 0; i < g_rule_count; i++)
-        if (!g_rules[i].disabled)
+        if (!g_rules[i].disabled && !excluded(&g_rules[i], exe))
             for (j = 0; j < g_rules[i].allow_count; j++)
                 if (paths_match(exe, g_rules[i].allow[j], NULL))
                     return &g_rules[i];
@@ -530,6 +553,8 @@ static int allowed_locked(const rule *r, DWORD pid, const wchar_t *exe)
     if (globally_allowed(pid, exe))
         return ALLOWED;
     if (!exe)
+        return DENIED;
+    if (excluded(r, exe))
         return DENIED;
     for (i = 0; i < r->allow_count; i++)
         if (paths_under_dir(exe, r->allow[i]))

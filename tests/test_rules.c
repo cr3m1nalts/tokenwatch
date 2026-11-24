@@ -424,8 +424,55 @@ static void test_utf16_file_edits_reach_disk(void)
     DeleteFileW(g_ini);
 }
 
+/* Rule "oyun" over the temp dir (prefix must exist); extra is appended to the ini. */
+static void load_oyun(const wchar_t *rule_extra, const wchar_t *tail)
+{
+    wchar_t dir[MAX_PATH], text[1024];
+    GetTempPathW(MAX_PATH, dir);
+    dir[wcslen(dir) - 1] = L'\0';
+    setup(FALSE);
+    swprintf_s(text, ARRAYSIZE(text), L"[rule oyun]\nprefix=%ls\nallow=C:\\PF\\Steam\n%ls%ls",
+               dir, rule_extra, tail);
+    write_ini(text);
+    rules_load_ini(g_ini);
+}
+
+static void check_excluded(void)
+{
+    const rule *r = find(L"oyun");
+    CHECK(r != NULL);
+    CHECK(rules_owner(L"C:\\PF\\Steam\\steam.exe") != NULL);
+    CHECK(rules_owner(L"C:\\PF\\Steam\\steamapps\\common\\G\\g.exe") == NULL);
+    CHECK(r && rules_allowed(r, 10, L"C:\\PF\\Steam\\steamapps\\common\\G\\g.exe") == FALSE);
+    CHECK(r && rules_allowed(r, 10, L"C:\\PF\\Steam\\steam.exe") == TRUE);
+}
+
+static void test_exclude_from_ini(void)
+{
+    load_oyun(L"exclude=C:\\PF\\Steam\\steamapps\n", L"");
+    check_excluded();
+    DeleteFileW(g_ini);
+}
+
+static void test_exclude_in_allow_section(void)
+{
+    load_oyun(L"", L"[allow oyun]\nexclude=C:\\PF\\Steam\\steamapps\n");
+    check_excluded();
+    DeleteFileW(g_ini);
+}
+
+static void test_exclude_prefix_not_substring(void)
+{
+    load_oyun(L"exclude=C:\\PF\\Steam\\steamapps\n", L"");
+    CHECK(rules_owner(L"C:\\PF\\Steam\\steamappsX\\a.exe") != NULL);
+    DeleteFileW(g_ini);
+}
+
 int main(void)
 {
+    test_exclude_from_ini();
+    test_exclude_in_allow_section();
+    test_exclude_prefix_not_substring();
     test_utf16_file_edits_reach_disk();
     test_unallow_unloaded_rule();
     test_unallow_duplicates();
