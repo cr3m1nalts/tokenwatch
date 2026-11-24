@@ -14,6 +14,10 @@
 #define DLLGUARD_SIGNER_CCH 256
 #define DLLGUARD_SUPPRESS_MAX 512
 
+#define DLLGUARD_MAP_OK 0
+#define DLLGUARD_MAP_GONE 1   /* process has exited: event path is used */
+#define DLLGUARD_MAP_FAIL 2   /* process alive but mapping unreadable */
+
 typedef struct {
     /* FALSE: cannot tell (file gone, access denied). *out: file or an ancestor folder is
        writable by a non-admin. */
@@ -24,9 +28,11 @@ typedef struct {
                    wchar_t *signer, size_t cch);
     /* FALSE: cannot read. hex: 64 lowercase hex chars + NUL. */
     BOOL (*sha256)(const wchar_t *path, wchar_t *hex, size_t cch);
-    /* DOS path of the file really mapped at base in pid (follows renames).
-       FALSE: process gone or mapping gone; the event path is used then. */
-    BOOL (*mapped_path)(DWORD pid, ULONG64 base, wchar_t *path, size_t cch);
+    /* DOS path of the file really mapped at base in pid (follows renames). Returns
+       DLLGUARD_MAP_OK; DLLGUARD_MAP_GONE (process exited: the event path is used then);
+       DLLGUARD_MAP_FAIL (process alive but mapping unreadable: the load alerts as
+       unverified). NULL field with a known base counts as DLLGUARD_MAP_FAIL. */
+    int (*mapped_path)(DWORD pid, ULONG64 base, wchar_t *path, size_t cch);
 } dllguard_os;
 
 void dllguard_set_os(const dllguard_os *os);   /* copied; NULL fields = cannot tell */

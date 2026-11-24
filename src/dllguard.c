@@ -56,7 +56,8 @@ static decision alert(DWORD pid, const rule *r, const wchar_t *action, const wch
                       const wchar_t *hash)
 {
     decision d = { SEV_NONE, NULL, NULL, NULL, NULL };
-    if (suppressed(pid, hash != NULL, hash ? hash : path))
+    /* No path: every such load would share one key and hide the next DLL. */
+    if ((hash || path[0]) && suppressed(pid, hash != NULL, hash ? hash : path))
         return d;
     d.sev = SEV_YUKSEK;
     d.action = action;
@@ -72,18 +73,25 @@ decision dllguard_check(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG
     decision none = { SEV_NONE, NULL, NULL, NULL, NULL };
     wchar_t signer[DLLGUARD_SIGNER_CCH] = L"", exe_signer[DLLGUARD_SIGNER_CCH] = L"";
     BOOL writable, is_signed = FALSE, microsoft = FALSE, exe_signed = FALSE, exe_ms;
+    int map = DLLGUARD_MAP_GONE; /* base unknown: only the event path exists */
     const rule *r = rules_owner(exe);
 
     if (!r || (dll && paths_equal(dll, exe)))
         return none;
     /* The loaded file can be renamed away and an approved one put at its path: check the
        file really mapped in the process.
-       shortcut: if the process exits before the worker gets here the mapping is gone and
-       the event path is checked, so that rename race stays open only then; revisit in the
-       security pass. */
-    if (!(base && g_os.mapped_path && g_os.mapped_path(pid, base, path_out, MAX_PATH)) &&
-        !paths_copy(path_out, MAX_PATH, dll ? dll : L""))
+       shortcut: if the process has exited before the worker gets here the mapping is gone
+       and the event path is checked, so that rename race stays open only then; revisit in
+       the security pass. */
+    if (base)
+        map = g_os.mapped_path ? g_os.mapped_path(pid, base, path_out, MAX_PATH)
+                               : DLLGUARD_MAP_FAIL;
+    if (map != DLLGUARD_MAP_OK && !paths_copy(path_out, MAX_PATH, dll ? dll : L""))
         path_out[0] = L'\0';
+    /* Alive but unreadable (access denied, renamed past MAX_PATH): the event path proves
+       nothing about the mapped file. */
+    if (map != DLLGUARD_MAP_OK && map != DLLGUARD_MAP_GONE)
+        return alert(pid, r, DLLGUARD_UNVERIFIED, path_out, NULL);
 
     /* Fail closed: a DLL that cannot be checked (deleted after load, locked) alerts. */
     if (!path_out[0] || !g_os.writable || !g_os.writable(path_out, &writable))

@@ -57,7 +57,8 @@ static const fake_file FILES[] = {
 
 static int n_writable, n_signer, n_sha256, n_mapped;
 static BOOL fail_writable, fail_signer, fail_sha256;
-static const wchar_t *g_mapped;   /* NULL: mapped_path fails */
+static const wchar_t *g_mapped;   /* NULL: mapped_path returns g_map_result */
+static int g_map_result;
 static const wchar_t *g_new_hash; /* not NULL: every file now hashes to this */
 
 static const fake_file *find(const wchar_t *path)
@@ -102,15 +103,15 @@ static BOOL fake_sha256(const wchar_t *path, wchar_t *hex, size_t cch)
     return TRUE;
 }
 
-static BOOL fake_mapped(DWORD pid, ULONG64 base, wchar_t *path, size_t cch)
+static int fake_mapped(DWORD pid, ULONG64 base, wchar_t *path, size_t cch)
 {
     (void)pid;
     (void)base;
     n_mapped++;
     if (!g_mapped)
-        return FALSE;
+        return g_map_result;
     wcscpy_s(path, cch, g_mapped);
-    return TRUE;
+    return DLLGUARD_MAP_OK;
 }
 
 static const dllguard_os FAKE = { fake_writable, fake_signer, fake_sha256, fake_mapped };
@@ -132,6 +133,7 @@ static void setup(void)
     n_writable = n_signer = n_sha256 = n_mapped = 0;
     fail_writable = fail_signer = fail_sha256 = FALSE;
     g_mapped = NULL;
+    g_map_result = DLLGUARD_MAP_GONE;
     g_new_hash = NULL;
 }
 
@@ -219,6 +221,52 @@ static void test_uses_mapped_path(void)
     d = dllguard_check(2, EXE, DLL_A, 0, g_hash, g_path);
     CHECK(n_mapped == 0);
     CHECK(d.sev == SEV_NONE);
+}
+
+/* Alive but unreadable: an approved file at the event path proves nothing. */
+static void test_mapped_fail_alerts(void)
+{
+    decision d;
+    setup();
+    CHECK(rules_allow_dll(L"app", H1) == ERROR_SUCCESS);
+    g_map_result = DLLGUARD_MAP_FAIL;
+    d = check(1, EXE, DLL_A);
+    CHECK(d.sev == SEV_YUKSEK);
+    CHECK(d.action != NULL && wcscmp(d.action, DLLGUARD_UNVERIFIED) == 0);
+    CHECK(d.sha256 == NULL);
+    CHECK(n_writable == 0 && n_signer == 0 && n_sha256 == 0);
+}
+
+static void test_mapped_gone_uses_event_path(void)
+{
+    decision d;
+    setup();
+    g_map_result = DLLGUARD_MAP_GONE;
+    d = check(1, EXE, DLL_B);
+    CHECK(n_mapped == 1);
+    CHECK(d.sev == SEV_YUKSEK);
+    CHECK(d.path != NULL && wcscmp(d.path, DLL_B) == 0);
+    CHECK(d.sha256 != NULL && wcscmp(d.sha256, H2) == 0);
+}
+
+/* Paths too long for path_out: no key to suppress by, so each load alerts. */
+static void test_empty_path_never_suppressed(void)
+{
+    wchar_t a[400], b[400];
+    decision d;
+    setup();
+    wcscpy_s(a, ARRAYSIZE(a), L"C:\\App\\");
+    wcscpy_s(b, ARRAYSIZE(b), L"C:\\App\\");
+    while (wcslen(a) < 320) {
+        wcscat_s(a, ARRAYSIZE(a), L"a");
+        wcscat_s(b, ARRAYSIZE(b), L"b");
+    }
+    d = check(1, EXE, a);
+    CHECK(d.sev == SEV_YUKSEK);
+    CHECK(d.action != NULL && wcscmp(d.action, DLLGUARD_UNVERIFIED) == 0);
+    CHECK(d.path != NULL && d.path[0] == L'\0');
+    CHECK(check(1, EXE, b).sev == SEV_YUKSEK);
+    CHECK(check(1, EXE, a).sev == SEV_YUKSEK);
 }
 
 static void test_unsigned_alerts(void)
@@ -346,6 +394,9 @@ int main(void)
     test_foreign_signer();
     test_signer_match_needs_signed_exe();
     test_uses_mapped_path();
+    test_mapped_fail_alerts();
+    test_mapped_gone_uses_event_path();
+    test_empty_path_never_suppressed();
     test_unsigned_alerts();
     test_hash_approval_is_content();
     test_unverifiable_writable();
