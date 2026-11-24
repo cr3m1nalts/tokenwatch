@@ -260,6 +260,14 @@ static void update_alert_detail(void)
     EnableWindow(GetDlgItem(d, IDC_ALERT_OPEN), sel && a.exe[0]);
     EnableWindow(GetDlgItem(d, IDC_ALERT_READ), sel);
     EnableWindow(GetDlgItem(d, IDC_ALERT_ALLOW), sel && !allow_blocked(&a));
+    {
+        const wchar_t *want = sel && is_dll_alert(&a) ? L"Bu DLL'e izin ver…" : L"Bu programa izin ver…";
+        wchar_t cur[64];
+        if (!GetDlgItemTextW(d, IDC_ALERT_ALLOW, cur, ARRAYSIZE(cur)) || wcscmp(cur, want) != 0) {
+            SetDlgItemTextW(d, IDC_ALERT_ALLOW, want);
+            layout_alerts(d); /* the button width follows its text */
+        }
+    }
 }
 
 /* Rebuilds the list from the unread alerts; keeps the selection on keep (if still unread). */
@@ -335,6 +343,7 @@ static INT_PTR CALLBACK confirm_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         paths_display(exe_d, ARRAYSIZE(exe_d), c->exe);
         SetDlgItemTextW(dlg, IDC_CONFIRM_EXE, exe_d);
         if (c->sha256) {
+            SetDlgItemTextW(dlg, IDC_CONFIRM_LABEL, L"İzin verilecek DLL:");
             if (paths_format(t, ARRAYSIZE(t),
                              L"İmza: %ls\nSHA-256: %ls\n\nBu DLL yalnızca bu içerikle %ls için "
                              L"sessize alınır. Dosya değişirse yine uyarı gelir.\n\nBu dosyayı "
