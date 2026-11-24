@@ -215,6 +215,23 @@ static void test_kernel32_microsoft(void)
     CHECK(wcsstr(s, L"Microsoft") != NULL);
 }
 
+/* Edge chains to "Microsoft Root Certificate Authority 2011", an application root that the
+   default MICROSOFT_ROOT policy rejects. No file chaining to the 2020 Identity Verification
+   root (Trusted Signing) was found on the dev machine, so the "still rejected" side has no
+   test: the code passes only the application-root flag. */
+static void test_microsoft_application_root(void)
+{
+    wchar_t s[DLLGUARD_SIGNER_CCH];
+    BOOL sg = FALSE, ms = FALSE;
+    const wchar_t *f = L"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
+    if (GetFileAttributesW(f) == INVALID_FILE_ATTRIBUTES) {
+        printf("test_dllcheck: Edge not installed, application root test skipped\n");
+        return;
+    }
+    CHECK(dllcheck_signer(f, &sg, &ms, s, ARRAYSIZE(s)));
+    CHECK(sg && ms);
+}
+
 /* notepad.exe carries no embedded signature (see test_proc.c): catalog only. */
 static void test_notepad_catalog(void)
 {
@@ -302,6 +319,7 @@ int main(void)
     test_temp_is_writable();
     test_system32_not_writable();
     test_kernel32_microsoft();
+    test_microsoft_application_root();
     test_notepad_catalog();
     test_temp_unsigned();
     test_owner_counts_as_writable();

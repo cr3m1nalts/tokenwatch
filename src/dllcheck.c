@@ -233,6 +233,16 @@ static BOOL trust(WINTRUST_DATA *wd, file_entry *e)
                        CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_MICROSOFT_ROOT,
                                                         sg->pChainContext, &para, &status) &&
                        status.dwError == 0;
+        if (!e->microsoft && sg && sg->pChainContext) {
+            /* Microsoft Root 2011 (Edge, Store apps) is an "application root", off by default.
+               Only that flag: the 2020 Identity Verification root stays rejected. */
+            para.dwFlags = MICROSOFT_ROOT_CERT_CHAIN_POLICY_CHECK_APPLICATION_ROOT_FLAG;
+            ZeroMemory(&status, sizeof(status));
+            status.cbSize = sizeof(status);
+            e->microsoft = CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_MICROSOFT_ROOT,
+                                                            sg->pChainContext, &para, &status) &&
+                           status.dwError == 0;
+        }
     }
     wd->dwStateAction = WTD_STATEACTION_CLOSE;
     WinVerifyTrust((HWND)INVALID_HANDLE_VALUE, &action, wd);
