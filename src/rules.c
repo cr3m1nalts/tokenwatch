@@ -720,6 +720,11 @@ static DWORD list_edit(const wchar_t *section, const wchar_t *key, const wchar_t
         return e;
     if (!WritePrivateProfileStringW(section, key, n ? joined : NULL, g_ini))
         return GetLastError();
+    if (!n) { /* drop the section too once nothing (no key, no comment) is left in it */
+        wchar_t rest[4];
+        if (GetPrivateProfileSectionW(section, rest, ARRAYSIZE(rest), g_ini) == 0)
+            WritePrivateProfileStringW(section, NULL, NULL, g_ini);
+    }
     if (changed)
         *changed = TRUE;
     return ERROR_SUCCESS;

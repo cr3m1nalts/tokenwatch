@@ -363,8 +363,70 @@ static void test_long_list_not_truncated(void)
     DeleteFileW(g_ini);
 }
 
+/* Whole file as text (UTF-16LE with BOM, as the live test and the window write it). */
+static void read_ini_raw(wchar_t *out, size_t cch)
+{
+    FILE *f;
+    size_t n = 0;
+    out[0] = 0;
+    if (_wfopen_s(&f, g_ini, L"rb") || !f)
+        return;
+    n = fread(out, sizeof(wchar_t), cch - 1, f);
+    fclose(f);
+    out[n] = 0;
+}
+
+static void write_ini_utf16(const wchar_t *text)
+{
+    FILE *f;
+    CHECK(_wfopen_s(&f, g_ini, L"wb") == 0 && f);
+    if (f) {
+        fputwc(0xFEFF, f);
+        fwrite(text, sizeof(wchar_t), wcslen(text), f);
+        fclose(f);
+    }
+}
+
+/* Live test steps 13-15: a UTF-16 file with a %VAR% allow; Kaldır and the switch must reach
+   the file on disk, not only the profile API's view of it. */
+static void test_utf16_file_edits_reach_disk(void)
+{
+    rules_user_allow ua[8];
+    wchar_t raw[1024];
+
+    setup(FALSE);
+    _wputenv_s(L"TW_T7_DIR", L"C:\\Tools");
+    write_ini_utf16(L"[allow edge]\r\nallow=%TW_T7_DIR%\\x.exe\r\n");
+    reload(FALSE);
+    CHECK(rules_user_allows(ua, 8) == 1);
+    CHECK(rules_unallow(L"edge", ua[0].path) == ERROR_SUCCESS);
+    read_ini_raw(raw, ARRAYSIZE(raw));
+    CHECK(wcsstr(raw, L"x.exe") == NULL);
+
+    CHECK(rules_set_enabled(L"edge", FALSE) == ERROR_SUCCESS);
+    read_ini_raw(raw, ARRAYSIZE(raw));
+    CHECK(wcsstr(raw, L"[allow edge]") == NULL); /* no empty section left behind */
+    CHECK(wcsstr(raw, L"names=edge") != NULL);
+    CHECK(rules_match(EDGE_COOKIES) == NULL);
+
+    CHECK(rules_set_enabled(L"edge", TRUE) == ERROR_SUCCESS);
+    read_ini_raw(raw, ARRAYSIZE(raw));
+    CHECK(wcsstr(raw, L"[rule-off]") == NULL);
+    CHECK(rules_match(EDGE_COOKIES) != NULL);
+
+    /* A section that still holds something else stays. */
+    write_ini_utf16(L"[global]\r\nraw_disk=1\r\nallow=C:\\Tools\\a.exe\r\n");
+    reload(FALSE);
+    CHECK(rules_unallow(NULL, L"C:\\Tools\\a.exe") == ERROR_SUCCESS);
+    CHECK(rules_raw_disk_enabled());
+    read_ini_raw(raw, ARRAYSIZE(raw));
+    CHECK(wcsstr(raw, L"[global]") != NULL && wcsstr(raw, L"raw_disk=1") != NULL);
+    DeleteFileW(g_ini);
+}
+
 int main(void)
 {
+    test_utf16_file_edits_reach_disk();
     test_unallow_unloaded_rule();
     test_unallow_duplicates();
     test_long_list_not_truncated();
