@@ -22,7 +22,8 @@ void dllcheck_release(HANDLE file);
 
 /* Internal, exposed for the tests. Time (and USN_REASON_* bits) of the first record at or
    after usn that h's volume journal jd still holds. When usn is not purged that record
-   must be usn itself and belong to file id; when purged, the oldest kept record decides.
+   must be usn itself and belong to file id; when purged (or 0: unchanged since the journal
+   began), the oldest kept record decides.
    The unprivileged read may skip records of files the caller cannot open, so a later one
    only ever makes the time later. */
 BOOL dllcheck_usn_time(HANDLE h, const USN_JOURNAL_DATA_V0 *jd, USN usn, const FILE_ID_128 *id,

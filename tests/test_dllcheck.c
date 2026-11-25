@@ -567,6 +567,81 @@ static void test_hold_system_dll(void)
         dllcheck_release(file);
 }
 
+/* measure-E: a folder untouched since the journal was created has USN 0. That proves it
+   older than the journal's first record, so a load after the oldest kept record passes.
+   Needs such a folder: System32\Speech on the dev machine. */
+static void test_hold_usn_zero_folder(void)
+{
+    wchar_t dir[MAX_PATH], f[MAX_PATH];
+    union {
+        USN_RECORD_COMMON_HEADER head;
+        USN_RECORD_V2 v2;
+        USN_RECORD_V3 v3;
+        BYTE raw[sizeof(USN_RECORD_V3) + MAX_PATH * sizeof(wchar_t)];
+    } r;
+    USN_JOURNAL_DATA_V0 jd;
+    FILE_ID_128 none;
+    LONGLONG ts = 0;
+    DWORD why = 0, n = 0;
+    USN usn = -1;
+    HANDLE h, file = NULL;
+
+    CHECK(paths_format(dir, MAX_PATH, L"%ls\\Speech", g_sys) &&
+          paths_format(f, MAX_PATH, L"%ls\\Common\\sapi.dll", dir));
+    h = CreateFileW(dir, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                    OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (h != INVALID_HANDLE_VALUE) {
+        if (DeviceIoControl(h, FSCTL_READ_FILE_USN_DATA, NULL, 0, &r, sizeof(r), &n, NULL))
+            usn = r.head.MajorVersion == 2 ? r.v2.Usn : r.v3.Usn;
+        /* USN 0 is dated by the oldest kept record, whoever's it is. */
+        ZeroMemory(&none, sizeof(none));
+        CHECK(DeviceIoControl(h, FSCTL_QUERY_USN_JOURNAL, NULL, 0, &jd, sizeof(jd), &n, NULL));
+        CHECK(dllcheck_usn_time(h, &jd, 0, &none, &ts, &why) && ts != 0);
+        CloseHandle(h);
+    }
+    if (usn != 0 || GetFileAttributesW(f) == INVALID_FILE_ATTRIBUTES) {
+        printf("test_dllcheck: no USN-0 folder (System32\\Speech), USN 0 hold test skipped\n");
+        return;
+    }
+    CHECK(dllcheck_hold(GetCurrentProcessId(), 0, 0, f, now_ft(), &file) == DLLGUARD_MAP_OK);
+    if (file)
+        dllcheck_release(file);
+}
+
+/* rereview-D m1: loaded through its 8.3 name, the mapping keeps the short names, while the
+   held file's final name is long. Same file, so it must pass. */
+static void test_hold_short_path_ok(void)
+{
+    wchar_t t[MAX_PATH], dir[MAX_PATH], a[MAX_PATH], s[MAX_PATH], got[MAX_PATH];
+    ULONG64 loaded;
+    HMODULE m = NULL;
+    HANDLE file = NULL;
+    DWORD n;
+
+    CHECK(temp_dir(t) && sub_dir(t, L"long folder name", dir) &&
+          put_dll(dir, L"long dll name.dll", NULL, a));
+    n = GetShortPathNameW(a, s, MAX_PATH);
+    if (!n || n >= MAX_PATH || paths_equal(s, a)) {
+        printf("test_dllcheck: no 8.3 names on the temp volume, short path test skipped\n");
+    } else {
+        Sleep(AFTER_SLACK_MS);
+        m = LoadLibraryExW(s, NULL, 0);
+        loaded = now_ft();
+        CHECK(m != NULL);
+        CHECK(m && dllcheck_mapped_path(GetCurrentProcessId(), (ULONG64)(ULONG_PTR)m,
+                                        image_size(m), got, ARRAYSIZE(got)) == DLLGUARD_MAP_OK);
+        CHECK(!paths_equal(got, a)); /* the short names are kept */
+        CHECK(hold_module(m, got, loaded, &file) == DLLGUARD_MAP_OK);
+        if (file && file != (HANDLE)1)
+            dllcheck_release(file);
+        if (m)
+            FreeLibrary(m);
+    }
+    DeleteFileW(a);
+    RemoveDirectoryW(dir);
+    RemoveDirectoryW(t);
+}
+
 /* Signer and hash read the handle given, not whatever the path names now. */
 static void test_reads_come_from_handle(void)
 {
@@ -922,6 +997,8 @@ int main(void)
     test_hold_nested_ok_blocks_folder_rename();
     test_hold_path_needs_old_file();
     test_hold_system_dll();
+    test_hold_usn_zero_folder();
+    test_hold_short_path_ok();
     test_reads_come_from_handle();
     test_mapped_path_dead_process_gone();
     test_mapped_path_bad_base_fail();

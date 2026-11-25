@@ -317,7 +317,8 @@ static void check_signature(HANDLE h, const wchar_t *path, file_entry *e)
 }
 
 /* The last USN record of an open file or folder: its USN, its own and its parent's id
-   (NTFS's 64-bit ids zero-extended to ReFS's 128). FALSE when the volume keeps no journal. */
+   (NTFS's 64-bit ids zero-extended to ReFS's 128). FALSE when the volume keeps no journal.
+   USN 0: not changed since the journal was created. */
 typedef struct {
     USN usn;
     FILE_ID_128 self, parent;
@@ -353,11 +354,11 @@ static BOOL usn_of(HANDLE h, usn_rec *u)
     } else {
         return FALSE;
     }
-    return u->usn != 0;
+    return TRUE;
 }
 
-/* USN of the file's last change, or 0 when the volume keeps no change journal (the file
-   is then never cached). */
+/* USN of the file's last change, or 0 when the volume keeps no change journal or the file
+   has not changed since it began (the file is then never cached). */
 static USN file_usn(HANDLE h)
 {
     usn_rec u;
@@ -513,6 +514,7 @@ int dllcheck_mapped_path(DWORD pid, ULONG64 base, ULONG64 size, wchar_t *path, s
    older than the load. Two ticks of margin; a file written that close to its load fails
    closed. */
 #define USN_SLACK (32 * 10000LL)
+#define NAME_CCH (MAX_PATH + 8)
 
 BOOL dllcheck_usn_time(HANDLE h, const USN_JOURNAL_DATA_V0 *jd, USN usn, const FILE_ID_128 *id,
                        LONGLONG *ts, DWORD *reason)
@@ -525,7 +527,9 @@ BOOL dllcheck_usn_time(HANDLE h, const USN_JOURNAL_DATA_V0 *jd, USN usn, const F
     const USN_RECORD_V2 *v2 = (const USN_RECORD_V2 *)head;
     const USN_RECORD_V3 *v3 = (const USN_RECORD_V3 *)head;
     READ_USN_JOURNAL_DATA_V1 rd;
-    BOOL exact = usn >= jd->FirstUsn;
+    /* USN 0: unchanged since this journal began (deleting a journal resets every USN to 0),
+       which is no later than its oldest kept record, so that record decides as if purged. */
+    BOOL exact = usn != 0 && usn >= jd->FirstUsn;
     FILE_ID_128 got;
     USN at;
     DWORD n = 0;
@@ -604,7 +608,8 @@ static BOOL chain_unchanged_since(HANDLE h, HANDLE dir, ULONG64 loaded, const wc
         !DeviceIoControl(h, FSCTL_QUERY_USN_JOURNAL, NULL, 0, &jd, sizeof(jd), &n, NULL) ||
         n < sizeof(jd) || !unchanged_since(h, &jd, loaded, path, 0, &u))
         return FALSE;
-    for (level = 1; level <= 64; level++) {
+    /* named() passed, so the path fits NAME_CCH and each level takes at least 2 of it. */
+    for (level = 1; level <= NAME_CCH / 2; level++) {
         if (!unchanged_since(cur, &jd, loaded, path, level, &u))
             break;
         if (memcmp(&u.self, &u.parent, sizeof(u.self)) == 0) { /* the root is its own parent */
@@ -629,14 +634,20 @@ static BOOL chain_unchanged_since(HANDLE h, HANDLE dir, ULONG64 loaded, const wc
 }
 
 /* TRUE if h's own name is path: no junction or symbolic link on the way (the folder walk
-   sees only where it was sent), and the same volume. */
+   sees only where it was sent), and the same volume. A path loaded by its 8.3 names keeps
+   them in the mapping: its long form is the same name (h was opened through path, and the
+   walk still dates every folder on h's real chain). */
 static BOOL named(HANDLE h, const wchar_t *path)
 {
-    wchar_t got[MAX_PATH + 8];
+    wchar_t got[NAME_CCH], full[NAME_CCH];
     DWORD n = GetFinalPathNameByHandleW(h, got, ARRAYSIZE(got),
                                         FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
-    return n > 4 && n < ARRAYSIZE(got) && wcsncmp(got, L"\\\\?\\", 4) == 0 &&
-           paths_equal(got + 4, path);
+    if (n <= 4 || n >= ARRAYSIZE(got) || wcsncmp(got, L"\\\\?\\", 4) != 0)
+        return FALSE;
+    if (paths_equal(got + 4, path))
+        return TRUE;
+    n = GetLongPathNameW(path, full, ARRAYSIZE(full));
+    return n && n < ARRAYSIZE(full) && paths_equal(got + 4, full);
 }
 
 typedef NTSTATUS(NTAPI *create_file_fn)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES,
