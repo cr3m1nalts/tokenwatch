@@ -8,7 +8,9 @@
 #include <mscat.h>
 #include <psapi.h>
 #include <softpub.h>
+#include <stdio.h>
 #include <wchar.h>
+#include <winternl.h>
 
 #include "paths.h"
 #include "trustroot.h"
@@ -314,9 +316,20 @@ static void check_signature(HANDLE h, const wchar_t *path, file_entry *e)
     CryptCATAdminReleaseContext(admin, 0);
 }
 
-/* USN of the file's last change, or 0 when the volume keeps no change journal (the file
-   is then never cached). */
-static USN file_usn(HANDLE h)
+/* The last USN record of an open file or folder: its USN, its own and its parent's id
+   (NTFS's 64-bit ids zero-extended to ReFS's 128). FALSE when the volume keeps no journal. */
+typedef struct {
+    USN usn;
+    FILE_ID_128 self, parent;
+} usn_rec;
+
+static void id64(FILE_ID_128 *id, DWORDLONG v)
+{
+    ZeroMemory(id, sizeof(*id));
+    memcpy(id->Identifier, &v, sizeof(v));
+}
+
+static BOOL usn_of(HANDLE h, usn_rec *u)
 {
     union {
         USN_RECORD_COMMON_HEADER head;
@@ -328,12 +341,27 @@ static USN file_usn(HANDLE h)
 
     if (!DeviceIoControl(h, FSCTL_READ_FILE_USN_DATA, NULL, 0, &rec, sizeof(rec), &n, NULL) ||
         n < sizeof(rec.head))
-        return 0;
-    if (rec.head.MajorVersion == 2 && n >= sizeof(rec.v2))
-        return rec.v2.Usn;
-    if (rec.head.MajorVersion == 3 && n >= sizeof(rec.v3))
-        return rec.v3.Usn;
-    return 0;
+        return FALSE;
+    if (rec.head.MajorVersion == 2 && n >= sizeof(rec.v2)) {
+        u->usn = rec.v2.Usn;
+        id64(&u->self, rec.v2.FileReferenceNumber);
+        id64(&u->parent, rec.v2.ParentFileReferenceNumber);
+    } else if (rec.head.MajorVersion == 3 && n >= sizeof(rec.v3)) {
+        u->usn = rec.v3.Usn;
+        u->self = rec.v3.FileReferenceNumber;
+        u->parent = rec.v3.ParentFileReferenceNumber;
+    } else {
+        return FALSE;
+    }
+    return u->usn != 0;
+}
+
+/* USN of the file's last change, or 0 when the volume keeps no change journal (the file
+   is then never cached). */
+static USN file_usn(HANDLE h)
+{
+    usn_rec u;
+    return usn_of(h, &u) ? u.usn : 0;
 }
 
 static int file_find(const file_entry *k)
@@ -486,88 +514,222 @@ int dllcheck_mapped_path(DWORD pid, ULONG64 base, ULONG64 size, wchar_t *path, s
    closed. */
 #define USN_SLACK (32 * 10000LL)
 
-/* Time of the first USN record at or after usn that h's volume journal still holds; exact:
-   that record must be usn itself. The unprivileged read needs no admin and no volume handle
-   but may skip records of files the caller cannot open, so a later one only ever makes
-   the time later. */
-static BOOL usn_time(HANDLE h, USN usn, DWORDLONG journal, BOOL exact, LONGLONG *ts)
+BOOL dllcheck_usn_time(HANDLE h, const USN_JOURNAL_DATA_V0 *jd, USN usn, const FILE_ID_128 *id,
+                       LONGLONG *ts, DWORD *reason)
 {
     union {
         USN next;
-        BYTE raw[sizeof(USN) + sizeof(USN_RECORD_V2) + MAX_PATH * sizeof(wchar_t)];
+        BYTE raw[sizeof(USN) + sizeof(USN_RECORD_V3) + MAX_PATH * sizeof(wchar_t)];
     } buf;
-    const USN_RECORD_V2 *r = (const USN_RECORD_V2 *)(buf.raw + sizeof(USN));
-    READ_USN_JOURNAL_DATA_V0 rd;
+    const USN_RECORD_COMMON_HEADER *head = (const USN_RECORD_COMMON_HEADER *)(buf.raw + sizeof(USN));
+    const USN_RECORD_V2 *v2 = (const USN_RECORD_V2 *)head;
+    const USN_RECORD_V3 *v3 = (const USN_RECORD_V3 *)head;
+    READ_USN_JOURNAL_DATA_V1 rd;
+    BOOL exact = usn >= jd->FirstUsn;
+    FILE_ID_128 got;
+    USN at;
     DWORD n = 0;
 
     ZeroMemory(&rd, sizeof(rd));
-    rd.StartUsn = usn;
-    rd.ReasonMask = 0xFFFFFFFF;
-    rd.UsnJournalID = journal;
-    if (!DeviceIoControl(h, FSCTL_READ_UNPRIVILEGED_USN_JOURNAL, &rd, sizeof(rd), &buf,
-                         sizeof(buf), &n, NULL) ||
-        n < sizeof(USN) + sizeof(*r) || r->MajorVersion != 2 ||
-        (exact ? r->Usn != usn : r->Usn < usn))
-        return FALSE;
-    *ts = r->TimeStamp.QuadPart;
-    return TRUE;
-}
-
-/* TRUE only if the kernel-written journal proves h's file has not changed since loaded:
-   any write, rename, new or removed link or attribute change after the load writes a
-   newer record, and the user cannot back-date one (unlike the file times). No journal,
-   no USN, unknown load time: cannot tell. */
-static BOOL unchanged_since(HANDLE h, ULONG64 loaded)
-{
-    USN_JOURNAL_DATA_V0 jd;
-    USN usn = file_usn(h);
-    LONGLONG ts;
-    DWORD n = 0;
-
-    if (!usn || !loaded ||
-        !DeviceIoControl(h, FSCTL_QUERY_USN_JOURNAL, NULL, 0, &jd, sizeof(jd), &n, NULL) ||
-        n < sizeof(jd))
-        return FALSE;
     /* Record purged: it is older than the oldest kept one, so that one decides. Not simply
        TRUE: a user can churn the journal to purge a fresh record. */
-    if (!usn_time(h, usn < jd.FirstUsn ? jd.FirstUsn : usn, jd.UsnJournalID, usn >= jd.FirstUsn,
-                  &ts))
+    rd.StartUsn = exact ? usn : jd->FirstUsn;
+    rd.ReasonMask = 0xFFFFFFFF;
+    rd.UsnJournalID = jd->UsnJournalID;
+    rd.MinMajorVersion = 2; /* ReFS writes only V3 (128-bit ids) */
+    rd.MaxMajorVersion = 3;
+    if (!DeviceIoControl(h, FSCTL_READ_UNPRIVILEGED_USN_JOURNAL, &rd, sizeof(rd), &buf,
+                         sizeof(buf), &n, NULL) ||
+        n < sizeof(USN) + sizeof(*head))
         return FALSE;
-    return ts + USN_SLACK < (LONGLONG)loaded;
+    if (head->MajorVersion == 2 && n >= sizeof(USN) + sizeof(*v2)) {
+        at = v2->Usn;
+        id64(&got, v2->FileReferenceNumber);
+        *ts = v2->TimeStamp.QuadPart;
+        *reason = v2->Reason;
+    } else if (head->MajorVersion == 3 && n >= sizeof(USN) + sizeof(*v3)) {
+        at = v3->Usn;
+        got = v3->FileReferenceNumber;
+        *ts = v3->TimeStamp.QuadPart;
+        *reason = v3->Reason;
+    } else {
+        return FALSE;
+    }
+    return exact ? at == usn && memcmp(&got, id, sizeof(got)) == 0 : at >= jd->FirstUsn;
+}
+
+/* TRUE only if the kernel-written journal proves h has not changed since loaded: any
+   write, rename, move, new or removed link or attribute change after the load writes a
+   newer record, and the user cannot back-date one (unlike the file times). No journal,
+   no USN, unknown load time: cannot tell. level (0 the file, 1 its folder, 2 the one
+   above, ...) is for the log line only. */
+static BOOL unchanged_since(HANDLE h, const USN_JOURNAL_DATA_V0 *jd, ULONG64 loaded,
+                            const wchar_t *path, int level, usn_rec *u)
+{
+    LONGLONG ts = 0;
+    DWORD reason = 0;
+
+    if (!usn_of(h, u)) {
+        fwprintf(stderr, L"uyarı: DLL doğrulanamadı: %ls (seviye %d: USN kaydı yok)\n", path,
+                 level);
+        return FALSE;
+    }
+    if (dllcheck_usn_time(h, jd, u->usn, &u->self, &ts, &reason) &&
+        ts + USN_SLACK < (LONGLONG)loaded)
+        return TRUE;
+    /* For the live run: which level changed and how (USN_REASON_* bits). */
+    fwprintf(stderr, L"uyarı: DLL doğrulanamadı: %ls (seviye %d, USN nedeni 0x%08lx, "
+             L"yüklemeye göre %lld ms)\n", path, level, reason,
+             ts ? (ts - (LONGLONG)loaded) / 10000 : 0);
+    return FALSE;
+}
+
+/* TRUE if the file h (opened inside dir) and every folder from dir up to the volume root
+   are unchanged since loaded. The mapped name is the name the loaded file had at the load;
+   if no name on the held file's path changed since, the held file was at that name then,
+   so it is the loaded one. Folders have a single parent, so from dir upward each record's
+   parent id is the real one (a file's record may name another link's folder: hence the
+   open relative to dir). The journal is queried once, every level is on its volume. */
+static BOOL chain_unchanged_since(HANDLE h, HANDLE dir, ULONG64 loaded, const wchar_t *path)
+{
+    USN_JOURNAL_DATA_V0 jd;
+    FILE_ID_DESCRIPTOR fid;
+    usn_rec u;
+    HANDLE cur = dir;
+    DWORD n = 0;
+    int level;
+    BOOL ok = FALSE;
+
+    if (!loaded ||
+        !DeviceIoControl(h, FSCTL_QUERY_USN_JOURNAL, NULL, 0, &jd, sizeof(jd), &n, NULL) ||
+        n < sizeof(jd) || !unchanged_since(h, &jd, loaded, path, 0, &u))
+        return FALSE;
+    for (level = 1; level <= 64; level++) {
+        if (!unchanged_since(cur, &jd, loaded, path, level, &u))
+            break;
+        if (memcmp(&u.self, &u.parent, sizeof(u.self)) == 0) { /* the root is its own parent */
+            ok = TRUE;
+            break;
+        }
+        ZeroMemory(&fid, sizeof(fid));
+        fid.dwSize = sizeof(fid);
+        fid.Type = ExtendedFileIdType;
+        fid.ExtendedFileId = u.parent;
+        if (cur != dir)
+            CloseHandle(cur);
+        cur = OpenFileById(dir, &fid, FILE_READ_ATTRIBUTES,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                           FILE_FLAG_BACKUP_SEMANTICS);
+        if (cur == INVALID_HANDLE_VALUE)
+            return FALSE;
+    }
+    if (cur != dir)
+        CloseHandle(cur);
+    return ok;
+}
+
+/* TRUE if h's own name is path: no junction or symbolic link on the way (the folder walk
+   sees only where it was sent), and the same volume. */
+static BOOL named(HANDLE h, const wchar_t *path)
+{
+    wchar_t got[MAX_PATH + 8];
+    DWORD n = GetFinalPathNameByHandleW(h, got, ARRAYSIZE(got),
+                                        FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+    return n > 4 && n < ARRAYSIZE(got) && wcsncmp(got, L"\\\\?\\", 4) == 0 &&
+           paths_equal(got + 4, path);
+}
+
+typedef NTSTATUS(NTAPI *create_file_fn)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES,
+                                        PIO_STATUS_BLOCK, PLARGE_INTEGER, ULONG, ULONG, ULONG,
+                                        ULONG, PVOID, ULONG);
+#define TW_STATUS_SHARING_VIOLATION ((NTSTATUS)0xC0000043L)
+
+/* Opens path's folder without FILE_SHARE_DELETE (it cannot be renamed while open), then
+   path's file relative to that folder handle as CreateFileW(GENERIC_READ, FILE_SHARE_READ)
+   would. NULL on failure; *what then names a sharing violation ("klasör"/"dosya"). */
+static HANDLE open_in_dir(const wchar_t *path, HANDLE *dir, const wchar_t **what)
+{
+    static create_file_fn create;
+    wchar_t parent[MAX_PATH];
+    const wchar_t *leaf = wcsrchr(path, L'\\');
+    UNICODE_STRING name;
+    OBJECT_ATTRIBUTES oa;
+    IO_STATUS_BLOCK io;
+    HANDLE h = NULL;
+    NTSTATUS st;
+    size_t cut;
+
+    *dir = INVALID_HANDLE_VALUE;
+    *what = NULL;
+    if (!create)
+        create = (create_file_fn)(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"),
+                                                        "NtCreateFile");
+    if (!create || !leaf || !leaf[1] || wcslen(leaf + 1) > MAX_PATH)
+        return NULL;
+    cut = (size_t)(leaf - path) + (leaf - path == 2); /* keep the backslash of "C:\" */
+    if (cut >= ARRAYSIZE(parent))
+        return NULL;
+    memcpy(parent, path, cut * sizeof(wchar_t));
+    parent[cut] = 0;
+    *dir = CreateFileW(parent, FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
+                       FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+                       FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (*dir == INVALID_HANDLE_VALUE) {
+        if (GetLastError() == ERROR_SHARING_VIOLATION)
+            *what = L"klasör";
+        return NULL;
+    }
+    name.Buffer = (PWSTR)(leaf + 1);
+    name.Length = name.MaximumLength = (USHORT)(wcslen(leaf + 1) * sizeof(wchar_t));
+    InitializeObjectAttributes(&oa, &name, OBJ_CASE_INSENSITIVE, *dir, NULL);
+    st = create(&h, GENERIC_READ | SYNCHRONIZE, &oa, &io, NULL, 0, FILE_SHARE_READ, FILE_OPEN,
+                FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT | FILE_SEQUENTIAL_ONLY,
+                NULL, 0);
+    if (st >= 0)
+        return h;
+    if (st == TW_STATUS_SHARING_VIOLATION)
+        *what = L"dosya";
+    CloseHandle(*dir);
+    *dir = INVALID_HANDLE_VALUE;
+    return NULL;
 }
 
 /* The mapped DLL can be renamed away and another file put at its path at any time before
    it is opened. Opened without FILE_SHARE_DELETE / FILE_SHARE_WRITE it cannot be renamed,
    deleted or written while held. The name alone does not prove the held file is the
    loaded one (a hard link keeps the loaded file while its name is freed and refilled; a
-   case-sensitive folder holds x.dll and X.dll), so it must also be unchanged since the
-   load. */
+   case-sensitive folder holds x.dll and X.dll; a folder on the path can be swapped), so
+   the file and every folder above it must also be unchanged since the load. The folder
+   handle is closed after the check: while the file is held NTFS already refuses to
+   rename its folder, and what is read later comes from the held file handle. */
 int dllcheck_hold(DWORD pid, ULONG64 base, ULONG64 size, const wchar_t *path, ULONG64 loaded,
                   HANDLE *file)
 {
     wchar_t now[MAX_PATH];
-    HANDLE h;
+    const wchar_t *what = NULL;
+    HANDLE h, dir;
     int i, r = DLLGUARD_MAP_OK;
 
     *file = NULL;
     for (i = 1;; i++) {
-        h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
-                        FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+        h = open_in_dir(path, &dir, &what);
         /* Someone holds it with write or rename rights (an installer, a scanner): wait. */
-        if (h != INVALID_HANDLE_VALUE || GetLastError() != ERROR_SHARING_VIOLATION ||
-            i == HOLD_TRIES)
+        if (h || !what || i == HOLD_TRIES)
             break;
         Sleep(HOLD_WAIT_MS);
     }
+    if (!h && what)
+        fwprintf(stderr, L"uyarı: DLL tutulamadı: %ls (%ls paylaşım ihlali)\n", path, what);
     if (base)
         r = dllcheck_mapped_path(pid, base, size, now, ARRAYSIZE(now));
-    if (h == INVALID_HANDLE_VALUE)
+    if (!h)
         return r == DLLGUARD_MAP_GONE ? r : DLLGUARD_MAP_FAIL;
     /* Exact: both strings come from dllcheck_mapped_path. */
     if (r == DLLGUARD_MAP_OK && base && wcscmp(now, path) != 0)
         r = DLLGUARD_MAP_FAIL;
-    if (r == DLLGUARD_MAP_OK && !unchanged_since(h, loaded))
+    if (r == DLLGUARD_MAP_OK && (!named(h, path) || !chain_unchanged_since(h, dir, loaded, path)))
         r = DLLGUARD_MAP_FAIL;
+    CloseHandle(dir);
     if (r == DLLGUARD_MAP_OK)
         *file = h;
     else

@@ -4,6 +4,7 @@
 
 #include <aclapi.h>
 #include <sddl.h>
+#include <winioctl.h>
 
 #include "../src/dllcheck.h"
 #include "../src/paths.h"
@@ -173,7 +174,7 @@ static void test_hold_blocks_rename(void)
     CHECK(file && dllcheck_signer(a, file, &sg, &ms, s, ARRAYSIZE(s)) && sg && ms);
     CHECK(dllcheck_sha256(a, NULL, h2, ARRAYSIZE(h2)) && wcscmp(h1, h2) == 0);
     if (file)
-        CloseHandle(file);
+        dllcheck_release(file);
     CHECK(MoveFileW(a, b)); /* the held handle was what blocked it */
     if (m)
         FreeLibrary(m);
@@ -317,6 +318,221 @@ static void test_hold_case_rename_fails(void)
     RemoveDirectoryW(dir);
 }
 
+/* dir\name, a copy of version.dll (or a hard link to link_to when given). */
+static BOOL put_dll(const wchar_t *dir, const wchar_t *name, const wchar_t *link_to, wchar_t *out)
+{
+    wchar_t src[MAX_PATH];
+    if (!paths_format(out, MAX_PATH, L"%ls\\%ls", dir, name))
+        return FALSE;
+    if (link_to)
+        return CreateHardLinkW(out, link_to, NULL);
+    return paths_format(src, MAX_PATH, L"%ls\\version.dll", g_sys) && CopyFileW(src, out, TRUE);
+}
+
+static BOOL sub_dir(const wchar_t *root, const wchar_t *name, wchar_t *out)
+{
+    return paths_format(out, MAX_PATH, L"%ls\\%ls", root, name) && CreateDirectoryW(out, NULL);
+}
+
+/* Reviewer repro R1: the loaded file is reached through a hard link app\x.dll; the link is
+   deleted (the mapping keeps the stale name), app is renamed away and a folder holding an
+   older x.dll is renamed to app. Same name, older file, so the file date alone passes.
+   second: the swapped-in file also has a link in an untouched old folder, so a walk that
+   followed the file's own parent record would date that folder instead. */
+static void test_hold_folder_swap_fails(BOOL second)
+{
+    wchar_t t[MAX_PATH], app[MAX_PATH], other[MAX_PATH], keep[MAX_PATH], old[MAX_PATH],
+        gone[MAX_PATH], kept[MAX_PATH], g[MAX_PATH], a[MAX_PATH], extra[MAX_PATH],
+        got[MAX_PATH], left[MAX_PATH];
+    ULONG64 loaded;
+    HMODULE m = NULL;
+    HANDLE file;
+
+    CHECK(temp_dir(t));
+    CHECK(sub_dir(t, L"app", app) && sub_dir(t, L"other", other) && sub_dir(t, L"keep", keep) &&
+          sub_dir(t, L"old", old) && paths_format(gone, MAX_PATH, L"%ls\\gone", t));
+    CHECK(put_dll(other, L"x.dll", NULL, g));
+    CHECK(!second || put_dll(old, L"y.dll", g, extra));
+    CHECK(put_dll(keep, L"m.dll", NULL, kept) && put_dll(app, L"x.dll", kept, a));
+    Sleep(AFTER_SLACK_MS);
+    m = LoadLibraryExW(a, NULL, 0);
+    loaded = now_ft();
+    CHECK(m != NULL);
+    CHECK(DeleteFileW(a));
+    CHECK(MoveFileW(app, gone) && MoveFileW(other, app));
+    CHECK(m && dllcheck_mapped_path(GetCurrentProcessId(), (ULONG64)(ULONG_PTR)m, image_size(m),
+                                    got, ARRAYSIZE(got)) == DLLGUARD_MAP_OK);
+    CHECK(paths_equal(got, a)); /* stale name, now naming the other file */
+    CHECK(hold_module(m, got, loaded, &file) == DLLGUARD_MAP_FAIL);
+    CHECK(file == NULL);
+    if (m)
+        FreeLibrary(m);
+    DeleteFileW(a);
+    DeleteFileW(kept);
+    if (second)
+        DeleteFileW(extra);
+    if (paths_format(left, MAX_PATH, L"%ls\\x.dll", gone))
+        DeleteFileW(left);
+    RemoveDirectoryW(app);
+    RemoveDirectoryW(gone);
+    RemoveDirectoryW(keep);
+    RemoveDirectoryW(old);
+    RemoveDirectoryW(t);
+}
+
+/* Reviewer B I1: the process is gone, so only the event path is held. Its folder is
+   renamed away after the load and a folder with an older x.dll renamed in its place. */
+static void test_hold_gone_folder_swap_fails(void)
+{
+    wchar_t t[MAX_PATH], app[MAX_PATH], other[MAX_PATH], gone[MAX_PATH], a[MAX_PATH],
+        g[MAX_PATH], left[MAX_PATH];
+    ULONG64 loaded;
+    HANDLE file = (HANDLE)1;
+
+    CHECK(temp_dir(t));
+    CHECK(sub_dir(t, L"app", app) && sub_dir(t, L"other", other) &&
+          paths_format(gone, MAX_PATH, L"%ls\\gone", t));
+    CHECK(put_dll(app, L"x.dll", NULL, a) && put_dll(other, L"x.dll", NULL, g));
+    Sleep(AFTER_SLACK_MS);
+    loaded = now_ft();
+    CHECK(MoveFileW(app, gone) && MoveFileW(other, app));
+    CHECK(dllcheck_hold(GetCurrentProcessId(), 0, 0, a, loaded, &file) == DLLGUARD_MAP_FAIL);
+    CHECK(file == NULL);
+    DeleteFileW(a);
+    if (paths_format(left, MAX_PATH, L"%ls\\x.dll", gone))
+        DeleteFileW(left);
+    RemoveDirectoryW(app);
+    RemoveDirectoryW(gone);
+    RemoveDirectoryW(t);
+}
+
+/* link becomes a junction (mount point) to target; link must be an empty folder. */
+static BOOL make_junction(const wchar_t *link, const wchar_t *target)
+{
+    struct {
+        DWORD tag;
+        WORD len, reserved, sub_off, sub_len, print_off, print_len;
+        wchar_t buf[MAX_PATH + 16];
+    } r;
+    wchar_t sub[MAX_PATH + 8];
+    HANDLE h;
+    DWORD n = 0;
+    WORD sl;
+    BOOL ok;
+
+    if (!paths_format(sub, ARRAYSIZE(sub), L"\\??\\%ls", target))
+        return FALSE;
+    sl = (WORD)(wcslen(sub) * sizeof(wchar_t));
+    ZeroMemory(&r, sizeof(r));
+    r.tag = IO_REPARSE_TAG_MOUNT_POINT;
+    r.sub_len = sl;
+    r.print_off = sl + sizeof(wchar_t); /* empty print name after the terminator */
+    memcpy(r.buf, sub, sl);
+    r.len = (WORD)(8 + sl + 2 * sizeof(wchar_t));
+    h = CreateFileW(link, GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                    FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (h == INVALID_HANDLE_VALUE)
+        return FALSE;
+    ok = DeviceIoControl(h, FSCTL_SET_REPARSE_POINT, &r, 8 + r.len, NULL, 0, &n, NULL);
+    CloseHandle(h);
+    return ok;
+}
+
+/* As above, but a junction to the older folder replaces app: the folder walk starts in the
+   junction's target, which is old, so the held file's own name must still be the path. */
+static void test_hold_gone_junction_fails(void)
+{
+    wchar_t t[MAX_PATH], app[MAX_PATH], other[MAX_PATH], gone[MAX_PATH], a[MAX_PATH],
+        g[MAX_PATH], left[MAX_PATH];
+    ULONG64 loaded;
+    HANDLE file = (HANDLE)1;
+
+    CHECK(temp_dir(t));
+    CHECK(sub_dir(t, L"app", app) && sub_dir(t, L"other", other) &&
+          paths_format(gone, MAX_PATH, L"%ls\\gone", t));
+    CHECK(put_dll(app, L"x.dll", NULL, a) && put_dll(other, L"x.dll", NULL, g));
+    Sleep(AFTER_SLACK_MS);
+    loaded = now_ft();
+    CHECK(MoveFileW(app, gone) && CreateDirectoryW(app, NULL) && make_junction(app, other));
+    CHECK(GetFileAttributesW(a) != INVALID_FILE_ATTRIBUTES); /* the path reaches other\x.dll */
+    CHECK(dllcheck_hold(GetCurrentProcessId(), 0, 0, a, loaded, &file) == DLLGUARD_MAP_FAIL);
+    CHECK(file == NULL);
+    RemoveDirectoryW(app); /* the junction, not its target */
+    DeleteFileW(g);
+    if (paths_format(left, MAX_PATH, L"%ls\\x.dll", gone))
+        DeleteFileW(left);
+    RemoveDirectoryW(other);
+    RemoveDirectoryW(gone);
+    RemoveDirectoryW(t);
+}
+
+/* The exact record must be the held file's own: a USN taken from another file never
+   dates this one (cannot happen today: a USN is a unique journal offset). */
+static void test_usn_time_needs_same_file(void)
+{
+    wchar_t f[MAX_PATH], g[MAX_PATH];
+    union {
+        USN_RECORD_V2 v2;
+        BYTE raw[sizeof(USN_RECORD_V3) + MAX_PATH * sizeof(wchar_t)];
+    } rf, rg;
+    USN_JOURNAL_DATA_V0 jd;
+    FILE_ID_128 idf, idg;
+    LONGLONG ts = 0;
+    DWORD why = 0, n = 0;
+    HANDLE hf, hg;
+
+    CHECK(temp_file(f, "a") && temp_file(g, "b"));
+    hf = CreateFileW(f, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                     OPEN_EXISTING, 0, NULL);
+    hg = CreateFileW(g, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                     OPEN_EXISTING, 0, NULL);
+    CHECK(hf != INVALID_HANDLE_VALUE && hg != INVALID_HANDLE_VALUE);
+    CHECK(DeviceIoControl(hf, FSCTL_READ_FILE_USN_DATA, NULL, 0, &rf, sizeof(rf), &n, NULL) &&
+          rf.v2.MajorVersion == 2);
+    CHECK(DeviceIoControl(hg, FSCTL_READ_FILE_USN_DATA, NULL, 0, &rg, sizeof(rg), &n, NULL) &&
+          rg.v2.MajorVersion == 2);
+    CHECK(DeviceIoControl(hg, FSCTL_QUERY_USN_JOURNAL, NULL, 0, &jd, sizeof(jd), &n, NULL));
+    ZeroMemory(&idf, sizeof(idf));
+    ZeroMemory(&idg, sizeof(idg));
+    memcpy(idf.Identifier, &rf.v2.FileReferenceNumber, sizeof(DWORDLONG));
+    memcpy(idg.Identifier, &rg.v2.FileReferenceNumber, sizeof(DWORDLONG));
+    CHECK(dllcheck_usn_time(hg, &jd, rg.v2.Usn, &idg, &ts, &why) && ts != 0);
+    CHECK(!dllcheck_usn_time(hg, &jd, rg.v2.Usn, &idf, &ts, &why));
+    if (hf != INVALID_HANDLE_VALUE)
+        CloseHandle(hf);
+    if (hg != INVALID_HANDLE_VALUE)
+        CloseHandle(hg);
+    DeleteFileW(f);
+    DeleteFileW(g);
+}
+
+/* An untouched DLL two folders deep passes, and its folder cannot be renamed while held. */
+static void test_hold_nested_ok_blocks_folder_rename(void)
+{
+    wchar_t t[MAX_PATH], d1[MAX_PATH], dir[MAX_PATH], moved[MAX_PATH], a[MAX_PATH];
+    ULONG64 loaded;
+    HMODULE m = NULL;
+    HANDLE file = NULL;
+
+    CHECK(temp_dir(t));
+    CHECK(sub_dir(t, L"a", d1) && sub_dir(d1, L"b", dir) &&
+          paths_format(moved, MAX_PATH, L"%ls\\c", d1));
+    m = load_copy(dir, L"n.dll", a, &loaded);
+    CHECK(m != NULL);
+    CHECK(hold_module(m, a, loaded, &file) == DLLGUARD_MAP_OK);
+    CHECK(file != NULL && file != (HANDLE)1);
+    CHECK(!MoveFileW(dir, moved));
+    if (file && file != (HANDLE)1)
+        dllcheck_release(file);
+    if (m)
+        FreeLibrary(m);
+    DeleteFileW(a);
+    RemoveDirectoryW(dir);
+    RemoveDirectoryW(moved);
+    RemoveDirectoryW(d1);
+    RemoveDirectoryW(t);
+}
+
 /* No base (process gone): only the path is held, and only a file older than the load
    passes. */
 static void test_hold_path_needs_old_file(void)
@@ -334,7 +550,7 @@ static void test_hold_path_needs_old_file(void)
     CHECK(dllcheck_hold(GetCurrentProcessId(), 0, 0, f, loaded, &file) == DLLGUARD_MAP_OK);
     CHECK(file != NULL);
     if (file)
-        CloseHandle(file);
+        dllcheck_release(file);
     DeleteFileW(f);
 }
 
@@ -348,7 +564,7 @@ static void test_hold_system_dll(void)
                                     got, ARRAYSIZE(got)) == DLLGUARD_MAP_OK);
     CHECK(hold_module(m, got, now_ft(), &file) == DLLGUARD_MAP_OK);
     if (file && file != (HANDLE)1)
-        CloseHandle(file);
+        dllcheck_release(file);
 }
 
 /* Signer and hash read the handle given, not whatever the path names now. */
@@ -698,6 +914,12 @@ int main(void)
     test_hold_sharing_violation_fails();
     test_hold_hardlink_refill_fails();
     test_hold_case_rename_fails();
+    test_hold_folder_swap_fails(FALSE);
+    test_hold_folder_swap_fails(TRUE);
+    test_hold_gone_folder_swap_fails();
+    test_hold_gone_junction_fails();
+    test_usn_time_needs_same_file();
+    test_hold_nested_ok_blocks_folder_rename();
     test_hold_path_needs_old_file();
     test_hold_system_dll();
     test_reads_come_from_handle();
