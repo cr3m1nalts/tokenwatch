@@ -70,6 +70,8 @@ static int g_hold_result;         /* what hold returns for a mapped file (base !
 static ULONG64 g_changed;          /* time of the held file's last change (USN record) */
 static ULONG64 g_last_loaded, g_last_hold_base;
 static wchar_t g_held[MAX_PATH];  /* path held now, "" when none */
+static wchar_t g_hold_path[2][MAX_PATH]; /* path and base of the first two hold calls */
+static ULONG64 g_hold_base[2];
 static int g_held_total, g_released_total, g_bad_file; /* over the whole run */
 
 /* A held path must be read through its handle, any other path never through one. */
@@ -147,6 +149,10 @@ static int fake_hold(DWORD pid, ULONG64 base, ULONG64 size, const wchar_t *path,
     n_hold++;
     g_last_loaded = loaded;
     g_last_hold_base = base;
+    if (n_hold <= 2) {
+        wcscpy_s(g_hold_path[n_hold - 1], MAX_PATH, path);
+        g_hold_base[n_hold - 1] = base;
+    }
     *file = NULL;
     if (base && g_hold_result != DLLGUARD_MAP_OK)
         return g_hold_result;
@@ -193,6 +199,8 @@ static void setup(void)
     g_hold_result = DLLGUARD_MAP_OK;
     g_changed = 1;
     g_last_loaded = g_last_hold_base = 0;
+    g_hold_path[0][0] = g_hold_path[1][0] = L'\0';
+    g_hold_base[0] = g_hold_base[1] = 0;
 }
 
 static decision check(DWORD pid, const wchar_t *exe, const wchar_t *dll)
@@ -372,6 +380,17 @@ static void test_hold_fail_alerts(void)
     CHECK(check(1, EXE, DLL_ADMIN).sev == SEV_NONE); /* admin-only rule as for MAP_FAIL */
 }
 
+/* Hold fails on a writable mapped (renamed) file whose event path only admins can write:
+   the event path decides (silent). Moving a file out of an admin-only tree needs admin. */
+static void test_hold_fail_event_path_decides(void)
+{
+    setup();
+    g_mapped = DLL_RENAMED;
+    g_hold_result = DLLGUARD_MAP_FAIL;
+    CHECK(check(1, EXE, DLL_ADMIN).sev == SEV_NONE);
+    CHECK(n_hold == 1 && n_writable == 1 && n_signer == 0 && n_sha256 == 0);
+}
+
 static void test_hold_gone_uses_event_path(void)
 {
     decision d;
@@ -380,6 +399,8 @@ static void test_hold_gone_uses_event_path(void)
     g_hold_result = DLLGUARD_MAP_GONE;
     d = check(1, EXE, DLL_B);
     CHECK(n_hold == 2 && g_last_hold_base == 0); /* then the event path is held */
+    CHECK(wcscmp(g_hold_path[0], DLL_RENAMED) == 0 && g_hold_base[0] == 0x10000);
+    CHECK(wcscmp(g_hold_path[1], DLL_B) == 0 && g_hold_base[1] == 0);
     CHECK(n_signer == 1 && n_sha256 == 1);      /* through its handle: see check_file */
     CHECK(d.sev == SEV_YUKSEK);
     CHECK(d.path != NULL && wcscmp(d.path, DLL_B) == 0);
@@ -437,6 +458,18 @@ static void test_gone_changed_after_load_alerts(void)
     g_map_result = DLLGUARD_MAP_GONE;
     CHECK(check(1, EXE, DLL_A).sev == SEV_NONE); /* unchanged, approved */
     CHECK(n_hold == 1 && n_sha256 == 1);
+}
+
+/* No load time: the held file cannot be dated, so even an approved DLL is unverified. */
+static void test_unknown_load_time_alerts(void)
+{
+    decision d;
+    setup();
+    CHECK(rules_allow_dll(L"app", H1) == ERROR_SUCCESS);
+    g_mapped = DLL_A;
+    d = dllguard_check(1, EXE, DLL_A, 0x10000, 0x2000, 0, g_hash, g_path);
+    CHECK(d.sev == SEV_YUKSEK && wcscmp(d.action, DLLGUARD_UNVERIFIED) == 0);
+    CHECK(n_hold == 1 && g_last_loaded == 0 && n_sha256 == 0);
 }
 
 /* The exe's signer is read by path while the DLL is held. */
@@ -628,6 +661,28 @@ static void test_queue_alerts_via_callback(void)
     dllguard_stop(); /* safe twice */
 }
 
+/* An approved or trusted DLL passes through the queue only if its load time rides along:
+   the hold dates the file against it. */
+static void test_queue_carries_load_time(void)
+{
+    start_queue();
+    CHECK(rules_allow_dll(L"app", H1) == ERROR_SUCCESS);
+    g_mapped = DLL_A;
+    CHECK(dllguard_post_load(7, EXE, DLL_A, 0x10000, 0x3000, LOADED + 7));
+    dllguard_flush();
+    CHECK(g_alerts == 0 && g_last_loaded == LOADED + 7);
+    g_mapped = DLL_SAME;
+    CHECK(dllguard_post_load(7, EXE, DLL_SAME, 0x20000, 0x3000, LOADED + 8));
+    dllguard_flush();
+    CHECK(g_alerts == 0 && g_last_loaded == LOADED + 8);
+    /* The startup scan's path. */
+    g_mapped = DLL_A;
+    CHECK(dllguard_post_load_wait(9, EXE, DLL_A, 0x10000, 0x3000, LOADED + 9));
+    dllguard_flush();
+    CHECK(g_alerts == 0 && g_last_loaded == LOADED + 9);
+    dllguard_stop();
+}
+
 static void test_exit_clears_suppression_in_order(void)
 {
     start_queue();
@@ -753,7 +808,9 @@ int main(void)
     test_mapped_fail_writable_alerts();
     test_mapped_gone_uses_event_path();
     test_hold_fail_alerts();
+    test_hold_fail_event_path_decides();
     test_hold_gone_uses_event_path();
+    test_unknown_load_time_alerts();
     test_held_dll_exe_by_path();
     test_changed_after_load_alerts();
     test_older_than_load_proceeds();
@@ -771,6 +828,7 @@ int main(void)
     test_suppress_ring_overwrites_oldest();
     test_excluded_exe();
     test_queue_alerts_via_callback();
+    test_queue_carries_load_time();
     test_exit_clears_suppression_in_order();
     test_queue_full_counts();
     test_post_wait_blocks_until_space();
