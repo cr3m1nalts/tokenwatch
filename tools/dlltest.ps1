@@ -145,6 +145,7 @@ Ask "2-sessiz" "Izin verilen DLL ikinci yuklemede yeni uyari uretmedi mi?"
 Write-Host "`n[3] Ayni adli DLL'in sonuna 1 bayt eklenecek (yeni ozet): +1 uyari beklenir."
 Remove-Item -LiteralPath $dll -Force
 New-Variant $dll ([byte[]]@(1))
+Start-Sleep -Milliseconds 200 # past the USN slack: a DLL written within 16 ms of its load alerts "DLL dogrulanamadi"
 $b = Count
 Run-Loader "$app\dll_loader.exe" $dll @('--seconds', '1')
 Start-Sleep 5

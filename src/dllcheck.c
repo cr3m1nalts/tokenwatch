@@ -511,9 +511,10 @@ int dllcheck_mapped_path(DWORD pid, ULONG64 base, ULONG64 size, wchar_t *path, s
 #define HOLD_WAIT_MS 20
 /* A USN record carries the kernel clock of its tick (measured up to 0.8 ms early here,
    up to 15.6 ms at the default timer rate): a change in the load's own tick can look
-   older than the load. Two ticks of margin; a file written that close to its load fails
-   closed. */
-#define USN_SLACK (32 * 10000LL)
+   older than the load, but never by more than one tick (15.625 ms at most). One longest
+   tick plus a little; a file written that close to its load fails closed (live: an
+   updater that writes a DLL and starts the app 25 ms later alerted with 32 ms). */
+#define USN_SLACK (16 * 10000LL)
 #define NAME_CCH (MAX_PATH + 8)
 
 BOOL dllcheck_usn_time(HANDLE h, const USN_JOURNAL_DATA_V0 *jd, USN usn, const FILE_ID_128 *id,
