@@ -82,6 +82,26 @@ int main(void)
     CHECK(proc_sig_cache_size() == PROC_SIG_CACHE_MAX);
     CHECK(!proc_signature_ok(L"C:\\tw_no_such_dir\\1.exe"));
 
+    {
+        /* A killed process's last reads come after its stop event: keep its exe a while. */
+        const DWORD dead = 0xFFFFFFF0; /* no such process: lookup cannot fall back */
+        const wchar_t *exe;
+        proc_add(dead, L"C:\\b\\browser.exe");
+        proc_remove(dead);
+        exe = proc_lookup(dead);
+        CHECK(exe && wcscmp(exe, L"C:\\b\\browser.exe") == 0);
+        /* A reused pid starts fresh. */
+        proc_remove(dead);
+        proc_add(dead, L"C:\\x\\other.exe");
+        Sleep(PROC_STOP_GRACE_MS + 200);
+        exe = proc_lookup(dead);
+        CHECK(exe && wcscmp(exe, L"C:\\x\\other.exe") == 0);
+        /* After the grace period the exited pid is forgotten. */
+        proc_remove(dead);
+        Sleep(PROC_STOP_GRACE_MS + 200);
+        CHECK(proc_lookup(dead) == NULL);
+    }
+
     if (g_failed) {
         fprintf(stderr, "%d check(s) failed\n", g_failed);
         return 1;

@@ -108,18 +108,38 @@ int proc_sig_cache_size(void)
 
 typedef struct {
     DWORD pid;
+    ULONGLONG stopped; /* GetTickCount64 at the stop event, 0 while running */
     wchar_t exe[MAX_PATH];
 } proc_entry;
 
 static proc_entry g_procs[MAX_PROCS];
 static int g_count;
 
+/* Drops entries whose grace period after the stop event is over. */
+static void purge_stopped(void)
+{
+    ULONGLONG now = GetTickCount64();
+    int i = 0;
+    while (i < g_count) {
+        if (g_procs[i].stopped && now - g_procs[i].stopped > PROC_STOP_GRACE_MS)
+            g_procs[i] = g_procs[--g_count];
+        else
+            i++;
+    }
+}
+
 static proc_entry *find(DWORD pid)
 {
     int i;
     for (i = 0; i < g_count; i++)
-        if (g_procs[i].pid == pid)
+        if (g_procs[i].pid == pid) {
+            if (g_procs[i].stopped &&
+                GetTickCount64() - g_procs[i].stopped > PROC_STOP_GRACE_MS) {
+                g_procs[i] = g_procs[--g_count];
+                return NULL;
+            }
             return &g_procs[i];
+        }
     return NULL;
 }
 
@@ -134,6 +154,7 @@ void proc_add(DWORD pid, const wchar_t *exe)
         e = &g_procs[g_count++];
         e->pid = pid;
     }
+    e->stopped = 0;
     wcscpy_s(e->exe, MAX_PATH, exe);
 }
 
@@ -141,7 +162,8 @@ void proc_remove(DWORD pid)
 {
     proc_entry *e = find(pid);
     if (e)
-        *e = g_procs[--g_count];
+        e->stopped = GetTickCount64() ? GetTickCount64() : 1;
+    purge_stopped();
 }
 
 const wchar_t *proc_lookup(DWORD pid)

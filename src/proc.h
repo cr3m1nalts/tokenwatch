@@ -9,7 +9,10 @@
 /* Records a process start (exe as DOS path). Replaces any stale entry for pid. */
 void proc_add(DWORD pid, const wchar_t *exe);
 
-/* Forgets pid on process exit, so a reused pid is not misattributed. */
+/* On process exit: pid keeps its exe for PROC_STOP_GRACE_MS, because a killed process's
+   last file reads are logged after its stop event; then it is forgotten, so a reused pid
+   is not misattributed. A new start for the pid (proc_add) replaces it at once. */
+#define PROC_STOP_GRACE_MS 2000
 void proc_remove(DWORD pid);
 
 /* Exe path for pid, or NULL. Falls back to QueryFullProcessImageNameW and caches it. */
