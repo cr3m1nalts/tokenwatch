@@ -67,6 +67,7 @@ int main(void)
                 proc_signature_ok(g_signed[g_signed_n]))
                 g_signed_n++;
     fprintf(stderr, "test_proc: %d signed reference file(s)\n", g_signed_n);
+    CHECK(g_signed_n > 0); /* Microsoft roots are in LocalMachine ROOT */
 
     for (i = 0; i < THREADS; i++)
         t[i] = CreateThread(NULL, 0, hammer, (void *)(INT_PTR)(i * 3), 0, NULL);

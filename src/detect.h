@@ -42,6 +42,7 @@ typedef struct {
     const wchar_t *action; /* "açtı", "okudu" */
     const rule *rule;
     const wchar_t *path;   /* protected file the alert is about */
+    const wchar_t *sha256; /* DLL alerts: hex or NULL */
 } decision;
 
 /* Clears the FileObject table and the suppression history. */

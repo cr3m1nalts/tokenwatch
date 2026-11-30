@@ -21,6 +21,10 @@
 #define KP_EVENT_PROCESS_START 1
 #define KP_EVENT_PROCESS_STOP  2
 #define KP_KEYWORD_PROCESS     0x0000000000000010ULL
+/* ImageLoad (5) v0: ImageBase, ImageSize, ProcessID, ..., ImageName; keyword 0x40.
+   Verified via wevtutil gp and Get-WinEvent -ListProvider, 2026-11-24. */
+#define KP_KEYWORD_IMAGE       0x0000000000000040ULL
+#define KP_EVENT_IMAGE_LOAD    5
 
 /* Microsoft-Windows-Kernel-Audit-API-Calls: event 5 is a process open
    (TargetProcessId, DesiredAccess, ReturnCode); the caller is the event header pid.

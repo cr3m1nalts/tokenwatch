@@ -46,6 +46,8 @@ typedef struct {
     const wchar_t *prefix;
     const wchar_t *const *leaves;
     const wchar_t *allow[RULE_MAX_ALLOW];
+    const wchar_t *exclude[RULE_MAX_EXCLUDE];
+    const wchar_t *signers[RULE_MAX_SIGNER]; /* DNs as dllcheck_signer prints them */
 } rule_template;
 
 static const rule_template DEFAULT_RULES[] = {
@@ -56,7 +58,11 @@ static const rule_template DEFAULT_RULES[] = {
         L"%ProgramFiles(x86)%\\Microsoft\\EdgeWebView",
         L"%ProgramFiles(x86)%\\Microsoft\\EdgeUpdate" } },
     { L"brave", &GUIDE_BROWSER, L"%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data",
-      BROWSER_LEAVES, { L"%ProgramFiles%\\BraveSoftware\\Brave-Browser\\Application" } },
+      BROWSER_LEAVES, { L"%ProgramFiles%\\BraveSoftware\\Brave-Browser\\Application" }, { NULL },
+      /* Google-signed component DLLs (chrome_screen_ai.dll, Widevine) under User Data. */
+      { L"OID.1.3.6.1.4.1.311.60.2.1.3=US, OID.1.3.6.1.4.1.311.60.2.1.2=Delaware, "
+        L"OID.2.5.4.15=Private Organization, SERIALNUMBER=3582691, C=US, S=California, "
+        L"L=Mountain View, O=Google LLC, CN=Google LLC" } },
     { L"firefox", &GUIDE_BROWSER, L"%APPDATA%\\Mozilla\\Firefox\\Profiles", FIREFOX_LEAVES,
       { L"%ProgramFiles%\\Mozilla Firefox" } },
     { L"discord", &GUIDE_DISCORD, L"%APPDATA%\\discord\\Local Storage\\leveldb", NULL,
@@ -65,7 +71,13 @@ static const rule_template DEFAULT_RULES[] = {
       { L"%APPDATA%\\Telegram Desktop" } },
     { L"steam", &GUIDE_STEAM, L"%ProgramFiles(x86)%\\Steam\\config", STEAM_LEAVES,
       /* steamservice.exe lives in Common Files (seen duplicating steam.exe handles, M7 run). */
-      { L"%ProgramFiles(x86)%\\Steam", L"%ProgramFiles(x86)%\\Common Files\\Steam" } },
+      { L"%ProgramFiles(x86)%\\Steam", L"%ProgramFiles(x86)%\\Common Files\\Steam" },
+      /* Games under steamapps are not Steam itself: their exes get no free pass. */
+      { L"%ProgramFiles(x86)%\\Steam\\steamapps" },
+      /* Valve's older certificate (winh264.dll, CSERHelper.dll) and NVIDIA's (GfnRuntimeSdk.dll),
+         measured with dllcheck_signer on a Steam install. */
+      { L"C=US, S=WA, L=Bellevue, O=Valve, CN=Valve",
+        L"C=US, S=California, L=Santa Clara, O=Nvidia Corporation, OU=IT-MIS, CN=Nvidia Corporation" } },
 };
 
 /* Global allow list: (directory, exe names). Directories are admin-writable only. */
@@ -197,21 +209,50 @@ static BOOL expand_absolute(const wchar_t *tmpl, wchar_t *out, const wchar_t *se
     return TRUE;
 }
 
-static void add_allow_list(rule *r, const wchar_t *section, const wchar_t *path)
+/* Reads the ';' list key of a rules.ini section into dst (expanded, absolute). */
+static void add_path_list(wchar_t (*dst)[MAX_PATH], int *count, int max, const wchar_t *key,
+                          const wchar_t *section, const wchar_t *path)
 {
     wchar_t buf[2048];
     wchar_t *parts[RULE_MAX_ALLOW];
     int i, n;
-    GetPrivateProfileStringW(section, L"allow", L"", buf, ARRAYSIZE(buf), path);
-    n = split_list(buf, parts, RULE_MAX_ALLOW);
+    GetPrivateProfileStringW(section, key, L"", buf, ARRAYSIZE(buf), path);
+    n = split_list(buf, parts, max);
     for (i = 0; i < n; i++) {
-        if (r->allow_count >= RULE_MAX_ALLOW) {
-            fwprintf(stderr, L"rules.ini [%ls]: en fazla %d izin\n", section, RULE_MAX_ALLOW);
+        if (*count >= max) {
+            fwprintf(stderr, L"rules.ini [%ls]: en fazla %d %ls\n", section, max, key);
             return;
         }
-        if (expand_absolute(parts[i], r->allow[r->allow_count], section))
-            r->allow_count++;
+        if (expand_absolute(parts[i], dst[*count], section))
+            (*count)++;
     }
+}
+
+/* signer= key: exact subject DNs, ';'-separated. */
+static void add_signer_list(rule *r, const wchar_t *section, const wchar_t *path)
+{
+    wchar_t buf[2048];
+    wchar_t *parts[RULE_MAX_SIGNER + 1];
+    int i, n;
+    GetPrivateProfileStringW(section, L"signer", L"", buf, ARRAYSIZE(buf), path);
+    n = split_list(buf, parts, RULE_MAX_SIGNER + 1);
+    for (i = 0; i < n; i++) {
+        if (r->signer_count >= RULE_MAX_SIGNER) {
+            fwprintf(stderr, L"rules.ini [%ls]: en fazla %d signer\n", section, RULE_MAX_SIGNER);
+            return;
+        }
+        if (!paths_copy(r->signers[r->signer_count], ARRAYSIZE(r->signers[0]), parts[i]))
+            fwprintf(stderr, L"rules.ini [%ls]: signer çok uzun, atlandı\n", section);
+        else
+            r->signer_count++;
+    }
+}
+
+static void add_allow_list(rule *r, const wchar_t *section, const wchar_t *path)
+{
+    add_signer_list(r, section, path);
+    add_path_list(r->allow, &r->allow_count, RULE_MAX_ALLOW, L"allow", section, path);
+    add_path_list(r->exclude, &r->exclude_count, RULE_MAX_EXCLUDE, L"exclude", section, path);
 }
 
 static rule *find_rule(const wchar_t *name)
@@ -263,6 +304,47 @@ static BOOL apply_rule_section(const wchar_t *section, const wchar_t *name, cons
     return TRUE;
 }
 
+BOOL rules_valid_sha256(const wchar_t *hex)
+{
+    int i;
+    if (!hex)
+        return FALSE;
+    for (i = 0; i < RULE_SHA256_CCH - 1; i++)
+        if (!((hex[i] >= L'0' && hex[i] <= L'9') || (hex[i] >= L'a' && hex[i] <= L'f')))
+            return FALSE;
+    return hex[i] == L'\0';
+}
+
+static BOOL dll_known(const rule *r, const wchar_t *sha256)
+{
+    int i;
+    for (i = 0; i < r->dll_ok_count; i++)
+        if (wcscmp(r->dll_ok[i], sha256) == 0)
+            return TRUE;
+    return FALSE;
+}
+
+static void apply_dll_section(rule *r, const wchar_t *section, const wchar_t *path)
+{
+    wchar_t buf[4096]; /* 32 digests of 65 chars fit */
+    wchar_t *parts[RULE_MAX_DLL + 1];
+    int i, n;
+    GetPrivateProfileStringW(section, L"sha256", L"", buf, ARRAYSIZE(buf), path);
+    n = split_list(buf, parts, RULE_MAX_DLL + 1);
+    for (i = 0; i < n; i++) {
+        if (!rules_valid_sha256(parts[i])) {
+            fwprintf(stderr, L"rules.ini [%ls]: geçersiz özet: %ls\n", section, parts[i]);
+        } else if (dll_known(r, parts[i])) {
+            continue;
+        } else if (r->dll_ok_count >= RULE_MAX_DLL) {
+            fwprintf(stderr, L"rules.ini [%ls]: en fazla %d özet\n", section, RULE_MAX_DLL);
+            return;
+        } else {
+            wcscpy_s(r->dll_ok[r->dll_ok_count++], RULE_SHA256_CCH, parts[i]);
+        }
+    }
+}
+
 static BOOL apply_global_section(const wchar_t *section, const wchar_t *path)
 {
     wchar_t buf[4096];
@@ -296,6 +378,14 @@ int rules_load_ini(const wchar_t *path)
             rule *r = find_rule(sec + 6);
             if (r) {
                 add_allow_list(r, sec, path);
+                applied++;
+            } else {
+                fwprintf(stderr, L"rules.ini [%ls]: böyle etkin bir kural yok\n", sec);
+            }
+        } else if (_wcsnicmp(sec, L"dll ", 4) == 0) {
+            rule *r = find_rule(sec + 4);
+            if (r) {
+                apply_dll_section(r, sec, path);
                 applied++;
             } else {
                 fwprintf(stderr, L"rules.ini [%ls]: böyle etkin bir kural yok\n", sec);
@@ -404,6 +494,12 @@ void rules_init(void)
         for (j = 0; j < RULE_MAX_ALLOW && t->allow[j]; j++)
             if (expand(t->allow[j], r->allow[r->allow_count]))
                 r->allow_count++;
+        for (j = 0; j < RULE_MAX_EXCLUDE && t->exclude[j]; j++)
+            if (expand(t->exclude[j], r->exclude[r->exclude_count]))
+                r->exclude_count++;
+        for (j = 0; j < RULE_MAX_SIGNER && t->signers[j]; j++)
+            if (paths_copy(r->signers[r->signer_count], ARRAYSIZE(r->signers[0]), t->signers[j]))
+                r->signer_count++;
         g_rule_count++;
     }
     {
@@ -465,6 +561,22 @@ const rule *rules_match_shadow(const wchar_t *rest)
     return found;
 }
 
+static BOOL excluded(const rule *r, const wchar_t *exe)
+{
+    int i;
+    for (i = 0; i < r->exclude_count; i++)
+        if (paths_under_dir(exe, r->exclude[i]))
+            return TRUE;
+    return FALSE;
+}
+
+/* An allow entry that itself lies under an exclude prefix is an explicit user/built-in choice
+   and beats the exclude; the exclude only removes the implicit coverage of its parent entry. */
+static BOOL excluded_for(const rule *r, const wchar_t *exe, const wchar_t *allow_entry)
+{
+    return excluded(r, exe) && !excluded(r, allow_entry);
+}
+
 /* Caller holds g_lock. */
 static const rule *owner_locked(const wchar_t *exe)
 {
@@ -474,7 +586,8 @@ static const rule *owner_locked(const wchar_t *exe)
     for (i = 0; i < g_rule_count; i++)
         if (!g_rules[i].disabled)
             for (j = 0; j < g_rules[i].allow_count; j++)
-                if (paths_match(exe, g_rules[i].allow[j], NULL))
+                if (paths_match(exe, g_rules[i].allow[j], NULL) &&
+                    !excluded_for(&g_rules[i], exe, g_rules[i].allow[j]))
                     return &g_rules[i];
     return NULL;
 }
@@ -532,7 +645,7 @@ static int allowed_locked(const rule *r, DWORD pid, const wchar_t *exe)
     if (!exe)
         return DENIED;
     for (i = 0; i < r->allow_count; i++)
-        if (paths_under_dir(exe, r->allow[i]))
+        if (paths_under_dir(exe, r->allow[i]) && !excluded_for(r, exe, r->allow[i]))
             return ALLOWED_IF_SIGNED;
     return DENIED;
 }
@@ -763,6 +876,54 @@ DWORD rules_allow_app(const wchar_t *rule_name, const wchar_t *exe)
     }
     ReleaseSRWLockExclusive(&g_lock);
     return e;
+}
+
+DWORD rules_allow_dll(const wchar_t *rule_name, const wchar_t *sha256)
+{
+    wchar_t section[80];
+    rule *r;
+    DWORD e;
+
+    if (!rule_name || !rules_valid_sha256(sha256) ||
+        !paths_format(section, ARRAYSIZE(section), L"dll %ls", rule_name))
+        return ERROR_INVALID_PARAMETER;
+
+    AcquireSRWLockExclusive(&g_lock);
+    r = find_rule(rule_name);
+    if (!r)
+        e = ERROR_NOT_FOUND;
+    else if (dll_known(r, sha256))
+        e = ERROR_SUCCESS;
+    else if (r->dll_ok_count >= RULE_MAX_DLL)
+        e = ERROR_INSUFFICIENT_BUFFER;
+    else if ((e = list_edit(section, L"sha256", sha256, TRUE, NULL)) == ERROR_SUCCESS)
+        wcscpy_s(r->dll_ok[r->dll_ok_count++], RULE_SHA256_CCH, sha256);
+    ReleaseSRWLockExclusive(&g_lock);
+    return e;
+}
+
+BOOL rules_signer_trusted(const rule *r, const wchar_t *dn)
+{
+    int i;
+    BOOL ok = FALSE;
+    if (!r || !dn || !dn[0])
+        return FALSE;
+    AcquireSRWLockShared(&g_lock);
+    for (i = 0; i < r->signer_count && !ok; i++)
+        ok = r->signers[i][0] && wcscmp(r->signers[i], dn) == 0;
+    ReleaseSRWLockShared(&g_lock);
+    return ok;
+}
+
+BOOL rules_dll_allowed(const rule *r, const wchar_t *sha256)
+{
+    BOOL ok;
+    if (!r || !sha256)
+        return FALSE;
+    AcquireSRWLockShared(&g_lock);
+    ok = dll_known(r, sha256);
+    ReleaseSRWLockShared(&g_lock);
+    return ok;
 }
 
 DWORD rules_unallow(const wchar_t *rule_name, const wchar_t *exe)

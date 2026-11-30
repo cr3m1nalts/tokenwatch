@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <string.h>
 #include <wchar.h>
 
 #include "../src/alert.h"
@@ -18,7 +19,7 @@ static void test_last_logged(void)
 {
     FILETIME t, t2;
     wchar_t dir[MAX_PATH];
-    decision d;
+    decision d = { SEV_NONE, NULL, NULL, NULL, NULL };
     static const wchar_t *const leaves[] = {L"x.txt", NULL};
     rules_clear();
     rules_add(L"test", L"C:\\x", leaves, L"");
@@ -43,6 +44,49 @@ static void test_last_logged(void)
     DeleteFileW(alert_jsonl_path());
 }
 
+/* Last line of events.jsonl, UTF-8 as written. */
+static void last_line(char *out, size_t cch)
+{
+    FILE *f;
+    char line[4096];
+    out[0] = '\0';
+    if (_wfopen_s(&f, alert_jsonl_path(), L"rb") || !f)
+        return;
+    while (fgets(line, sizeof(line), f))
+        strcpy_s(out, cch, line);
+    fclose(f);
+}
+
+static void test_jsonl_sha256(void)
+{
+    wchar_t dir[MAX_PATH];
+    char line[4096];
+    decision d = { SEV_YUKSEK, L"şüpheli DLL yüklendi", NULL, L"C:\\App\\a.dll", NULL };
+    static const wchar_t hex[] =
+        L"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    rules_clear();
+    rules_add(L"test", L"C:\\x", NULL, L"C:\\App");
+    d.rule = rules_get(0);
+    GetTempPathW(ARRAYSIZE(dir), dir);
+    CHECK(alert_init_for_test(dir));
+
+    d.sha256 = hex;
+    alert_emit(&d, 7, L"C:\\App\\app.exe");
+    alert_drain();
+    last_line(line, sizeof(line));
+    CHECK(strstr(line, "\"sha256\":\"0123456789abcdef0123456789abcdef"
+                       "0123456789abcdef0123456789abcdef\"") != NULL);
+    CHECK(alert_unread_count() > 0 && wcscmp(alert_unread_get(0)->sha256, hex) == 0);
+
+    d.sha256 = NULL;
+    alert_emit(&d, 7, L"C:\\App\\app.exe");
+    alert_drain();
+    last_line(line, sizeof(line));
+    CHECK(line[0] && strstr(line, "sha256") == NULL);
+    alert_shutdown();
+    DeleteFileW(alert_jsonl_path());
+}
+
 int main(void)
 {
     wchar_t out[256];
@@ -54,6 +98,7 @@ int main(void)
     CHECK(!alert_escape_json(L"\\\\\\", out, 4));
 
     test_last_logged();
+    test_jsonl_sha256();
 
     if (g_failed) {
         printf("%d check(s) failed\n", g_failed);

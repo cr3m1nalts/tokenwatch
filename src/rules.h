@@ -7,6 +7,10 @@
 
 #define RULE_MAX_ALLOW 8
 #define RULE_MAX_LEAVES 16
+#define RULE_MAX_EXCLUDE 4
+#define RULE_MAX_DLL 32
+#define RULE_MAX_SIGNER 4
+#define RULE_SHA256_CCH 65 /* 64 lowercase hex + NUL */
 
 /* Response steps shown after a high severity alert (window detail pane and console). */
 typedef struct {
@@ -21,6 +25,12 @@ typedef struct {
     const wchar_t *const *leaves;         /* NULL-terminated; NULL = every file */
     wchar_t allow[RULE_MAX_ALLOW][MAX_PATH]; /* expanded allowed exe directory prefixes */
     int allow_count;
+    wchar_t exclude[RULE_MAX_EXCLUDE][MAX_PATH]; /* exes under these never belong to the rule */
+    int exclude_count;
+    wchar_t dll_ok[RULE_MAX_DLL][RULE_SHA256_CCH]; /* user-approved DLL digests */
+    int dll_ok_count;
+    wchar_t signers[RULE_MAX_SIGNER][256]; /* extra DLL signers trusted for this rule's processes (exact DN) */
+    int signer_count;
     BOOL is_decoy;
     BOOL disabled;                        /* rules.ini [rule-off]; skipped by matching */
     /* Storage for rules defined in rules.ini. */
@@ -101,6 +111,20 @@ void rules_set_ini_path(const wchar_t *path);
 
 /* Lets exe (exact path or folder) touch the files of rule_name: [allow <rule_name>] allow=. */
 DWORD rules_allow_app(const wchar_t *rule_name, const wchar_t *exe);
+
+/* Exactly 64 lowercase hex digits. Uppercase is invalid: writer and reader both use lowercase. */
+BOOL rules_valid_sha256(const wchar_t *hex);
+
+/* Approves a DLL by content: adds sha256 to [dll <rule_name>] sha256= and to memory. Same
+   returns as rules_allow_app, plus ERROR_INVALID_PARAMETER for a bad digest. */
+DWORD rules_allow_dll(const wchar_t *rule_name, const wchar_t *sha256);
+
+/* TRUE if dn (the dllcheck_signer subject string) equals, in full and case-sensitively, one of
+   r's extra trusted DLL signers (rules.ini signer=). An empty dn never matches. */
+BOOL rules_signer_trusted(const rule *r, const wchar_t *dn);
+
+/* TRUE if sha256 (lowercase hex) is approved for r. */
+BOOL rules_dll_allowed(const rule *r, const wchar_t *sha256);
 
 /* Removes every copy of such an entry from rules.ini and memory. rule_name NULL = [global]
    allow=. Works for an [allow X] whose rule is not loaded (file only). ERROR_NOT_FOUND when

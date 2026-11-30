@@ -119,8 +119,13 @@ DWORD etw_start(etw_callback cb, void *ctx)
     rc = enable_kernel_file();
     if (rc != ERROR_SUCCESS)
         goto fail;
-    rc = EnableTraceEx2(g_session, &KERNEL_PROCESS_PROVIDER, EVENT_CONTROL_CODE_ENABLE_PROVIDER,
-                        TRACE_LEVEL_INFORMATION, KP_KEYWORD_PROCESS, 0, 0, NULL);
+    {
+        /* The image keyword also carries unloads (6): keep start, stop and load only. */
+        static const USHORT kp_ids[] = { KP_EVENT_PROCESS_START, KP_EVENT_PROCESS_STOP,
+                                         KP_EVENT_IMAGE_LOAD };
+        rc = enable_filtered(&KERNEL_PROCESS_PROVIDER, KP_KEYWORD_PROCESS | KP_KEYWORD_IMAGE,
+                             kp_ids, ARRAYSIZE(kp_ids));
+    }
     if (rc != ERROR_SUCCESS)
         goto fail;
     {

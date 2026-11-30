@@ -424,8 +424,196 @@ static void test_utf16_file_edits_reach_disk(void)
     DeleteFileW(g_ini);
 }
 
+/* Rule "oyun" over the temp dir (prefix must exist); extra is appended to the ini. */
+static void load_oyun(const wchar_t *rule_extra, const wchar_t *tail)
+{
+    wchar_t dir[MAX_PATH], text[1024];
+    GetTempPathW(MAX_PATH, dir);
+    dir[wcslen(dir) - 1] = L'\0';
+    setup(FALSE);
+    swprintf_s(text, ARRAYSIZE(text), L"[rule oyun]\nprefix=%ls\nallow=C:\\PF\\Steam\n%ls%ls",
+               dir, rule_extra, tail);
+    write_ini(text);
+    rules_load_ini(g_ini);
+}
+
+static void check_excluded(void)
+{
+    const rule *r = find(L"oyun");
+    CHECK(r != NULL);
+    CHECK(rules_owner(L"C:\\PF\\Steam\\steam.exe") != NULL);
+    CHECK(rules_owner(L"C:\\PF\\Steam\\steamapps\\common\\G\\g.exe") == NULL);
+    CHECK(r && rules_allowed(r, 10, L"C:\\PF\\Steam\\steamapps\\common\\G\\g.exe") == FALSE);
+    CHECK(r && rules_allowed(r, 10, L"C:\\PF\\Steam\\steam.exe") == TRUE);
+}
+
+static void test_exclude_from_ini(void)
+{
+    load_oyun(L"exclude=C:\\PF\\Steam\\steamapps\n", L"");
+    check_excluded();
+    DeleteFileW(g_ini);
+}
+
+static void test_exclude_in_allow_section(void)
+{
+    load_oyun(L"", L"[allow oyun]\nexclude=C:\\PF\\Steam\\steamapps\n");
+    check_excluded();
+    DeleteFileW(g_ini);
+}
+
+static void test_explicit_allow_beats_exclude(void)
+{
+    const rule *r;
+    load_oyun(L"exclude=C:\\PF\\Steam\\steamapps\n",
+              L"[allow oyun]\nallow=C:\\PF\\Steam\\steamapps\\common\\G\n");
+    r = find(L"oyun");
+    CHECK(r != NULL);
+    CHECK(rules_owner(L"C:\\PF\\Steam\\steamapps\\common\\G\\g.exe") == r);
+    CHECK(r && rules_allowed(r, 10, L"C:\\PF\\Steam\\steamapps\\common\\G\\g.exe"));
+    /* Only the listed folder: its neighbours stay excluded. */
+    CHECK(rules_owner(L"C:\\PF\\Steam\\steamapps\\common\\H\\h.exe") == NULL);
+    CHECK(r && !rules_allowed(r, 10, L"C:\\PF\\Steam\\steamapps\\common\\H\\h.exe"));
+    DeleteFileW(g_ini);
+}
+
+static void test_signer_from_ini(void)
+{
+    wchar_t text[2048], big[300];
+    const rule *r;
+    int i;
+
+    load_oyun(L"signer=CN=A, O=X ;  CN=B ;;\n", L"[allow oyun]\nsigner=CN=C\n");
+    r = find(L"oyun");
+    CHECK(r && r->signer_count == 3);
+    CHECK(r && wcscmp(r->signers[0], L"CN=A, O=X") == 0 && wcscmp(r->signers[1], L"CN=B") == 0 &&
+          wcscmp(r->signers[2], L"CN=C") == 0);
+    DeleteFileW(g_ini);
+
+    /* Too many entries: the extra ones are dropped. */
+    load_oyun(L"signer=CN=1;CN=2;CN=3;CN=4;CN=5;CN=6\n", L"");
+    r = find(L"oyun");
+    CHECK(r && r->signer_count == RULE_MAX_SIGNER);
+    DeleteFileW(g_ini);
+
+    /* Over-long entry: rejected, the others stay. */
+    for (i = 0; i < 280; i++)
+        big[i] = L'x';
+    big[280] = 0;
+    swprintf_s(text, ARRAYSIZE(text), L"signer=CN=%ls;CN=ok\n", big);
+    load_oyun(text, L"");
+    r = find(L"oyun");
+    CHECK(r && r->signer_count == 1 && wcscmp(r->signers[0], L"CN=ok") == 0);
+    DeleteFileW(g_ini);
+}
+
+static void test_rule_signer_trusted(void)
+{
+    const rule *r;
+    load_oyun(L"signer=CN=Google LLC, O=Google LLC\n", L"");
+    r = find(L"oyun");
+    CHECK(r != NULL);
+    CHECK(r && rules_signer_trusted(r, L"CN=Google LLC, O=Google LLC"));
+    CHECK(r && !rules_signer_trusted(r, L"cn=google llc, o=google llc")); /* exact */
+    CHECK(r && !rules_signer_trusted(r, L"CN=Google LLC"));               /* not a prefix */
+    CHECK(r && !rules_signer_trusted(r, L"CN=Google LLC, O=Google LLC, X=1"));
+    CHECK(r && !rules_signer_trusted(r, L""));
+    CHECK(!rules_signer_trusted(NULL, L"CN=Google LLC, O=Google LLC"));
+    CHECK(r && !rules_signer_trusted(r, NULL));
+    CHECK(!rules_signer_trusted(find(L"edge"), L"CN=Google LLC, O=Google LLC")); /* per rule */
+    DeleteFileW(g_ini);
+}
+
+static void test_exclude_prefix_not_substring(void)
+{
+    load_oyun(L"exclude=C:\\PF\\Steam\\steamapps\n", L"");
+    CHECK(rules_owner(L"C:\\PF\\Steam\\steamappsX\\a.exe") != NULL);
+    DeleteFileW(g_ini);
+}
+
+static const wchar_t *const H1 =
+    L"00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+static const wchar_t *const H2 =
+    L"ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100";
+
+static void test_valid_sha256(void)
+{
+    wchar_t s[80];
+    CHECK(rules_valid_sha256(H1));
+    CHECK(!rules_valid_sha256(NULL));
+    CHECK(!rules_valid_sha256(L""));
+    wcscpy_s(s, ARRAYSIZE(s), H1);
+    s[63] = 0;
+    CHECK(!rules_valid_sha256(s));
+    wcscat_s(s, ARRAYSIZE(s), L"ab");
+    CHECK(!rules_valid_sha256(s));
+    wcscpy_s(s, ARRAYSIZE(s), H1);
+    s[10] = L'g';
+    CHECK(!rules_valid_sha256(s));
+    wcscpy_s(s, ARRAYSIZE(s), H1);
+    s[10] = L'A';
+    CHECK(!rules_valid_sha256(s));
+}
+
+static void test_allow_dll_roundtrip(void)
+{
+    wchar_t raw[1024];
+    setup(FALSE);
+    rules_add(L"chrome", L"C:\\U\\Chrome\\User Data", BROWSER, L"C:\\PF\\Chrome");
+    CHECK(rules_allow_dll(L"chrome", H1) == ERROR_SUCCESS);
+    CHECK(rules_dll_allowed(find(L"chrome"), H1));
+    CHECK(!rules_dll_allowed(find(L"chrome"), H2));
+    CHECK(!rules_dll_allowed(find(L"edge"), H1));
+    read_ini_raw(raw, ARRAYSIZE(raw));
+    CHECK(wcsstr(raw, L"[dll chrome]") != NULL && wcsstr(raw, H1) != NULL);
+
+    rules_clear();
+    rules_add(L"chrome", L"C:\\U\\Chrome\\User Data", BROWSER, L"C:\\PF\\Chrome");
+    rules_load_ini(g_ini);
+    CHECK(rules_dll_allowed(find(L"chrome"), H1));
+    DeleteFileW(g_ini);
+}
+
+static void test_allow_dll_rejects(void)
+{
+    wchar_t got[512];
+    setup(FALSE);
+    rules_add(L"chrome", L"C:\\U\\Chrome\\User Data", BROWSER, L"C:\\PF\\Chrome");
+    CHECK(rules_allow_dll(L"chrome", L"nothex") == ERROR_INVALID_PARAMETER);
+    CHECK(GetFileAttributesW(g_ini) == INVALID_FILE_ATTRIBUTES);
+    CHECK(rules_allow_dll(L"nope", H1) == ERROR_NOT_FOUND);
+    CHECK(rules_allow_dll(L"chrome", H1) == ERROR_SUCCESS);
+    CHECK(rules_allow_dll(L"chrome", H1) == ERROR_SUCCESS);
+    CHECK(find(L"chrome")->dll_ok_count == 1);
+    GetPrivateProfileStringW(L"dll chrome", L"sha256", L"", got, ARRAYSIZE(got), g_ini);
+    CHECK(wcscmp(got, H1) == 0);
+    DeleteFileW(g_ini);
+}
+
+static void test_dll_section_bad_hash_skipped(void)
+{
+    wchar_t text[512];
+    setup(FALSE);
+    rules_add(L"chrome", L"C:\\U\\Chrome\\User Data", BROWSER, L"C:\\PF\\Chrome");
+    swprintf_s(text, ARRAYSIZE(text), L"[dll chrome]\nsha256=zz;%ls\n", H1);
+    write_ini(text);
+    rules_load_ini(g_ini);
+    CHECK(find(L"chrome")->dll_ok_count == 1);
+    CHECK(rules_dll_allowed(find(L"chrome"), H1));
+    DeleteFileW(g_ini);
+}
+
 int main(void)
 {
+    test_valid_sha256();
+    test_allow_dll_roundtrip();
+    test_allow_dll_rejects();
+    test_dll_section_bad_hash_skipped();
+    test_exclude_from_ini();
+    test_exclude_in_allow_section();
+    test_explicit_allow_beats_exclude();
+    test_signer_from_ini();
+    test_rule_signer_trusted();
+    test_exclude_prefix_not_substring();
     test_utf16_file_edits_reach_disk();
     test_unallow_unloaded_rule();
     test_unallow_duplicates();
