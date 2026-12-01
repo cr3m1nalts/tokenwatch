@@ -683,6 +683,22 @@ static void test_queue_carries_load_time(void)
     dllguard_stop();
 }
 
+/* A freed image: an ETW job holds its kernel-given event path; a startup-scan job never
+   falls back to its path (the process's own loader list) and alerts as unverified. */
+static void test_scan_gone_never_uses_path(void)
+{
+    start_queue();
+    g_map_result = DLLGUARD_MAP_GONE;
+    CHECK(dllguard_post_load(7, EXE, DLL_A, 0x10000, 0x3000, LOADED));
+    dllguard_flush();
+    CHECK(n_hold == 1 && g_last_hold_base == 0 && wcscmp(g_hold_path[0], DLL_A) == 0);
+    g_alerts = 0;
+    CHECK(dllguard_post_load_wait(9, EXE, DLL_B, 0x20000, 0x3000, LOADED));
+    dllguard_flush();
+    CHECK(g_alerts == 1 && n_hold == 1); /* alerted, path never held */
+    dllguard_stop();
+}
+
 static void test_exit_clears_suppression_in_order(void)
 {
     start_queue();
@@ -829,6 +845,7 @@ int main(void)
     test_excluded_exe();
     test_queue_alerts_via_callback();
     test_queue_carries_load_time();
+    test_scan_gone_never_uses_path();
     test_exit_clears_suppression_in_order();
     test_queue_full_counts();
     test_post_wait_blocks_until_space();

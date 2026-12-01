@@ -677,8 +677,8 @@ static void test_mapped_path_dead_process_gone(void)
           DLLGUARD_MAP_GONE);
 }
 
-/* Live process, nothing mapped from a file at base: never GONE (that would fall back to
-   the event path, which a rename can point at an approved file). */
+/* Live process, something other than an image at base: never GONE (code in the process
+   must not be able to pick the event-path check). */
 static void test_mapped_path_bad_base_fail(void)
 {
     wchar_t got[MAX_PATH];
@@ -698,6 +698,41 @@ static void test_mapped_path_size_mismatch_fail(void)
           DLLGUARD_MAP_OK);
     CHECK(dllcheck_mapped_path(GetCurrentProcessId(), base, size + 0x1000, got,
                                ARRAYSIZE(got)) == DLLGUARD_MAP_FAIL);
+}
+
+/* Freed right after the load (Steam at startup): base is free memory, GONE, and the real
+   hold of that base hands out no file. A still-mapped image whose header was wiped in
+   process stays FAIL. */
+static void test_mapped_path_freed_gone_wiped_fail(void)
+{
+    wchar_t dir[MAX_PATH], src[MAX_PATH], a[MAX_PATH], got[MAX_PATH];
+    HMODULE m;
+    ULONG64 base = 0, size = 0;
+    HANDLE file = NULL;
+    DWORD old;
+
+    CHECK(temp_dir(dir));
+    CHECK(paths_format(src, MAX_PATH, L"%ls\\version.dll", g_sys));
+    CHECK(paths_format(a, MAX_PATH, L"%ls\\tw_freed.dll", dir));
+    CHECK(CopyFileW(src, a, TRUE));
+    m = LoadLibraryW(a);
+    CHECK(m != NULL);
+    if (m) {
+        base = (ULONG64)(ULONG_PTR)m;
+        size = image_size(m);
+        CHECK(VirtualProtect(m, 4096, PAGE_READWRITE, &old));
+        ((IMAGE_DOS_HEADER *)m)->e_magic = 0;
+        CHECK(dllcheck_mapped_path(GetCurrentProcessId(), base, size, got, ARRAYSIZE(got)) ==
+              DLLGUARD_MAP_FAIL);
+        FreeLibrary(m);
+        CHECK(dllcheck_mapped_path(GetCurrentProcessId(), base, size, got, ARRAYSIZE(got)) ==
+              DLLGUARD_MAP_GONE);
+        CHECK(dllcheck_hold(GetCurrentProcessId(), base, size, a, 1, &file) ==
+              DLLGUARD_MAP_GONE);
+        CHECK(file == NULL);
+    }
+    DeleteFileW(a);
+    RemoveDirectoryW(dir);
 }
 
 /* A plain data view of a file is not a loaded image, whatever file it names. */
@@ -1003,6 +1038,7 @@ int main(void)
     test_mapped_path_dead_process_gone();
     test_mapped_path_bad_base_fail();
     test_mapped_path_size_mismatch_fail();
+    test_mapped_path_freed_gone_wiped_fail();
     test_mapped_path_data_view_fail();
     test_missing_file_fails();
     test_temp_is_writable();

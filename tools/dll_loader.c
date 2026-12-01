@@ -1,5 +1,5 @@
-/* Test tool for M7.5: loads one DLL, optionally frees and deletes it at once, then waits.
-   Usage: dll_loader <dll> [--seconds N] [--free-delete]. No network, starts no process. */
+/* Test tool for M7.5: loads one DLL, optionally frees (and deletes) it at once, then waits.
+   Usage: dll_loader <dll> [--seconds N] [--free | --free-delete]. No network, starts no process. */
 #include <fcntl.h>
 #include <io.h>
 #include <stdio.h>
@@ -10,7 +10,7 @@ int wmain(int argc, wchar_t **argv)
 {
     const wchar_t *dll = NULL;
     DWORD seconds = 30;
-    BOOL free_delete = FALSE;
+    BOOL free_delete = FALSE, free_only = FALSE;
     HMODULE m;
     int i;
 
@@ -20,13 +20,15 @@ int wmain(int argc, wchar_t **argv)
             seconds = wcstoul(argv[++i], NULL, 10);
         else if (wcscmp(argv[i], L"--free-delete") == 0)
             free_delete = TRUE;
+        else if (wcscmp(argv[i], L"--free") == 0)
+            free_only = TRUE;
         else if (!dll)
             dll = argv[i];
         else
             dll = NULL, i = argc; /* extra argument: fall through to usage */
     }
     if (!dll) {
-        wprintf(L"kullanım: dll_loader <dll> [--seconds N] [--free-delete]\n");
+        wprintf(L"kullanım: dll_loader <dll> [--seconds N] [--free | --free-delete]\n");
         return 2;
     }
     m = LoadLibraryW(dll);
@@ -39,6 +41,10 @@ int wmain(int argc, wchar_t **argv)
         /* Gives the monitor a file that is gone by the time it looks at it. */
         FreeLibrary(m);
         wprintf(L"bırakıldı, silme %ls\n", DeleteFileW(dll) ? L"başarılı" : L"başarısız");
+    } else if (free_only) {
+        /* Unloaded while the process lives on: no mapping left at the base to look at. */
+        FreeLibrary(m);
+        wprintf(L"bırakıldı\n");
     }
     Sleep(seconds * 1000);
     return 0;

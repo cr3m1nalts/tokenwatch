@@ -480,12 +480,14 @@ static BOOL image_at(HANDLE h, ULONG64 base, ULONG64 size)
 int dllcheck_mapped_path(DWORD pid, ULONG64 base, ULONG64 size, wchar_t *path, size_t cch)
 {
     wchar_t nt[1024];
+    MEMORY_BASIC_INFORMATION mbi;
     HANDLE h;
     DWORD n, code;
     int r = DLLGUARD_MAP_FAIL;
 
-    /* Only a process that has really exited is GONE: for a live one the event path may
-       already name a different file (rename after load). */
+    /* GONE only when nothing is left at base (exited, or the image freed): anything still
+       there, even a damaged header, is FAIL, so code in the process cannot choose the
+       event-path check by wiping its own header. */
     h = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, pid);
     if (!h)
         return GetLastError() == ERROR_INVALID_PARAMETER ? DLLGUARD_MAP_GONE : DLLGUARD_MAP_FAIL;
@@ -500,7 +502,11 @@ int dllcheck_mapped_path(DWORD pid, ULONG64 base, ULONG64 size, wchar_t *path, s
     if (n && n < ARRAYSIZE(nt) - 1) {
         if (paths_nt_to_dos(nt, path, cch))
             r = DLLGUARD_MAP_OK;
-    } else if (GetExitCodeProcess(h, &code) && code != STILL_ACTIVE) {
+    } else if ((GetExitCodeProcess(h, &code) && code != STILL_ACTIVE) ||
+               (VirtualQueryEx(h, (LPCVOID)(ULONG_PTR)base, &mbi, sizeof(mbi)) == sizeof(mbi) &&
+                mbi.State == MEM_FREE)) {
+        /* Exited, or freed right after the load (Steam does this at startup): like an exit,
+           the event path is held and USN-dated against the load. */
         r = DLLGUARD_MAP_GONE;
     }
     CloseHandle(h);

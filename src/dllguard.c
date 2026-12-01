@@ -67,10 +67,12 @@ static decision alert(DWORD pid, const rule *r, const wchar_t *action, const wch
     return d;
 }
 
-/* dllguard_check; *file is the held DLL (NULL if none), released by the caller. */
+/* dllguard_check; *file is the held DLL (NULL if none), released by the caller. scan: the
+   job came from the startup scan, whose dll path is the process's own loader list (code
+   in the process can rewrite it) and whose loaded is the scan time, not the load. */
 static decision check(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64 base,
                       ULONG64 size, ULONG64 loaded, wchar_t *hash_out, wchar_t *path_out,
-                      HANDLE *file)
+                      BOOL scan, HANDLE *file)
 {
     decision none = { SEV_NONE, NULL, NULL, NULL, NULL };
     wchar_t signer[DLLGUARD_SIGNER_CCH] = L"", exe_signer[DLLGUARD_SIGNER_CCH] = L"";
@@ -89,13 +91,16 @@ static decision check(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64
         map = g_os.hold ? g_os.hold(pid, base, size, path_out, loaded, file) : DLLGUARD_MAP_FAIL;
     if (map != DLLGUARD_MAP_OK && !paths_copy(path_out, MAX_PATH, dll ? dll : L""))
         path_out[0] = L'\0';
-    /* Exited (or base unknown): only the event path is left, and the file there may have
-       been swapped since; held and dated against the load like a mapped one. */
+    /* A scan path is no kernel name: never fall back to it. */
+    if (map == DLLGUARD_MAP_GONE && scan)
+        map = DLLGUARD_MAP_FAIL;
+    /* Exited, image freed (or base unknown): only the event path is left, and the file there
+       may have been swapped since; held and dated against the load like a mapped one. */
     if (map == DLLGUARD_MAP_GONE)
         map = path_out[0] && g_os.hold ? g_os.hold(pid, 0, 0, path_out, loaded, file)
                                        : DLLGUARD_MAP_FAIL;
     /* Unreadable or not provably the loaded file (access denied, renamed past MAX_PATH,
-       image already freed or replaced, renamed, locked or changed since the load): the
+       renamed, locked or changed since the load): the
        event path proves nothing about the mapped file, unless only admins can write it
        (then it is outside the threat model whatever is mapped). */
     if (map != DLLGUARD_MAP_OK) {
@@ -129,20 +134,28 @@ static decision check(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64
     return alert(pid, r, DLLGUARD_SUSPECT, path_out, hash_out);
 }
 
-decision dllguard_check(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64 base,
-                        ULONG64 size, ULONG64 loaded, wchar_t *hash_out, wchar_t *path_out)
+static decision check_job(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64 base,
+                          ULONG64 size, ULONG64 loaded, wchar_t *hash_out, wchar_t *path_out,
+                          BOOL scan)
 {
     HANDLE file = NULL;
-    decision d = check(pid, exe, dll, base, size, loaded, hash_out, path_out, &file);
+    decision d = check(pid, exe, dll, base, size, loaded, hash_out, path_out, scan, &file);
     if (file && g_os.release)
         g_os.release(file);
     return d;
+}
+
+decision dllguard_check(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64 base,
+                        ULONG64 size, ULONG64 loaded, wchar_t *hash_out, wchar_t *path_out)
+{
+    return check_job(pid, exe, dll, base, size, loaded, hash_out, path_out, FALSE);
 }
 
 /* ---- Queue and worker ------------------------------------------------------------- */
 
 typedef struct {
     BOOL is_exit;
+    BOOL from_scan; /* posted by dllguard_post_load_wait: the startup scan */
     DWORD pid;
     ULONG64 base, size, loaded;
     wchar_t exe[MAX_PATH];
@@ -187,7 +200,8 @@ static DWORD WINAPI worker(LPVOID arg)
         if (j.is_exit) {
             dllguard_forget(j.pid);
         } else {
-            decision d = dllguard_check(j.pid, j.exe, j.dll, j.base, j.size, j.loaded, hash, path);
+            decision d = check_job(j.pid, j.exe, j.dll, j.base, j.size, j.loaded, hash, path,
+                                   j.from_scan);
             if (d.sev != SEV_NONE && g_cb)
                 g_cb(&d, j.pid, j.exe);
         }
@@ -276,6 +290,7 @@ static BOOL post_load(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64
 {
     job j;
     j.is_exit = FALSE;
+    j.from_scan = wait; /* only the startup scan waits for queue space */
     j.pid = pid;
     j.base = base;
     j.size = size;
@@ -304,6 +319,7 @@ void dllguard_post_exit(DWORD pid)
 {
     job j;
     j.is_exit = TRUE;
+    j.from_scan = FALSE;
     j.pid = pid;
     j.base = j.size = j.loaded = 0;
     j.exe[0] = j.dll[0] = L'\0';

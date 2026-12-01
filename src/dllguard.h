@@ -17,8 +17,8 @@
 #define DLLGUARD_QUEUE_MAX 2048
 
 #define DLLGUARD_MAP_OK 0
-#define DLLGUARD_MAP_GONE 1   /* process has exited: event path is used */
-#define DLLGUARD_MAP_FAIL 2   /* process alive but mapping unreadable */
+#define DLLGUARD_MAP_GONE 1   /* process exited or base freed: event path is used */
+#define DLLGUARD_MAP_FAIL 2   /* process alive but mapping unreadable or not the loaded image */
 
 typedef struct {
     /* FALSE: cannot tell (file gone, access denied). *out: file or an ancestor folder is
@@ -33,9 +33,10 @@ typedef struct {
     BOOL (*sha256)(const wchar_t *path, HANDLE file, wchar_t *hex, size_t cch);
     /* DOS path of the file really mapped at base in pid (follows renames). size: image
        size from the event (0 = unknown); an image of another size at base is not the
-       one loaded. Returns DLLGUARD_MAP_OK; DLLGUARD_MAP_GONE (process exited: the event path is used then);
-       DLLGUARD_MAP_FAIL (process alive but mapping unreadable: the load alerts as
-       unverified). NULL field with a known base counts as DLLGUARD_MAP_FAIL. */
+       one loaded. Returns DLLGUARD_MAP_OK; DLLGUARD_MAP_GONE (process exited, or base is
+       free memory: the image was unloaded; the event path is used then); DLLGUARD_MAP_FAIL
+       (process alive and something at base, but not readable as the loaded image: the
+       load alerts as unverified). NULL field with a known base counts as DLLGUARD_MAP_FAIL. */
     int (*mapped_path)(DWORD pid, ULONG64 base, ULONG64 size, wchar_t *path, size_t cch);
     /* Opens path so it cannot be renamed, deleted or written while *file is held, and
        accepts it only if it has not changed since loaded (FILETIME, 0 = unknown). base
@@ -67,8 +68,10 @@ void dllguard_stop(void);                    /* drains nothing more, joins; safe
 /* Any thread; copies. FALSE when the queue is full (counted, see dllguard_dropped). */
 BOOL dllguard_post_load(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64 base,
                         ULONG64 size, ULONG64 loaded);
-/* Not for the ETW callback: blocks while the queue is full. FALSE once dllguard_stop has
-   begun (until the next start). */
+/* The startup scan only (its dll path comes from the process's own loader list, so a
+   freed image there alerts as unverified instead of falling back to that path). Not for
+   the ETW callback: blocks while the queue is full. FALSE once dllguard_stop has begun
+   (until the next start). */
 BOOL dllguard_post_load_wait(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64 base,
                              ULONG64 size, ULONG64 loaded);
 void dllguard_post_exit(DWORD pid);          /* queued behind earlier loads of pid */
