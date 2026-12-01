@@ -49,6 +49,9 @@ add_executable(tokenwatch
   src/tokenwatch.manifest
 )
 target_compile_definitions(tokenwatch PRIVATE TW_VERSION=L"${PROJECT_VERSION}")
+# A window app (no console window); wmain stays the entry point.
+set_target_properties(tokenwatch PROPERTIES WIN32_EXECUTABLE TRUE)
+target_link_options(tokenwatch PRIVATE /ENTRY:wmainCRTStartup)
 target_link_libraries(tokenwatch PRIVATE twcore advapi32 tdh wintrust crypt32 bcrypt comctl32 ole32 d2d1 dwmapi uxtheme)
 
 add_executable(fake_reader tools/fake_reader.c)

@@ -31,6 +31,16 @@ enum {
 };
 typedef void (*alert_tray_cb)(int event);
 
+/* The hidden tray window's class; a second start posts the registered ALERT_SHOW_MESSAGE
+   to it so the running instance opens its window (ALERT_TRAY_OPEN). */
+#define ALERT_TRAY_CLASS L"TokenWatchTray"
+
+/* Diagnostics log in %ProgramData%\TokenWatch (stderr of the window app); past TW_LOG_MAX
+   bytes it is renamed to .old at the next start. */
+#define TW_LOG_NAME L"tokenwatch.log"
+#define TW_LOG_MAX (1024 * 1024)
+#define ALERT_SHOW_MESSAGE L"TokenWatch-show"
+
 /* Main thread. Creates %ProgramData%\TokenWatch, the alert queue and the tray icon. */
 BOOL alert_init(void);
 void alert_shutdown(void);

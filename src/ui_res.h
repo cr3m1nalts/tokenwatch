@@ -24,6 +24,8 @@
 
 #define IDC_ABOUT_SOURCE  303
 #define IDC_ABOUT_LICENSE 305
+#define IDC_ABOUT_LOG     306 /* tail of tokenwatch.log, read-only */
+#define IDC_ABOUT_COPY    307
 
 #define IDC_ALERT_LIST   400
 #define IDC_ALERT_DETAIL 401
@@ -53,5 +55,6 @@
 #define IDC_STATUS_ROW3  503
 #define IDC_STATUS_ROW4  504
 #define IDC_STATUS_MORE  505
+#define IDC_STATUS_DECOY 506 /* "Kur" / "Kaldır" on the decoy monitoring row */
 
 #endif

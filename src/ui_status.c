@@ -2,6 +2,7 @@
 
 #include <wchar.h>
 
+#include "decoy.h"
 #include "etw.h"
 #include "paths.h"
 #include "rules.h"
@@ -189,6 +190,50 @@ void layout_status(HWND d)
         SetRect(&g_lay.mon[k], m, y, m + cw, y + row_h);
         y += step;
     }
+    /* "Kur" / "Kaldır" at the right end of the decoy row; its count is drawn left of it. */
+    c = GetDlgItem(d, IDC_STATUS_DECOY);
+    if (c) {
+        int bw = button_width(c), bh = sdip(d, S_BTN_H);
+        const RECT *r = &g_lay.mon[MON_ROWS - 1];
+        SetWindowPos(c, NULL, r->right - sdip(d, S_PAD) - bw, (r->top + r->bottom - bh) / 2, bw, bh,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}
+
+/* The decoy row's button: on the row card, so not draw_button (that one sits on the page). */
+static void draw_decoy_button(const DRAWITEMSTRUCT *di)
+{
+    UINT dpi = GetDpiForWindow(di->hwndItem);
+    RECT r = di->rcItem;
+    wchar_t text[32];
+    if (!GetWindowTextW(di->hwndItem, text, ARRAYSIZE(text)))
+        text[0] = 0;
+    FillRect(di->hDC, &r, card_brush());
+    draw_button_face(di->hDC, dpi, &r, theme_get()->card, text, TW_FONT_SMALL, rules_decoy_count() == 0,
+                     !(di->itemState & ODS_DISABLED), (di->itemState & ODS_SELECTED) != 0);
+    if ((di->itemState & ODS_FOCUS) && !(di->itemState & ODS_NOFOCUSRECT))
+        theme_draw_focus(di->hDC, &r);
+}
+
+/* Installs or removes the decoys (files only for apps that are not installed; decoy.c),
+   then loads the new list so detection follows at once. Details go to the log. */
+static void toggle_decoys(void)
+{
+    BOOL had = rules_decoy_count() > 0;
+    int rc = had ? decoy_remove() : decoy_install();
+    wchar_t t[256];
+    rules_reload_decoys();
+    if (rc != 0)
+        ui_message(g_main, L"Tuzaklar", had ? L"Tuzaklar kaldırılamadı. Ayrıntı Hakkında sayfasındaki "
+                                              L"tanılama kaydında."
+                                            : L"Tuzaklar kurulamadı. Ayrıntı Hakkında sayfasındaki "
+                                              L"tanılama kaydında.", TRUE);
+    else if (!had && paths_format(t, ARRAYSIZE(t),
+                                  L"%d tuzak dosyası kuruldu. Bunlara dokunan her program YÜKSEK uyarı "
+                                  L"verir. Kurulu olan uygulamaların klasörlerine tuzak konmadı.",
+                                  rules_decoy_count()))
+        ui_message(g_main, L"Tuzaklar", t, FALSE);
+    refresh_status();
 }
 
 /* If the focused control is about to be hidden, focus moves to the menu (ui.c does the same
@@ -227,6 +272,8 @@ void refresh_status(void)
         paths_copy(g_lost, ARRAYSIZE(g_lost), L"bilinmiyor");
     if (!paths_format(g_decoys, ARRAYSIZE(g_decoys), L"%d", rules_decoy_count()))
         g_decoys[0] = 0;
+    SetDlgItemTextW(d, IDC_STATUS_DECOY, rules_decoy_count() ? L"Kaldır" : L"Kur");
+    InvalidateRect(GetDlgItem(d, IDC_STATUS_DECOY), NULL, FALSE);
 
     for (i = 0; i < g_rows_n; i++) { /* the row text for screen readers */
         wchar_t t[MAX_PATH + 340], u[2 * (MAX_PATH + 340)];
@@ -361,6 +408,8 @@ static void paint_status(HWND d, HDC dc)
         SelectObject(dc, of);
         t = g_lay.mon[k];
         t.right -= pad;
+        if (k == MON_ROWS - 1) /* left of the "Kur" / "Kaldır" button */
+            t.right -= button_width(GetDlgItem(d, IDC_STATUS_DECOY)) + sdip(d, 12);
         t.left = t.right - sz.cx;
         text_at(dc, TW_FONT_BODY, dpi, c->text2, value, &t, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
         two_lines(dc, dpi, &g_lay.mon[k], g_lay.mon[k].left + pad, t.left - pad, TW_FONT_BODY, mon_title[k],
@@ -459,6 +508,8 @@ INT_PTR CALLBACK status_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
             draw_row(di);
         else if (di->CtlID == IDC_STATUS_MORE)
             draw_more(di);
+        else if (di->CtlID == IDC_STATUS_DECOY)
+            draw_decoy_button(di);
         else
             return FALSE;
         return TRUE;
@@ -480,6 +531,10 @@ INT_PTR CALLBACK status_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         }
         if (HIWORD(wp) == BN_CLICKED && LOWORD(wp) == IDC_STATUS_MORE) {
             ui_select_page(TAB_ALERTS);
+            return TRUE;
+        }
+        if (HIWORD(wp) == BN_CLICKED && LOWORD(wp) == IDC_STATUS_DECOY) {
+            toggle_decoys();
             return TRUE;
         }
         break;

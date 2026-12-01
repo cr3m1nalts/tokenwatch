@@ -21,18 +21,28 @@
 
 static HANDLE g_stop_event;
 
+/* Global\ and created by an elevated process: only admins can open it to stop the monitor,
+   and a second start finds it (the second start would stop the first one's ETW session). */
+#define STOP_EVENT_NAME L"Global\\TokenWatch-stop"
+
 static void print_usage(void)
 {
-    fwprintf(stderr, L"kullanım: tokenwatch [--version | --install-decoys | --remove-decoys | --no-audit]\n"
+    fwprintf(stderr, L"kullanım: tokenwatch [--version | --install-decoys | --remove-decoys | "
+                     L"--no-audit | --stop]\n"
                      L"argümansız: izlemeyi başlatır (yönetici gerekir)\n"
-                     L"--no-audit: süreç erişimi izlemesi kapalı başlatır (test için)\n");
+                     L"--no-audit: süreç erişimi izlemesi kapalı başlatır (test için)\n"
+                     L"--stop: çalışan TokenWatch'u düzgünce kapatır\n");
 }
 
-static BOOL WINAPI on_ctrl(DWORD type)
+static int stop_running(void)
 {
-    (void)type;
-    SetEvent(g_stop_event);
-    return TRUE;
+    HANDLE e = OpenEventW(EVENT_MODIFY_STATE, FALSE, STOP_EVENT_NAME);
+    BOOL ok = e && SetEvent(e);
+    if (e)
+        CloseHandle(e);
+    if (!ok)
+        fwprintf(stderr, L"çalışan TokenWatch bulunamadı (%lu)\n", GetLastError());
+    return ok ? 0 : 1;
 }
 
 static void dispatch(tw_event *ev)
@@ -395,6 +405,19 @@ static int run(void)
         fwprintf(stderr, L"hata: yönetici yetkisi gerekli. Terminali yönetici olarak açın.\n");
         return 1;
     }
+    g_stop_event = CreateEventW(NULL, TRUE, FALSE, STOP_EVENT_NAME);
+    if (g_stop_event && GetLastError() == ERROR_ALREADY_EXISTS) {
+        /* Already running: show that one instead of starting a second monitor. */
+        HWND tray = FindWindowW(ALERT_TRAY_CLASS, NULL);
+        if (tray)
+            PostMessageW(tray, RegisterWindowMessageW(ALERT_SHOW_MESSAGE), 0, 0);
+        CloseHandle(g_stop_event);
+        return 0;
+    }
+    if (!g_stop_event) {
+        fwprintf(stderr, L"hata: başlatılamadı (%lu)\n", GetLastError());
+        return 1;
+    }
     /* Fail closed: without it, unreadable callers keep exe=NULL and still alert. */
     if (!enable_debug_privilege())
         fwprintf(stderr, L"uyarı: SeDebugPrivilege açılamadı (%lu); bazı sistem süreçleri 'bilinmiyor' görünebilir\n",
@@ -405,15 +428,6 @@ static int run(void)
     print_rules();
     if (!alert_init()) {
         fwprintf(stderr, L"hata: %%ProgramData%%\\TokenWatch hazırlanamadı (%lu)\n", GetLastError());
-        return 1;
-    }
-
-    g_stop_event = CreateEventW(NULL, TRUE, FALSE, NULL);
-    /* A parent that ignores Ctrl+C passes that flag on; restore it so Ctrl+C always
-       reaches on_ctrl and the ETW session is closed cleanly. */
-    SetConsoleCtrlHandler(NULL, FALSE);
-    if (!g_stop_event || !SetConsoleCtrlHandler(on_ctrl, TRUE)) {
-        fwprintf(stderr, L"hata: başlatılamadı (%lu)\n", GetLastError());
         return 1;
     }
 
@@ -449,7 +463,7 @@ static int run(void)
         scan = CreateThread(NULL, 0, scan_running, NULL, 0, NULL);
     if (dll_ok && !scan)
         fwprintf(stderr, L"uyarı: açılış DLL taraması başlatılamadı (%lu)\n", GetLastError());
-    wprintf(L"izleniyor (çıkmak için Ctrl+C)\n");
+    wprintf(L"izleniyor (çıkmak için tepsi > Çıkış ya da tokenwatch --stop)\n");
     fflush(stdout);
 
     main_loop();
@@ -467,10 +481,43 @@ static int run(void)
     return 0;
 }
 
+/* A window app has no console: unless the caller captures stderr (test scripts do), both
+   streams go to the log the About page shows. Its folder is made private first. */
+static void open_log(void)
+{
+    wchar_t dir[MAX_PATH], path[MAX_PATH], old[MAX_PATH];
+    WIN32_FILE_ATTRIBUTE_DATA fa;
+    FILE *f;
+
+    if (!is_elevated() || !ExpandEnvironmentStringsW(L"%ProgramData%\\TokenWatch", dir, MAX_PATH) ||
+        !paths_ensure_private_dir(dir) ||
+        !paths_format(path, MAX_PATH, L"%ls\\%ls", dir, TW_LOG_NAME) ||
+        !paths_format(old, MAX_PATH, L"%ls.old", path))
+        return;
+    if (GetFileAttributesExW(path, GetFileExInfoStandard, &fa) &&
+        (fa.nFileSizeHigh || fa.nFileSizeLow > TW_LOG_MAX))
+        MoveFileExW(path, old, MOVEFILE_REPLACE_EXISTING);
+    if (_wfreopen_s(&f, path, L"a, ccs=UTF-8", stderr) != 0)
+        return;
+    _dup2(_fileno(stderr), _fileno(stdout));
+    _setmode(_fileno(stdout), _O_U8TEXT);
+    setvbuf(stdout, NULL, _IONBF, 0);
+    {
+        SYSTEMTIME st;
+        GetLocalTime(&st);
+        fwprintf(stderr, L"--- %04u-%02u-%02u %02u:%02u:%02u tokenwatch %ls başladı\n", st.wYear,
+                 st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, TW_VERSION);
+    }
+}
+
 int wmain(int argc, wchar_t **argv)
 {
-    _setmode(_fileno(stdout), _O_U16TEXT);
-    _setmode(_fileno(stderr), _O_U16TEXT);
+    if (GetStdHandle(STD_ERROR_HANDLE)) {
+        _setmode(_fileno(stdout), _O_U16TEXT);
+        _setmode(_fileno(stderr), _O_U16TEXT);
+    } else {
+        open_log();
+    }
 
     if (argc == 2 && wcscmp(argv[1], L"--version") == 0) {
         wprintf(L"tokenwatch %ls\n", TW_VERSION);
@@ -478,6 +525,8 @@ int wmain(int argc, wchar_t **argv)
     }
     if (argc == 1)
         return run();
+    if (argc == 2 && wcscmp(argv[1], L"--stop") == 0)
+        return stop_running();
     if (argc == 2 && wcscmp(argv[1], L"--no-audit") == 0) {
         etw_disable_audit();
         wprintf(L"Süreç erişimi izleme kapalı (--no-audit).\n");

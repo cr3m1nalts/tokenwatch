@@ -546,6 +546,14 @@ int rules_count(void) { return g_rule_count; }
 const rule *rules_get(int i) { return &g_rules[i]; }
 int rules_decoy_count(void) { return g_decoy_count; }
 
+void rules_reload_decoys(void)
+{
+    AcquireSRWLockExclusive(&g_lock);
+    g_decoy_count = 0;
+    load_decoys();
+    ReleaseSRWLockExclusive(&g_lock);
+}
+
 const rule *rules_match(const wchar_t *path)
 {
     int i;

@@ -60,6 +60,8 @@ void rules_add_decoy(const wchar_t *path);
 int rules_count(void);
 const rule *rules_get(int i);
 int rules_decoy_count(void);
+/* Re-reads decoys.txt after the Status page installed or removed the decoys. */
+void rules_reload_decoys(void);
 
 /* Rule protecting path, or NULL. path must be a normalized DOS path. */
 const rule *rules_match(const wchar_t *path);

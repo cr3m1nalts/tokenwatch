@@ -28,6 +28,7 @@ static alert_rec g_high[HIGH_HISTORY]; /* unread, oldest first */
 static int g_high_count;
 /* Set before the ETW thread starts, cleared after it stopped: alert_emit reads it there. */
 static HWND g_wnd;
+static UINT g_show_msg; /* ALERT_SHOW_MESSAGE */
 static NOTIFYICONDATAW g_nid;
 static BOOL g_tray;
 static BOOL g_draining, g_drain_again;
@@ -399,6 +400,15 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             show_tray_menu(hwnd, (short)LOWORD(wp), (short)HIWORD(wp));
         return 0;
     }
+    if (msg == g_show_msg && msg) {
+        notify(ALERT_TRAY_OPEN);
+        return 0;
+    }
+    /* No console any more to deliver the shutdown: stop like "Çıkış". */
+    if (msg == WM_ENDSESSION && wp) {
+        notify(ALERT_TRAY_EXIT);
+        return 0;
+    }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
@@ -408,7 +418,8 @@ static void init_tray(void)
     ZeroMemory(&wc, sizeof(wc));
     wc.lpfnWndProc = wnd_proc;
     wc.hInstance = GetModuleHandleW(NULL);
-    wc.lpszClassName = L"TokenWatchTray";
+    wc.lpszClassName = ALERT_TRAY_CLASS;
+    g_show_msg = RegisterWindowMessageW(ALERT_SHOW_MESSAGE);
     if (!RegisterClassW(&wc))
         return;
     g_wnd = CreateWindowExW(0, wc.lpszClassName, L"TokenWatch", 0, 0, 0, 0, 0, NULL, NULL,

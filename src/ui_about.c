@@ -1,5 +1,6 @@
 #include "ui_internal.h"
 
+#include <string.h>
 #include <wchar.h>
 
 #include "paths.h"
@@ -18,6 +19,9 @@
 #define B_TOP_H 72
 #define B_SRC_H 64
 #define B_EDIT_H 20
+#define B_LOG_HEAD 44 /* "Tanılama kaydı" title row with the copy button */
+#define B_BTN_H 32
+#define LOG_TAIL_BYTES (32 * 1024)
 
 static const wchar_t *const ABOUT_DESC =
     L"TokenWatch, tarayıcı ve uygulama kimlik bilgisi dosyalarına yetkisiz erişimi izleyen ve haber veren "
@@ -26,10 +30,51 @@ static const wchar_t *const ABOUT_PRIVACY =
     L"Tamamen yerel çalışır: ağ kodu, sunucu ve telemetri yoktur. Kayıtlar yalnızca %ProgramData%\\TokenWatch "
     L"klasöründe tutulur.";
 
-static RECT g_top, g_desc, g_priv, g_src; /* from layout_about (page client pixels) */
+static RECT g_top, g_desc, g_priv, g_src, g_log; /* from layout_about (page client pixels) */
 static wchar_t g_ver[64];
 static HICON g_app;
 static int g_app_dpi;
+
+/* The last LOG_TAIL_BYTES of the UTF-8 log, from the first whole line, with CRLF line ends
+   for the edit control. The log stays open for appending in this process: share it. */
+static void load_log_tail(HWND edit)
+{
+    static char raw[LOG_TAIL_BYTES + 1];
+    static wchar_t wide[LOG_TAIL_BYTES + 1], text[2 * LOG_TAIL_BYTES + 1];
+    wchar_t path[MAX_PATH];
+    LARGE_INTEGER size, at;
+    HANDLE h;
+    DWORD got = 0;
+    const char *start = raw;
+    int n, i, k = 0;
+
+    text[0] = L'\0';
+    if (ExpandEnvironmentStringsW(L"%ProgramData%\\TokenWatch\\" TW_LOG_NAME, path, MAX_PATH) &&
+        (h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                         NULL, OPEN_EXISTING, 0, NULL)) != INVALID_HANDLE_VALUE) {
+        if (GetFileSizeEx(h, &size)) {
+            at.QuadPart = size.QuadPart > LOG_TAIL_BYTES ? size.QuadPart - LOG_TAIL_BYTES : 0;
+            if (SetFilePointerEx(h, at, NULL, FILE_BEGIN) && ReadFile(h, raw, LOG_TAIL_BYTES, &got, NULL)) {
+                raw[got] = '\0';
+                if (at.QuadPart > 0 && (start = strchr(raw, '\n')) != NULL)
+                    start++; /* cut mid-line */
+                else if (at.QuadPart > 0)
+                    start = raw + got;
+            }
+        }
+        CloseHandle(h);
+    }
+    n = got ? MultiByteToWideChar(CP_UTF8, 0, start, (int)(raw + got - start), wide, LOG_TAIL_BYTES) : 0;
+    for (i = 0; i < n; i++) {
+        if (wide[i] == L'\n' && (i == 0 || wide[i - 1] != L'\r'))
+            text[k++] = L'\r';
+        text[k++] = wide[i];
+    }
+    text[k] = L'\0';
+    SetWindowTextW(edit, k ? text : L"Henüz kayıt yok.");
+    SendMessageW(edit, EM_SETSEL, (WPARAM)k, (LPARAM)k); /* newest at the bottom, in view */
+    SendMessageW(edit, EM_SCROLLCARET, 0, 0);
+}
 
 void update_about(void)
 {
@@ -42,6 +87,7 @@ void update_about(void)
     /* Selectable and copyable: read-only edits on the source card. */
     SetDlgItemTextW(d, IDC_ABOUT_SOURCE, TW_SOURCE_URL);
     SetDlgItemTextW(d, IDC_ABOUT_LICENSE, L"Lisans: MIT");
+    load_log_tail(GetDlgItem(d, IDC_ABOUT_LOG));
     InvalidateRect(d, NULL, FALSE);
 }
 
@@ -76,6 +122,16 @@ void layout_about(HWND d)
     ew = dpx(d, 110);
     put(d, IDC_ABOUT_SOURCE, g_src.left + pad, g_src.top + dpx(d, B_SRC_H) / 2 + dpx(d, 1), g_src.right - g_src.left - 3 * pad - ew, eh);
     put(d, IDC_ABOUT_LICENSE, g_src.right - pad - ew, (g_src.top + g_src.bottom - eh) / 2, ew, eh);
+    /* The diagnostics card takes the rest of the page: title row with the copy button, the
+       log text below. */
+    y = g_src.bottom + gap;
+    SetRect(&g_log, m, y, w - m, h > y + dpx(d, 2 * B_LOG_HEAD) ? h - gap : y + dpx(d, 2 * B_LOG_HEAD));
+    {
+        int bw = button_width(GetDlgItem(d, IDC_ABOUT_COPY)), bh = dpx(d, B_BTN_H);
+        put(d, IDC_ABOUT_COPY, g_log.right - pad / 2 - bw, g_log.top + (dpx(d, B_LOG_HEAD) - bh) / 2, bw, bh);
+    }
+    put(d, IDC_ABOUT_LOG, g_log.left + pad, g_log.top + dpx(d, B_LOG_HEAD), g_log.right - g_log.left - 2 * pad,
+        g_log.bottom - g_log.top - dpx(d, B_LOG_HEAD) - pad / 2);
     InvalidateRect(d, NULL, FALSE);
 }
 
@@ -110,6 +166,7 @@ static void paint_about(HWND d, HDC dc)
     fill_card(d, &g_desc);
     fill_card(d, &g_priv);
     fill_card(d, &g_src);
+    fill_card(d, &g_log);
     theme_paint_end();
 
     SetBkMode(dc, TRANSPARENT);
@@ -131,6 +188,10 @@ static void paint_about(HWND d, HDC dc)
 
     SetRect(&t, g_src.left + pad, g_src.top, g_src.right - pad, g_src.top + dpx(d, B_SRC_H) / 2 + dpx(d, 2));
     draw_text(dc, TW_FONT_BODY, dpi, c->text, L"Kaynak kod", &t, DT_SINGLELINE | DT_BOTTOM | DT_LEFT | DT_END_ELLIPSIS);
+
+    SetRect(&t, g_log.left + pad, g_log.top, g_log.right - pad, g_log.top + dpx(d, B_LOG_HEAD));
+    draw_text(dc, TW_FONT_BODY, dpi, c->text, L"Tanılama kaydı (hata bildirirken kopyalayın)", &t,
+              DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
 }
 
 INT_PTR CALLBACK about_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
@@ -148,12 +209,28 @@ INT_PTR CALLBACK about_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         }
         return TRUE;
     }
-    case WM_CTLCOLORSTATIC: /* the read-only edits sit on a card; the URL in the secondary color */
-        if ((HWND)lp == GetDlgItem(dlg, IDC_ABOUT_SOURCE) || (HWND)lp == GetDlgItem(dlg, IDC_ABOUT_LICENSE)) {
-            SetTextColor((HDC)wp, (HWND)lp == GetDlgItem(dlg, IDC_ABOUT_SOURCE) ? theme_get()->text2
-                                                                                  : theme_get()->text);
+    case WM_CTLCOLORSTATIC: /* the read-only edits sit on a card; the URL and log in the secondary color */
+        if ((HWND)lp == GetDlgItem(dlg, IDC_ABOUT_SOURCE) || (HWND)lp == GetDlgItem(dlg, IDC_ABOUT_LICENSE) ||
+            (HWND)lp == GetDlgItem(dlg, IDC_ABOUT_LOG)) {
+            SetTextColor((HDC)wp, (HWND)lp == GetDlgItem(dlg, IDC_ABOUT_LICENSE) ? theme_get()->text
+                                                                                   : theme_get()->text2);
             SetBkColor((HDC)wp, theme_get()->card);
             return (INT_PTR)card_brush();
+        }
+        break;
+    case WM_DRAWITEM:
+        if (((const DRAWITEMSTRUCT *)lp)->CtlID == IDC_ABOUT_COPY) {
+            draw_button((const DRAWITEMSTRUCT *)lp, FALSE);
+            return TRUE;
+        }
+        break;
+    case WM_COMMAND:
+        if (LOWORD(wp) == IDC_ABOUT_COPY) {
+            HWND log = GetDlgItem(dlg, IDC_ABOUT_LOG);
+            load_log_tail(log); /* the newest lines, not those of when the page opened */
+            SendMessageW(log, EM_SETSEL, 0, -1);
+            SendMessageW(log, WM_COPY, 0, 0);
+            return TRUE;
         }
         break;
     case WM_DESTROY:
