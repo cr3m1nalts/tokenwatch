@@ -54,8 +54,9 @@ static const rule_template DEFAULT_RULES[] = {
     { L"chrome", &GUIDE_BROWSER, L"%LOCALAPPDATA%\\Google\\Chrome\\User Data", BROWSER_LEAVES,
       { L"%ProgramFiles%\\Google\\Chrome\\Application" } },
     { L"edge", &GUIDE_BROWSER, L"%LOCALAPPDATA%\\Microsoft\\Edge\\User Data", BROWSER_LEAVES,
+      /* No EdgeWebView: WebView2 keeps each host app's data, not the Edge profile, and as an
+         owner every WebView2 host opening its own child raised "tanıtıcı kopyalama". */
       { L"%ProgramFiles(x86)%\\Microsoft\\Edge\\Application",
-        L"%ProgramFiles(x86)%\\Microsoft\\EdgeWebView",
         L"%ProgramFiles(x86)%\\Microsoft\\EdgeUpdate" } },
     { L"brave", &GUIDE_BROWSER, L"%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data",
       BROWSER_LEAVES, { L"%ProgramFiles%\\BraveSoftware\\Brave-Browser\\Application" }, { NULL },
@@ -109,7 +110,9 @@ static const wchar_t *const PROC_ACCESS_EXES[] = {
     /* Seen in the M7 test run: WMI and the shell read process memory for status. */
     L"%SystemRoot%\\System32\\wbem\\WmiPrvSE.exe", L"%SystemRoot%\\explorer.exe",
     /* Software Protection service: duplicated an msedge.exe handle in the M7 30-minute run. */
-    L"%SystemRoot%\\System32\\sppsvc.exe" };
+    L"%SystemRoot%\\System32\\sppsvc.exe",
+    /* Shell Infrastructure Host: read msedge.exe memory in the 2026-11-30 run. */
+    L"%SystemRoot%\\System32\\sihost.exe" };
 
 static rule g_rules[MAX_RULES];
 static int g_rule_count;

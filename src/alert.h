@@ -16,6 +16,7 @@ struct alert_rec {
     wchar_t exe[MAX_PATH];
     wchar_t file[MAX_PATH * 2];
     wchar_t sha256[RULE_SHA256_CCH]; /* DLL alerts; empty otherwise */
+    DWORD access; /* process-open alerts: desired access mask, else 0 */
 };
 typedef struct alert_rec alert_rec;
 

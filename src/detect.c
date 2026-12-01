@@ -132,6 +132,7 @@ static decision make(const tw_event *ev, const rule *r, severity sev, const wcha
     d.action = action;
     d.rule = r;
     d.path = path;
+    d.access = ev->type == EV_PROC_OPEN ? ev->access : 0;
     return d;
 }
 

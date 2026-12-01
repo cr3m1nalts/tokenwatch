@@ -43,6 +43,7 @@ typedef struct {
     const rule *rule;
     const wchar_t *path;   /* protected file the alert is about */
     const wchar_t *sha256; /* DLL alerts: hex or NULL */
+    DWORD access;          /* process-open alerts: desired access mask, else 0 */
 } decision;
 
 /* Clears the FileObject table and the suppression history. */

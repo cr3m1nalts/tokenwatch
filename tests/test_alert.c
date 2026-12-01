@@ -83,6 +83,13 @@ static void test_jsonl_sha256(void)
     alert_drain();
     last_line(line, sizeof(line));
     CHECK(line[0] && strstr(line, "sha256") == NULL);
+    CHECK(strstr(line, "0x") == NULL); /* no access field without a process open */
+
+    d.access = PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION;
+    alert_emit(&d, 7, L"C:\\App\\app.exe");
+    alert_drain();
+    last_line(line, sizeof(line));
+    CHECK(strstr(line, "\"eri\xc5\x9fim\":\"0x00001040\"}") != NULL);
     alert_shutdown();
     DeleteFileW(alert_jsonl_path());
 }

@@ -127,6 +127,7 @@ void alert_emit(const decision *d, DWORD pid, const wchar_t *exe)
         a->file[0] = L'\0';
     if (!d->sha256 || !paths_copy(a->sha256, ARRAYSIZE(a->sha256), d->sha256))
         a->sha256[0] = L'\0';
+    a->access = d->access;
     LeaveCriticalSection(&g_lock);
     SetEvent(g_queue_event);
     /* The event only wakes main_loop. While a modal loop runs (MessageBox, the confirm
@@ -163,6 +164,9 @@ static BOOL write_jsonl(const alert_rec *a)
         !alert_escape_json(exe_or_unknown(a), exe, ARRAYSIZE(exe)))
         return FALSE;
     if (a->sha256[0] && !paths_format(hash, ARRAYSIZE(hash), L",\"sha256\":\"%ls\"", a->sha256))
+        return FALSE;
+    /* Never both: sha256 comes only with DLL alerts, access only with process opens. */
+    if (a->access && !paths_format(hash, ARRAYSIZE(hash), L",\"erişim\":\"0x%08lX\"", a->access))
         return FALSE;
     if (!paths_format(line, ARRAYSIZE(line),
                    L"{\"zaman\":\"%04u-%02u-%02uT%02u:%02u:%02u.%03uZ\",\"önem\":\"%ls\","
