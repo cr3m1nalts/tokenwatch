@@ -636,6 +636,12 @@ static void test_proc_access_system(void)
     const rule *r;
     GetEnvironmentVariableW(L"SystemRoot", root, MAX_PATH);
     rules_init(); /* expands from the real %SystemRoot% */
+    {
+        /* Only a game launcher opts in to medium for its descendants' handle copies. */
+        int i;
+        for (i = 0; i < rules_count(); i++)
+            CHECK(!rules_get(i)->descendant_dup_ok || wcscmp(rules_get(i)->name, L"steam") == 0);
+    }
     rules_add(L"steam", L"C:\\PF\\Steam\\config", NULL, L"C:\\PF\\Steam");
     r = find(L"steam");
     rules_set_signature_check(sig_stub);

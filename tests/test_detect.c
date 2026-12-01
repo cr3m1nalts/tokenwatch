@@ -154,8 +154,11 @@ static void test_process_access(void)
     CHECK(send_proc(EV_PROC_OPEN, 20, STEALER, CHROME, PROCESS_DUP_HANDLE, NULL) == SEV_YUKSEK);
     setup();
     {
-        /* Handles from the app that started it (a Steam game): medium. Injection is not. */
+        /* Handles from the app that started it: a file the browser opened for the user
+           stays high; only a rule that opts in (a game launcher) gives medium, and
+           injection is high there too. */
         tw_event ev;
+        rule *chrome = (rule *)rules_owner(CHROME); /* test only: flip the opt-in */
         ZeroMemory(&ev, sizeof(ev));
         ev.type = EV_PROC_OPEN;
         ev.pid = 21;
@@ -164,10 +167,18 @@ static void test_process_access(void)
         ev.access = PROCESS_DUP_HANDLE;
         ev.from_descendant = TRUE;
         ev.time_ms = 1000;
-        CHECK(detect_event(&ev).sev == SEV_ORTA);
+        CHECK(chrome && !chrome->descendant_dup_ok);
+        CHECK(detect_event(&ev).sev == SEV_YUKSEK);
+        if (chrome)
+            chrome->descendant_dup_ok = TRUE;
         ev.pid = 22;
+        CHECK(detect_event(&ev).sev == SEV_ORTA);
+        ev.pid = 23;
+        ev.exe = L"C:\\U\\x\\other.exe"; /* the stealer's YÜKSEK above is suppressed */
         ev.access = PROCESS_DUP_HANDLE | PROCESS_VM_WRITE;
         CHECK(detect_event(&ev).sev == SEV_YUKSEK);
+        if (chrome)
+            chrome->descendant_dup_ok = FALSE;
     }
     setup();
     CHECK(send_proc(EV_PROC_OPEN, 20, STEALER, CHROME, PROCESS_VM_READ, NULL) == SEV_ORTA);

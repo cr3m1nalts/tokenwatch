@@ -31,6 +31,10 @@ typedef struct {
     int dll_ok_count;
     wchar_t signers[RULE_MAX_SIGNER][256]; /* extra DLL signers trusted for this rule's processes (exact DN) */
     int signer_count;
+    /* A process this app started (or its starter...) taking its handles is ORTA, not
+       YÜKSEK. Only for apps that start their own programs (a game launcher), never for one
+       that opens downloaded or received files (browsers, chat apps). */
+    BOOL descendant_dup_ok;
     BOOL is_decoy;
     BOOL disabled;                        /* rules.ini [rule-off]; skipped by matching */
     /* Storage for rules defined in rules.ini. */

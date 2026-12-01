@@ -48,6 +48,7 @@ typedef struct {
     const wchar_t *allow[RULE_MAX_ALLOW];
     const wchar_t *exclude[RULE_MAX_EXCLUDE];
     const wchar_t *signers[RULE_MAX_SIGNER]; /* DNs as dllcheck_signer prints them */
+    BOOL descendant_dup_ok; /* see rule.descendant_dup_ok; off unless set here */
 } rule_template;
 
 static const rule_template DEFAULT_RULES[] = {
@@ -78,7 +79,10 @@ static const rule_template DEFAULT_RULES[] = {
       /* Valve's older certificate (winh264.dll, CSERHelper.dll) and NVIDIA's (GfnRuntimeSdk.dll),
          measured with dllcheck_signer on a Steam install. */
       { L"C=US, S=WA, L=Bellevue, O=Valve, CN=Valve",
-        L"C=US, S=California, L=Santa Clara, O=Nvidia Corporation, OU=IT-MIS, CN=Nvidia Corporation" } },
+        L"C=US, S=California, L=Santa Clara, O=Nvidia Corporation, OU=IT-MIS, CN=Nvidia Corporation" },
+      /* Steam starts its own games (steam.exe -> launcher -> game), and every game takes
+         steam.exe handles. Browsers and chat apps open downloaded files: never set there. */
+      TRUE },
 };
 
 /* Global allow list: (directory, exe names). Directories are admin-writable only. */
@@ -502,6 +506,7 @@ void rules_init(void)
         r->name = t->name;
         r->guide = t->guide;
         r->leaves = t->leaves;
+        r->descendant_dup_ok = t->descendant_dup_ok;
         for (j = 0; j < RULE_MAX_ALLOW && t->allow[j]; j++)
             if (expand(t->allow[j], r->allow[r->allow_count]))
                 r->allow_count++;
