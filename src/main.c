@@ -105,6 +105,8 @@ static void on_process_event(PEVENT_RECORD rec)
     if (id == KP_EVENT_PROCESS_START) {
         if (etw_get_wstr(rec, L"ImageName", nt, ARRAYSIZE(nt)) &&
             paths_nt_to_dos(nt, dos, ARRAYSIZE(dos))) {
+            /* A creator started before TokenWatch is not in the table yet: add it first. */
+            proc_lookup(rec->EventHeader.ProcessId);
             proc_add(pid, dos, rec->EventHeader.ProcessId);
             check_start(pid, dos, rec);
         }
