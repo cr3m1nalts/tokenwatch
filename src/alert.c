@@ -128,6 +128,8 @@ void alert_emit(const decision *d, DWORD pid, const wchar_t *exe)
     if (!d->sha256 || !paths_copy(a->sha256, ARRAYSIZE(a->sha256), d->sha256))
         a->sha256[0] = L'\0';
     a->access = d->access;
+    if (!d->why || !paths_copy(a->why, ARRAYSIZE(a->why), d->why))
+        a->why[0] = L'\0';
     LeaveCriticalSection(&g_lock);
     SetEvent(g_queue_event);
     /* The event only wakes main_loop. While a modal loop runs (MessageBox, the confirm
@@ -156,6 +158,7 @@ static BOOL dequeue(alert_rec *out)
 static BOOL write_jsonl(const alert_rec *a)
 {
     wchar_t line[MAX_PATH * 8], file[MAX_PATH * 4], exe[MAX_PATH * 2], hash[96] = L"";
+    wchar_t why[DECISION_WHY_CCH * 2], neden[DECISION_WHY_CCH * 2 + 16] = L"";
     SYSTEMTIME st;
     FILE *f;
 
@@ -168,12 +171,15 @@ static BOOL write_jsonl(const alert_rec *a)
     /* Never both: sha256 comes only with DLL alerts, access only with process opens. */
     if (a->access && !paths_format(hash, ARRAYSIZE(hash), L",\"erişim\":\"0x%08lX\"", a->access))
         return FALSE;
+    if (a->why[0] && (!alert_escape_json(a->why, why, ARRAYSIZE(why)) ||
+                      !paths_format(neden, ARRAYSIZE(neden), L",\"neden\":\"%ls\"", why)))
+        return FALSE;
     if (!paths_format(line, ARRAYSIZE(line),
                    L"{\"zaman\":\"%04u-%02u-%02uT%02u:%02u:%02u.%03uZ\",\"önem\":\"%ls\","
-                   L"\"eylem\":\"%ls\",\"kural\":\"%ls\",\"dosya\":\"%ls\",\"pid\":%lu,\"exe\":\"%ls\"%ls}\n",
+                   L"\"eylem\":\"%ls\",\"kural\":\"%ls\",\"dosya\":\"%ls\",\"pid\":%lu,\"exe\":\"%ls\"%ls%ls}\n",
                    st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond,
                    st.wMilliseconds, severity_name(a->sev), a->action, a->rule->name, file,
-                   a->pid, exe, hash))
+                   a->pid, exe, hash, neden))
         return FALSE;
     if (_wfopen_s(&f, g_jsonl, L"ab") || !f) {
         fwprintf(stderr, L"uyarı: kayıt yazılamadı: %ls\n", g_jsonl);

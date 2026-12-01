@@ -47,6 +47,9 @@ typedef struct {
     int (*hold)(DWORD pid, ULONG64 base, ULONG64 size, const wchar_t *path, ULONG64 loaded,
                 HANDLE *file);
     void (*release)(HANDLE file); /* closes a handle from hold */
+    /* Why the calling thread's last mapped_path or hold did not return OK (numbers and
+       fixed words, no names). NULL field: no detail. */
+    const wchar_t *(*why)(void);
 } dllguard_os;
 
 void dllguard_set_os(const dllguard_os *os);   /* copied; NULL fields = cannot tell */
@@ -55,7 +58,8 @@ void dllguard_reset(void);                      /* clears suppression state (tes
 /* One image load. exe: process exe (DOS path); dll: path from the event; base: image
    base (0 = unknown); size: image size (0 = unknown); loaded: load time as FILETIME
    (0 = unknown: the file cannot be dated, so it is unverified). hash_out: RULE_SHA256_CCH buffer the returned decision's sha256
-   points into; path_out: MAX_PATH buffer the decision's path points into. */
+   points into; path_out: MAX_PATH buffer the decision's path points into. The decision's
+   why points into a static buffer, valid until the next call. */
 decision dllguard_check(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64 base,
                         ULONG64 size, ULONG64 loaded, wchar_t *hash_out, wchar_t *path_out);
 

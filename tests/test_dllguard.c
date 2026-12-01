@@ -259,6 +259,7 @@ static void test_foreign_signer(void)
     CHECK(d.sev == SEV_YUKSEK);
     CHECK(d.action != NULL && wcscmp(d.action, DLLGUARD_SUSPECT) == 0);
     CHECK(d.sha256 == g_hash && wcscmp(d.sha256, H3) == 0);
+    CHECK(d.why == NULL); /* only unverified alerts carry a reason */
 }
 
 /* Matching signers count only when both are signed and the subject is not empty. */
@@ -338,6 +339,34 @@ static void test_mapped_fail_alerts(void)
 
 /* Mapping already gone (image freed before the worker looked): a file only admins can
    write is outside the threat model, wherever it is mapped. */
+static const wchar_t *fake_why(void)
+{
+    return n_hold ? L"USN seviye 1 neden 0x00000002 +3 ms" : L"durum=0x1000 tür=0x40000";
+}
+
+/* A map or hold failure names its stage and carries the OS's own detail. */
+static void test_unverified_says_why(void)
+{
+    dllguard_os os = FAKE;
+    decision d;
+    setup();
+    os.why = fake_why;
+    dllguard_set_os(&os);
+    g_map_result = DLLGUARD_MAP_FAIL;
+    fail_writable = TRUE;
+    d = check(1, EXE, DLL_A);
+    CHECK(d.why != NULL && wcscmp(d.why, L"eşleme: durum=0x1000 tür=0x40000") == 0);
+    g_changed = LOADED; /* GONE, then the event path changed at the load */
+    g_map_result = DLLGUARD_MAP_GONE;
+    d = check(2, EXE, DLL_A);
+    CHECK(d.why != NULL && wcscmp(d.why, L"tutma: USN seviye 1 neden 0x00000002 +3 ms") == 0);
+    n_hold = 0;
+    d = check(3, EXE, L""); /* base known, no event path left: still the map stage */
+    CHECK(d.why != NULL && wcscmp(d.why, L"eşleme: durum=0x1000 tür=0x40000") == 0);
+    d = dllguard_check(4, EXE, L"", 0, 0, LOADED, g_hash, g_path); /* no OS call made */
+    CHECK(d.why != NULL && wcscmp(d.why, L"yol yok") == 0);
+}
+
 static void test_mapped_fail_admin_only_is_silent(void)
 {
     setup();
@@ -535,10 +564,12 @@ static void test_hash_approval_is_content(void)
     CHECK(check(1, EXE, DLL_A).sev == SEV_YUKSEK);
 }
 
-static void check_unverified(void)
+/* why: the reason, naming the failed stage. */
+static void check_unverified(const wchar_t *why)
 {
     decision d = check(1, EXE, DLL_A);
     CHECK(d.sev == SEV_YUKSEK);
+    CHECK(d.why != NULL && wcscmp(d.why, why) == 0);
     CHECK(d.action != NULL && wcscmp(d.action, DLLGUARD_UNVERIFIED) == 0);
     CHECK(d.sha256 == NULL);
     CHECK(d.path != NULL && wcscmp(d.path, DLL_A) == 0);
@@ -548,7 +579,7 @@ static void test_unverifiable_writable(void)
 {
     setup();
     fail_writable = TRUE;
-    check_unverified();
+    check_unverified(L"yazma izni");
     CHECK(n_signer == 0 && n_sha256 == 0);
 }
 
@@ -556,7 +587,7 @@ static void test_unverifiable_signer(void)
 {
     setup();
     fail_signer = TRUE;
-    check_unverified();
+    check_unverified(L"imza");
     CHECK(n_sha256 == 0);
 }
 
@@ -564,7 +595,7 @@ static void test_unverifiable_hash(void)
 {
     setup();
     fail_sha256 = TRUE;
-    check_unverified();
+    check_unverified(L"sha256");
 }
 
 /* Not set: every check is "cannot tell", so the load alerts instead of passing. */
@@ -573,7 +604,7 @@ static void test_no_os_fails_closed(void)
     static const dllguard_os none = { NULL, NULL, NULL, NULL, NULL, NULL };
     setup();
     dllguard_set_os(&none);
-    check_unverified();
+    check_unverified(L"eşleme");
 }
 
 static void test_unverified_suppressed_by_path(void)
@@ -820,6 +851,7 @@ int main(void)
     test_rule_extra_signer();
     test_uses_mapped_path();
     test_mapped_fail_alerts();
+    test_unverified_says_why();
     test_mapped_fail_admin_only_is_silent();
     test_mapped_fail_writable_alerts();
     test_mapped_gone_uses_event_path();

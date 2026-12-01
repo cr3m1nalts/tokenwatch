@@ -244,6 +244,8 @@ static void update_alert_detail(void)
                 append_text(text, ARRAYSIZE(text), line);
             if (a.sha256[0] && paths_format(line, ARRAYSIZE(line), L"SHA-256: %ls\r\n", a.sha256))
                 append_text(text, ARRAYSIZE(text), line);
+            if (a.why[0] && paths_format(line, ARRAYSIZE(line), L"Neden: %ls\r\n", a.why))
+                append_text(text, ARRAYSIZE(text), line);
         }
         append_text(text, ARRAYSIZE(text),
                     L"\r\nBu adımları mümkünse telefondan yapın: zararlı hâlâ çalışıyor olabilir.\r\n");

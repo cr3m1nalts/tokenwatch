@@ -90,6 +90,15 @@ static void test_jsonl_sha256(void)
     alert_drain();
     last_line(line, sizeof(line));
     CHECK(strstr(line, "\"eri\xc5\x9fim\":\"0x00001040\"}") != NULL);
+    CHECK(strstr(line, "neden") == NULL);
+
+    d.access = 0;
+    d.why = L"tutma: dosya \"x\"";
+    alert_emit(&d, 7, L"C:\\App\\app.exe");
+    alert_drain();
+    last_line(line, sizeof(line));
+    CHECK(strstr(line, ",\"neden\":\"tutma: dosya \\\"x\\\"\"}") != NULL);
+    CHECK(alert_unread_count() > 0 && wcscmp(alert_unread_get(0)->why, L"tutma: dosya \"x\"") == 0);
     alert_shutdown();
     DeleteFileW(alert_jsonl_path());
 }

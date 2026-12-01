@@ -686,6 +686,7 @@ static void test_mapped_path_private_gone(void)
     int stack_var = 0;
     CHECK(dllcheck_mapped_path(GetCurrentProcessId(), (ULONG64)(ULONG_PTR)&stack_var, 0, got,
                                ARRAYSIZE(got)) == DLLGUARD_MAP_GONE);
+    CHECK(wcsstr(dllcheck_why(), L"tür=0x20000") != NULL); /* MEM_PRIVATE */
 }
 
 /* A DLL can unload itself and map another image at its old base: an image of another
@@ -1004,7 +1005,8 @@ static void test_os_table(void)
     const dllguard_os *os = dllcheck_os();
     CHECK(os->writable == dllcheck_writable && os->signer == dllcheck_signer &&
           os->sha256 == dllcheck_sha256 && os->mapped_path == dllcheck_mapped_path &&
-          os->hold == dllcheck_hold && os->release == dllcheck_release);
+          os->hold == dllcheck_hold && os->release == dllcheck_release &&
+          os->why == dllcheck_why);
 }
 
 int main(void)

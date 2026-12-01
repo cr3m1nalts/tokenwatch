@@ -67,6 +67,20 @@ static decision alert(DWORD pid, const rule *r, const wchar_t *action, const wch
     return d;
 }
 
+static wchar_t g_why[DECISION_WHY_CCH]; /* single-threaded like g_seen */
+
+/* An unverified alert naming the failed stage and, for an OS call, the OS's own detail. */
+static decision unverified(DWORD pid, const rule *r, const wchar_t *path, const wchar_t *stage,
+                           const wchar_t *detail)
+{
+    decision d = alert(pid, r, DLLGUARD_UNVERIFIED, path, NULL);
+    /* Truncation is fine: the text is for a person reading the log. */
+    paths_format(g_why, ARRAYSIZE(g_why), L"%ls%ls%ls", stage, detail && detail[0] ? L": " : L"",
+                 detail ? detail : L"");
+    d.why = g_why;
+    return d;
+}
+
 /* dllguard_check; *file is the held DLL (NULL if none), released by the caller. scan: the
    job came from the startup scan, whose dll path is the process's own loader list (code
    in the process can rewrite it) and whose loaded is the scan time, not the load. */
@@ -78,17 +92,22 @@ static decision check(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64
     wchar_t signer[DLLGUARD_SIGNER_CCH] = L"", exe_signer[DLLGUARD_SIGNER_CCH] = L"";
     BOOL writable, is_signed = FALSE, microsoft = FALSE, exe_signed = FALSE, exe_ms;
     int map = DLLGUARD_MAP_GONE; /* base unknown: only the event path exists */
+    const wchar_t *stage = NULL; /* the last OS call made for the map; NULL: none */
     const rule *r = rules_owner(exe);
 
     if (!r || (dll && paths_equal(dll, exe)))
         return none;
     /* The loaded file can be renamed away and an approved one put at its path: check the
        file really mapped in the process, held so it cannot be swapped while checked. */
-    if (base)
+    if (base) {
+        stage = L"eşleme";
         map = g_os.mapped_path ? g_os.mapped_path(pid, base, size, path_out, MAX_PATH)
                                : DLLGUARD_MAP_FAIL;
-    if (map == DLLGUARD_MAP_OK)
+    }
+    if (map == DLLGUARD_MAP_OK) {
+        stage = L"tutma";
         map = g_os.hold ? g_os.hold(pid, base, size, path_out, loaded, file) : DLLGUARD_MAP_FAIL;
+    }
     if (map != DLLGUARD_MAP_OK && !paths_copy(path_out, MAX_PATH, dll ? dll : L""))
         path_out[0] = L'\0';
     /* A scan path is no kernel name: never fall back to it. */
@@ -96,9 +115,12 @@ static decision check(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64
         map = DLLGUARD_MAP_FAIL;
     /* Exited, image freed (or base unknown): only the event path is left, and the file there
        may have been swapped since; held and dated against the load like a mapped one. */
-    if (map == DLLGUARD_MAP_GONE)
-        map = path_out[0] && g_os.hold ? g_os.hold(pid, 0, 0, path_out, loaded, file)
-                                       : DLLGUARD_MAP_FAIL;
+    if (map == DLLGUARD_MAP_GONE && path_out[0] && g_os.hold) {
+        stage = L"tutma";
+        map = g_os.hold(pid, 0, 0, path_out, loaded, file);
+    } else if (map == DLLGUARD_MAP_GONE) {
+        map = DLLGUARD_MAP_FAIL;
+    }
     /* Unreadable or not provably the loaded file (access denied, renamed past MAX_PATH,
        renamed, locked or changed since the load): the
        event path proves nothing about the mapped file, unless only admins can write it
@@ -106,18 +128,19 @@ static decision check(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64
     if (map != DLLGUARD_MAP_OK) {
         if (path_out[0] && g_os.writable && g_os.writable(path_out, &writable) && !writable)
             return none;
-        return alert(pid, r, DLLGUARD_UNVERIFIED, path_out, NULL);
+        return unverified(pid, r, path_out, stage ? stage : L"yol yok",
+                          stage && g_os.why ? g_os.why() : NULL);
     }
 
     /* Fail closed: a DLL that cannot be checked (deleted after load, locked) alerts. */
     if (!path_out[0] || !g_os.writable || !g_os.writable(path_out, &writable))
-        return alert(pid, r, DLLGUARD_UNVERIFIED, path_out, NULL);
+        return unverified(pid, r, path_out, L"yazma izni", NULL);
     if (!writable)
         return none; /* only admins can plant it there: outside the threat model */
 
     if (!g_os.signer ||
         !g_os.signer(path_out, *file, &is_signed, &microsoft, signer, ARRAYSIZE(signer)))
-        return alert(pid, r, DLLGUARD_UNVERIFIED, path_out, NULL);
+        return unverified(pid, r, path_out, L"imza", NULL);
     /* Any valid signature is not enough: a cheap certificate must not pass. */
     if (is_signed &&
         (microsoft || rules_signer_trusted(r, signer) ||
@@ -128,7 +151,7 @@ static decision check(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64
 
     if (!g_os.sha256 || !g_os.sha256(path_out, *file, hash_out, RULE_SHA256_CCH) ||
         !rules_valid_sha256(hash_out))
-        return alert(pid, r, DLLGUARD_UNVERIFIED, path_out, NULL);
+        return unverified(pid, r, path_out, L"sha256", NULL);
     if (rules_dll_allowed(r, hash_out))
         return none;
     return alert(pid, r, DLLGUARD_SUSPECT, path_out, hash_out);

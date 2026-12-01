@@ -45,7 +45,10 @@ typedef struct {
     const wchar_t *path;   /* protected file the alert is about */
     const wchar_t *sha256; /* DLL alerts: hex or NULL */
     DWORD access;          /* process-open alerts: desired access mask, else 0 */
+    const wchar_t *why;    /* unverified DLL alerts: which check failed and how, else NULL */
 } decision;
+
+#define DECISION_WHY_CCH 160
 
 /* Clears the FileObject table and the suppression history. */
 void detect_reset(void);

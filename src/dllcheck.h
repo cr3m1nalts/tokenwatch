@@ -19,6 +19,7 @@ int dllcheck_mapped_path(DWORD pid, ULONG64 base, ULONG64 size, wchar_t *path, s
 int dllcheck_hold(DWORD pid, ULONG64 base, ULONG64 size, const wchar_t *path, ULONG64 loaded,
                   HANDLE *file);
 void dllcheck_release(HANDLE file);
+const wchar_t *dllcheck_why(void); /* see dllguard_os.why */
 
 /* Internal, exposed for the tests. Time (and USN_REASON_* bits) of the first record at or
    after usn that h's volume journal jd still holds. When usn is not purged that record

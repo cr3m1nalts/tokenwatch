@@ -51,6 +51,8 @@ static dir_entry g_dirs[DLLCHECK_CACHE_MAX];
 static int g_dir_count, g_dir_next;
 static file_entry g_files[DLLCHECK_CACHE_MAX];
 static int g_file_count, g_file_next;
+/* dllcheck_why: per thread, as both the DLL worker and the UI call in. */
+static __declspec(thread) wchar_t g_why[DECISION_WHY_CCH];
 
 /* S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464 (TrustedInstaller). */
 static const struct {
@@ -482,15 +484,19 @@ int dllcheck_mapped_path(DWORD pid, ULONG64 base, ULONG64 size, wchar_t *path, s
     wchar_t nt[1024];
     MEMORY_BASIC_INFORMATION mbi;
     HANDLE h;
-    DWORD n, code;
+    DWORD n, code, err;
     int r = DLLGUARD_MAP_FAIL;
 
+    g_why[0] = 0;
     /* GONE only when no file mapping is left at base (exited, or the image freed): a mapped
        file still there, even with a damaged header, is FAIL, so code in the process cannot
        choose the event-path check by wiping its own header. */
     h = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, pid);
-    if (!h)
-        return GetLastError() == ERROR_INVALID_PARAMETER ? DLLGUARD_MAP_GONE : DLLGUARD_MAP_FAIL;
+    if (!h) {
+        err = GetLastError();
+        paths_format(g_why, ARRAYSIZE(g_why), L"OpenProcess hata %lu", err);
+        return err == ERROR_INVALID_PARAMETER ? DLLGUARD_MAP_GONE : DLLGUARD_MAP_FAIL;
+    }
     /* A DLL can unload itself and map another file at its base: only an image starting at
        base, of the size the event reported, is the one loaded.
        shortcut: TimeDateStamp/ImageCheckSum from the event are not compared yet, and
@@ -502,14 +508,24 @@ int dllcheck_mapped_path(DWORD pid, ULONG64 base, ULONG64 size, wchar_t *path, s
     if (n && n < ARRAYSIZE(nt) - 1) {
         if (paths_nt_to_dos(nt, path, cch))
             r = DLLGUARD_MAP_OK;
-    } else if ((GetExitCodeProcess(h, &code) && code != STILL_ACTIVE) ||
-               (VirtualQueryEx(h, (LPCVOID)(ULONG_PTR)base, &mbi, sizeof(mbi)) == sizeof(mbi) &&
-                (mbi.State == MEM_FREE || mbi.Type == MEM_PRIVATE))) {
+        else
+            paths_format(g_why, ARRAYSIZE(g_why), L"NT yolu çevrilemedi");
+    } else if (GetExitCodeProcess(h, &code) && code != STILL_ACTIVE) {
+        paths_format(g_why, ARRAYSIZE(g_why), L"süreç çıktı");
+        r = DLLGUARD_MAP_GONE;
+    } else if (VirtualQueryEx(h, (LPCVOID)(ULONG_PTR)base, &mbi, sizeof(mbi)) == sizeof(mbi)) {
+        paths_format(g_why, ARRAYSIZE(g_why), L"durum=0x%lX tür=0x%lX ayırma %ls, ad %lu",
+                     mbi.State, mbi.Type,
+                     (ULONG64)(ULONG_PTR)mbi.AllocationBase == base ? L"tabanda" : L"başka",
+                     n);
         /* Exited, or freed right after the load (Steam does this at startup), the address
            maybe already reused by a heap (steamwebhelper's SDL3.dll, live): like an exit,
            the event path is held and USN-dated against the load. Private memory there names
            no file, so it says nothing about which file was loaded. */
-        r = DLLGUARD_MAP_GONE;
+        if (mbi.State == MEM_FREE || mbi.Type == MEM_PRIVATE)
+            r = DLLGUARD_MAP_GONE;
+    } else {
+        paths_format(g_why, ARRAYSIZE(g_why), L"VirtualQueryEx hata %lu", GetLastError());
     }
     CloseHandle(h);
     return r;
@@ -585,6 +601,7 @@ static BOOL unchanged_since(HANDLE h, const USN_JOURNAL_DATA_V0 *jd, ULONG64 loa
     if (!usn_of(h, u)) {
         fwprintf(stderr, L"uyarı: DLL doğrulanamadı: %ls (seviye %d: USN kaydı yok)\n", path,
                  level);
+        paths_format(g_why, ARRAYSIZE(g_why), L"USN seviye %d kaydı yok", level);
         return FALSE;
     }
     if (dllcheck_usn_time(h, jd, u->usn, &u->self, &ts, &reason) &&
@@ -594,6 +611,8 @@ static BOOL unchanged_since(HANDLE h, const USN_JOURNAL_DATA_V0 *jd, ULONG64 loa
     fwprintf(stderr, L"uyarı: DLL doğrulanamadı: %ls (seviye %d, USN nedeni 0x%08lx, "
              L"yüklemeye göre %lld ms)\n", path, level, reason,
              ts ? (ts - (LONGLONG)loaded) / 10000 : 0);
+    paths_format(g_why, ARRAYSIZE(g_why), L"USN seviye %d neden 0x%08lX %+lld ms", level, reason,
+                 ts ? (ts - (LONGLONG)loaded) / 10000 : 0);
     return FALSE;
 }
 
@@ -615,7 +634,11 @@ static BOOL chain_unchanged_since(HANDLE h, HANDLE dir, ULONG64 loaded, const wc
 
     if (!loaded ||
         !DeviceIoControl(h, FSCTL_QUERY_USN_JOURNAL, NULL, 0, &jd, sizeof(jd), &n, NULL) ||
-        n < sizeof(jd) || !unchanged_since(h, &jd, loaded, path, 0, &u))
+        n < sizeof(jd)) {
+        paths_format(g_why, ARRAYSIZE(g_why), loaded ? L"USN günlüğü yok" : L"yükleme zamanı yok");
+        return FALSE;
+    }
+    if (!unchanged_since(h, &jd, loaded, path, 0, &u))
         return FALSE;
     /* named() passed, so the path fits NAME_CCH and each level takes at least 2 of it. */
     for (level = 1; level <= NAME_CCH / 2; level++) {
@@ -634,8 +657,10 @@ static BOOL chain_unchanged_since(HANDLE h, HANDLE dir, ULONG64 loaded, const wc
         cur = OpenFileById(dir, &fid, FILE_READ_ATTRIBUTES,
                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
                            FILE_FLAG_BACKUP_SEMANTICS);
-        if (cur == INVALID_HANDLE_VALUE)
+        if (cur == INVALID_HANDLE_VALUE) {
+            paths_format(g_why, ARRAYSIZE(g_why), L"seviye %d klasörü açılamadı", level + 1);
             return FALSE;
+        }
     }
     if (cur != dir)
         CloseHandle(cur);
@@ -740,14 +765,24 @@ int dllcheck_hold(DWORD pid, ULONG64 base, ULONG64 size, const wchar_t *path, UL
     }
     if (!h && what)
         fwprintf(stderr, L"uyarı: DLL tutulamadı: %ls (%ls paylaşım ihlali)\n", path, what);
+    g_why[0] = 0;
     if (base)
         r = dllcheck_mapped_path(pid, base, size, now, ARRAYSIZE(now));
-    if (!h)
+    if (!h) {
+        paths_format(g_why, ARRAYSIZE(g_why), what ? L"%ls paylaşım ihlali" : L"açılamadı",
+                     what);
         return r == DLLGUARD_MAP_GONE ? r : DLLGUARD_MAP_FAIL;
+    }
     /* Exact: both strings come from dllcheck_mapped_path. */
-    if (r == DLLGUARD_MAP_OK && base && wcscmp(now, path) != 0)
+    if (r == DLLGUARD_MAP_OK && base && wcscmp(now, path) != 0) {
+        paths_format(g_why, ARRAYSIZE(g_why), L"eşlenen ad değişti");
         r = DLLGUARD_MAP_FAIL;
-    if (r == DLLGUARD_MAP_OK && (!named(h, path) || !chain_unchanged_since(h, dir, loaded, path)))
+    }
+    if (r == DLLGUARD_MAP_OK && !named(h, path)) {
+        paths_format(g_why, ARRAYSIZE(g_why), L"ad eşleşmedi (bağlantı ya da birim)");
+        r = DLLGUARD_MAP_FAIL;
+    }
+    if (r == DLLGUARD_MAP_OK && !chain_unchanged_since(h, dir, loaded, path))
         r = DLLGUARD_MAP_FAIL;
     CloseHandle(dir);
     if (r == DLLGUARD_MAP_OK)
@@ -762,8 +797,14 @@ void dllcheck_release(HANDLE file)
     CloseHandle(file);
 }
 
+const wchar_t *dllcheck_why(void)
+{
+    return g_why;
+}
+
 static const dllguard_os g_os = { dllcheck_writable, dllcheck_signer, dllcheck_sha256,
-                                  dllcheck_mapped_path, dllcheck_hold, dllcheck_release };
+                                  dllcheck_mapped_path, dllcheck_hold, dllcheck_release,
+                                  dllcheck_why };
 
 const dllguard_os *dllcheck_os(void)
 {
