@@ -485,9 +485,9 @@ int dllcheck_mapped_path(DWORD pid, ULONG64 base, ULONG64 size, wchar_t *path, s
     DWORD n, code;
     int r = DLLGUARD_MAP_FAIL;
 
-    /* GONE only when nothing is left at base (exited, or the image freed): anything still
-       there, even a damaged header, is FAIL, so code in the process cannot choose the
-       event-path check by wiping its own header. */
+    /* GONE only when no file mapping is left at base (exited, or the image freed): a mapped
+       file still there, even with a damaged header, is FAIL, so code in the process cannot
+       choose the event-path check by wiping its own header. */
     h = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, pid);
     if (!h)
         return GetLastError() == ERROR_INVALID_PARAMETER ? DLLGUARD_MAP_GONE : DLLGUARD_MAP_FAIL;
@@ -504,9 +504,11 @@ int dllcheck_mapped_path(DWORD pid, ULONG64 base, ULONG64 size, wchar_t *path, s
             r = DLLGUARD_MAP_OK;
     } else if ((GetExitCodeProcess(h, &code) && code != STILL_ACTIVE) ||
                (VirtualQueryEx(h, (LPCVOID)(ULONG_PTR)base, &mbi, sizeof(mbi)) == sizeof(mbi) &&
-                mbi.State == MEM_FREE)) {
-        /* Exited, or freed right after the load (Steam does this at startup): like an exit,
-           the event path is held and USN-dated against the load. */
+                (mbi.State == MEM_FREE || mbi.Type == MEM_PRIVATE))) {
+        /* Exited, or freed right after the load (Steam does this at startup), the address
+           maybe already reused by a heap (steamwebhelper's SDL3.dll, live): like an exit,
+           the event path is held and USN-dated against the load. Private memory there names
+           no file, so it says nothing about which file was loaded. */
         r = DLLGUARD_MAP_GONE;
     }
     CloseHandle(h);

@@ -677,14 +677,15 @@ static void test_mapped_path_dead_process_gone(void)
           DLLGUARD_MAP_GONE);
 }
 
-/* Live process, something other than an image at base: never GONE (code in the process
-   must not be able to pick the event-path check). */
-static void test_mapped_path_bad_base_fail(void)
+/* Live process, private memory at base (the image was freed and a heap took the address):
+   it names no file, so GONE and the event path is checked. File mappings stay FAIL
+   (size mismatch, data view, wiped header below). */
+static void test_mapped_path_private_gone(void)
 {
     wchar_t got[MAX_PATH];
     int stack_var = 0;
     CHECK(dllcheck_mapped_path(GetCurrentProcessId(), (ULONG64)(ULONG_PTR)&stack_var, 0, got,
-                               ARRAYSIZE(got)) == DLLGUARD_MAP_FAIL);
+                               ARRAYSIZE(got)) == DLLGUARD_MAP_GONE);
 }
 
 /* A DLL can unload itself and map another image at its old base: an image of another
@@ -1036,7 +1037,7 @@ int main(void)
     test_hold_short_path_ok();
     test_reads_come_from_handle();
     test_mapped_path_dead_process_gone();
-    test_mapped_path_bad_base_fail();
+    test_mapped_path_private_gone();
     test_mapped_path_size_mismatch_fail();
     test_mapped_path_freed_gone_wiped_fail();
     test_mapped_path_data_view_fail();
