@@ -508,9 +508,14 @@ static void allow_dlls(const alert_rec *a)
                         confirm_proc, (LPARAM)&c) != IDOK)
         return;
     for (i = 0; i < ng && err == ERROR_SUCCESS; i++) {
-        /* Approve only the content the user was shown, never what the path holds now. */
-        if (!dllcheck_sha256(g_group[i].file, NULL, hex, ARRAYSIZE(hex)) ||
-            wcscmp(hex, g_group[i].sha256) != 0) {
+        /* Approve only the content the user was shown (the digest taken from the held file
+           at the load), never other bytes now at the path. A file already deleted (a
+           PyInstaller app removes its %TEMP%\_MEI folder on exit) leaves only that digest. */
+        if (dllcheck_sha256(g_group[i].file, NULL, hex, ARRAYSIZE(hex))
+                ? wcscmp(hex, g_group[i].sha256) != 0
+                : GetFileAttributesW(g_group[i].file) != INVALID_FILE_ATTRIBUTES ||
+                      (GetLastError() != ERROR_FILE_NOT_FOUND &&
+                       GetLastError() != ERROR_PATH_NOT_FOUND)) {
             changed++;
             continue;
         }
