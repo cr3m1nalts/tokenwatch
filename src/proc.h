@@ -6,8 +6,12 @@
 
 #include <windows.h>
 
-/* Records a process start (exe as DOS path). Replaces any stale entry for pid. */
-void proc_add(DWORD pid, const wchar_t *exe);
+/* Records a process start (exe as DOS path). Replaces any stale entry for pid. creator:
+   the pid that started it (ETW header pid, not the spoofable ParentProcessID), 0 if unknown. */
+void proc_add(DWORD pid, const wchar_t *exe, DWORD creator);
+
+/* TRUE if creator started pid and is still the same process (not a reused pid). */
+BOOL proc_started_by(DWORD pid, DWORD creator);
 
 /* On process exit: pid keeps its exe for PROC_STOP_GRACE_MS, because a killed process's
    last file reads are logged after its stop event; then it is forgotten, so a reused pid

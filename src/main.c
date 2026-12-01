@@ -105,7 +105,7 @@ static void on_process_event(PEVENT_RECORD rec)
     if (id == KP_EVENT_PROCESS_START) {
         if (etw_get_wstr(rec, L"ImageName", nt, ARRAYSIZE(nt)) &&
             paths_nt_to_dos(nt, dos, ARRAYSIZE(dos))) {
-            proc_add(pid, dos);
+            proc_add(pid, dos, rec->EventHeader.ProcessId);
             check_start(pid, dos, rec);
         }
     } else if (id == KP_EVENT_PROCESS_STOP) {
@@ -139,6 +139,7 @@ static void on_audit_event(PEVENT_RECORD rec)
     if (!rules_owner(ev.path))
         return;
     ev.exe = proc_lookup(ev.pid);
+    ev.from_child = proc_started_by(ev.pid, (DWORD)target);
     dispatch(&ev);
 }
 

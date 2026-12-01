@@ -109,11 +109,15 @@ int proc_sig_cache_size(void)
 typedef struct {
     DWORD pid;
     ULONGLONG stopped; /* GetTickCount64 at the stop event, 0 while running */
+    ULONGLONG seq;     /* unique per entry, so a reused creator pid never matches */
+    DWORD creator;     /* pid that started this one, 0 if unknown */
+    ULONGLONG creator_seq;
     wchar_t exe[MAX_PATH];
 } proc_entry;
 
 static proc_entry g_procs[MAX_PROCS];
 static int g_count;
+static ULONGLONG g_seq;
 
 /* Drops entries whose grace period after the stop event is over. */
 static void purge_stopped(void)
@@ -143,11 +147,13 @@ static proc_entry *find(DWORD pid)
     return NULL;
 }
 
-void proc_add(DWORD pid, const wchar_t *exe)
+void proc_add(DWORD pid, const wchar_t *exe, DWORD creator)
 {
-    proc_entry *e = find(pid);
+    proc_entry *e, *c = creator ? find(creator) : NULL;
+    ULONGLONG cseq = c && !c->stopped ? c->seq : 0;
     if (wcslen(exe) >= MAX_PATH)
         return; /* never store a truncated path: it could match an allow prefix */
+    e = find(pid); /* after find(creator): a find can move entries */
     if (!e) {
         if (g_count >= MAX_PROCS)
             return;
@@ -155,7 +161,21 @@ void proc_add(DWORD pid, const wchar_t *exe)
         e->pid = pid;
     }
     e->stopped = 0;
+    e->seq = ++g_seq;
+    e->creator = cseq ? creator : 0;
+    e->creator_seq = cseq;
     wcscpy_s(e->exe, MAX_PATH, exe);
+}
+
+BOOL proc_started_by(DWORD pid, DWORD creator)
+{
+    proc_entry *e = find(pid), *c;
+    DWORD want = e ? e->creator : 0;
+    ULONGLONG seq = e ? e->creator_seq : 0;
+    if (!want || want != creator)
+        return FALSE;
+    c = find(creator);
+    return c && c->seq == seq;
 }
 
 void proc_remove(DWORD pid)
@@ -184,7 +204,7 @@ const wchar_t *proc_lookup(DWORD pid)
     CloseHandle(h);
     if (n == 0)
         return NULL;
-    proc_add(pid, exe);
+    proc_add(pid, exe, 0);
     e = find(pid);
     return e && e->exe[0] ? e->exe : NULL;
 }

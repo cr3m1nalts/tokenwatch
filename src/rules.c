@@ -112,7 +112,13 @@ static const wchar_t *const PROC_ACCESS_EXES[] = {
     /* Software Protection service: duplicated an msedge.exe handle in the M7 30-minute run. */
     L"%SystemRoot%\\System32\\sppsvc.exe",
     /* Shell Infrastructure Host: read msedge.exe memory in the 2026-11-30 run. */
-    L"%SystemRoot%\\System32\\sihost.exe" };
+    L"%SystemRoot%\\System32\\sihost.exe",
+    /* AMD External Events: opened steam.exe with full access on a game start (2026-12-01). */
+    L"%SystemRoot%\\System32\\atieah64.exe" };
+/* Installed driver packages (admin-only; the folder name changes with every driver
+   version, so no exact path): AMD's atieclxx.exe opens game processes with full access. */
+static const wchar_t DRIVER_STORE[] = L"%SystemRoot%\\System32\\DriverStore\\FileRepository";
+static wchar_t g_driver_store[MAX_PATH];
 
 static rule g_rules[MAX_RULES];
 static int g_rule_count;
@@ -477,6 +483,8 @@ void rules_init(void)
     for (i = 0; i < ARRAYSIZE(PROC_ACCESS_EXES); i++)
         if (!expand(PROC_ACCESS_EXES[i], g_proc_access[i]))
             g_proc_access[i][0] = L'\0';
+    if (!expand(DRIVER_STORE, g_driver_store))
+        g_driver_store[0] = L'\0';
     for (i = 0; i < ARRAYSIZE(TRUSTED_READER_DIRS); i++)
         if (!expand(TRUSTED_READER_DIRS[i], g_reader_dirs[i]))
             g_reader_dirs[i][0] = L'\0';
@@ -675,7 +683,7 @@ BOOL rules_proc_access_allowed(const rule *r, DWORD pid, const wchar_t *exe)
     for (i = 0; exe && i < ARRAYSIZE(g_proc_access); i++)
         if (g_proc_access[i][0] && paths_equal(exe, g_proc_access[i]))
             return TRUE;
-    return FALSE;
+    return exe && g_driver_store[0] && paths_under_dir(exe, g_driver_store) && signed_ok(exe);
 }
 
 BOOL rules_trusted_reader(const wchar_t *exe)

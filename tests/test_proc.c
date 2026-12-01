@@ -86,13 +86,25 @@ int main(void)
         /* A killed process's last reads come after its stop event: keep its exe a while. */
         const DWORD dead = 0xFFFFFFF0; /* no such process: lookup cannot fall back */
         const wchar_t *exe;
-        proc_add(dead, L"C:\\b\\browser.exe");
+        proc_add(dead, L"C:\\b\\browser.exe", 0);
+        {
+            /* Creator link: kept while the creator lives, lost when its pid is reused. */
+            const DWORD kid = 0xFFFFFFE0;
+            proc_add(kid, L"C:\\g\\game.exe", dead);
+            CHECK(proc_started_by(kid, dead));
+            CHECK(!proc_started_by(kid, 0xFFFFFFE4));
+            proc_add(dead, L"C:\\x\\impostor.exe", 0); /* same pid, new process */
+            CHECK(!proc_started_by(kid, dead));
+            proc_add(0xFFFFFFE8, L"C:\\g\\orphan.exe", 0xFFFFFFEC); /* creator unknown */
+            CHECK(!proc_started_by(0xFFFFFFE8, 0xFFFFFFEC));
+            proc_add(dead, L"C:\\b\\browser.exe", 0);
+        }
         proc_remove(dead);
         exe = proc_lookup(dead);
         CHECK(exe && wcscmp(exe, L"C:\\b\\browser.exe") == 0);
         /* A reused pid starts fresh. */
         proc_remove(dead);
-        proc_add(dead, L"C:\\x\\other.exe");
+        proc_add(dead, L"C:\\x\\other.exe", 0);
         Sleep(PROC_STOP_GRACE_MS + 200);
         exe = proc_lookup(dead);
         CHECK(exe && wcscmp(exe, L"C:\\x\\other.exe") == 0);

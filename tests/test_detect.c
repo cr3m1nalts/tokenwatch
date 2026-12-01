@@ -153,6 +153,23 @@ static void test_process_access(void)
     setup();
     CHECK(send_proc(EV_PROC_OPEN, 20, STEALER, CHROME, PROCESS_DUP_HANDLE, NULL) == SEV_YUKSEK);
     setup();
+    {
+        /* Handles from the app that started it (a Steam game): medium. Injection is not. */
+        tw_event ev;
+        ZeroMemory(&ev, sizeof(ev));
+        ev.type = EV_PROC_OPEN;
+        ev.pid = 21;
+        ev.exe = STEALER;
+        ev.path = CHROME;
+        ev.access = PROCESS_DUP_HANDLE;
+        ev.from_child = TRUE;
+        ev.time_ms = 1000;
+        CHECK(detect_event(&ev).sev == SEV_ORTA);
+        ev.pid = 22;
+        ev.access = PROCESS_DUP_HANDLE | PROCESS_VM_WRITE;
+        CHECK(detect_event(&ev).sev == SEV_YUKSEK);
+    }
+    setup();
     CHECK(send_proc(EV_PROC_OPEN, 20, STEALER, CHROME, PROCESS_VM_READ, NULL) == SEV_ORTA);
     /* Another protected app (signed, own install dir) reading memory stays quiet... */
     rules_add(L"discord", L"C:\\U\\discord", NULL, L"C:\\U\\Local\\Discord");

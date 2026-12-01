@@ -602,6 +602,39 @@ static void test_dll_section_bad_hash_skipped(void)
     DeleteFileW(g_ini);
 }
 
+static BOOL g_sig_result;
+static BOOL sig_stub(const wchar_t *exe)
+{
+    (void)exe;
+    return g_sig_result;
+}
+
+/* Process access: exact System32 paths, and signed exes in installed driver packages. */
+static void test_proc_access_system(void)
+{
+    wchar_t root[MAX_PATH], exe[MAX_PATH];
+    const rule *r;
+    GetEnvironmentVariableW(L"SystemRoot", root, MAX_PATH);
+    rules_init(); /* expands from the real %SystemRoot% */
+    rules_add(L"steam", L"C:\\PF\\Steam\\config", NULL, L"C:\\PF\\Steam");
+    r = find(L"steam");
+    rules_set_signature_check(sig_stub);
+    g_sig_result = TRUE;
+    swprintf_s(exe, MAX_PATH, L"%ls\\System32\\atieah64.exe", root);
+    CHECK(rules_proc_access_allowed(r, 1, exe));
+    swprintf_s(exe, MAX_PATH, L"%ls\\System32\\sub\\atieah64.exe", root);
+    CHECK(!rules_proc_access_allowed(r, 1, exe));
+    swprintf_s(exe, MAX_PATH, L"%ls\\System32\\DriverStore\\FileRepository\\u1.inf_amd64_x\\B1\\atieclxx.exe",
+               root);
+    CHECK(rules_proc_access_allowed(r, 1, exe));
+    g_sig_result = FALSE; /* unsigned there: no pass */
+    CHECK(!rules_proc_access_allowed(r, 1, exe));
+    swprintf_s(exe, MAX_PATH, L"%ls\\System32\\DriverStoreX\\a.exe", root);
+    g_sig_result = TRUE;
+    CHECK(!rules_proc_access_allowed(r, 1, exe));
+    rules_set_signature_check(NULL);
+}
+
 int main(void)
 {
     test_valid_sha256();
@@ -630,6 +663,7 @@ int main(void)
     test_allow_builtin_dir_then_unallow();
     test_unallow_keeps_builtin_dir();
     test_allow_rejects_bad_path();
+    test_proc_access_system();
     if (g_failed) {
         printf("%d check(s) failed\n", g_failed);
         return 1;
