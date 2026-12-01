@@ -87,10 +87,13 @@ static void paint_alerts(HWND d, HDC dc)
 }
 
 typedef struct {
-    const wchar_t *exe;
+    const wchar_t *exe;         /* program, or the DLL path(s), one per line */
     const wchar_t *rule;
     const wchar_t *sha256;      /* DLL alert; NULL = the exe text */
     const wchar_t *signer_text;
+    int count;                  /* DLLs approved together (same program) */
+    const wchar_t *signer_name; /* offer "trust this signer"; NULL = do not */
+    BOOL trust_signer;          /* out: the box was ticked */
 } confirm_args;
 
 static HWND alerts_item(int id)
@@ -337,12 +340,23 @@ static INT_PTR CALLBACK confirm_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         return res;
     switch (msg) {
     case WM_INITDIALOG: {
-        const confirm_args *c = (const confirm_args *)lp;
-        wchar_t t[1024], exe_d[MAX_PATH * 2];
-        /* The full path in a wrapping, scrollable box: a long path must never be cut off. */
-        paths_display(exe_d, ARRAYSIZE(exe_d), c->exe);
-        SetDlgItemTextW(dlg, IDC_CONFIRM_EXE, exe_d);
-        if (c->sha256) {
+        confirm_args *c = (confirm_args *)lp;
+        wchar_t t[1024];
+        SetWindowLongPtrW(dlg, DWLP_USER, (LONG_PTR)c);
+        /* The full path(s) in a wrapping, scrollable box: a long path must never be cut off.
+           The caller already made them displayable. */
+        SetDlgItemTextW(dlg, IDC_CONFIRM_EXE, c->exe);
+        if (c->sha256 && c->count > 1) {
+            if (paths_format(t, ARRAYSIZE(t), L"İzin verilecek DLL'ler (%d, aynı programdan):",
+                             c->count))
+                SetDlgItemTextW(dlg, IDC_CONFIRM_LABEL, t);
+            if (paths_format(t, ARRAYSIZE(t),
+                             L"Seçili DLL'in imzası: %ls\n\nBu DLL'ler yalnızca şu anki içerikleriyle "
+                             L"%ls için sessize alınır. Biri değişirse yine uyarı gelir.\n\nBu "
+                             L"dosyaları tanımıyorsanız izin vermeyin.",
+                             c->signer_text, c->rule))
+                SetDlgItemTextW(dlg, IDC_CONFIRM_TEXT, t);
+        } else if (c->sha256) {
             SetDlgItemTextW(dlg, IDC_CONFIRM_LABEL, L"İzin verilecek DLL:");
             if (paths_format(t, ARRAYSIZE(t),
                              L"İmza: %ls\nSHA-256: %ls\n\nBu DLL yalnızca bu içerikle %ls için "
@@ -357,6 +371,13 @@ static INT_PTR CALLBACK confirm_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
                                 c->rule)) {
             SetDlgItemTextW(dlg, IDC_CONFIRM_TEXT, t);
         }
+        /* Off by default: a signer covers every DLL that firm signs, now and after updates. */
+        if (c->signer_name &&
+            paths_format(t, ARRAYSIZE(t), L"Ayrıca bu imzalayana güven: %ls (imzaladığı her DLL "
+                         L"%ls için sessize alınır, güncellemeler dahil)", c->signer_name, c->rule)) {
+            SetDlgItemTextW(dlg, IDC_CONFIRM_SIGNER, t);
+            ShowWindow(GetDlgItem(dlg, IDC_CONFIRM_SIGNER), SW_SHOW);
+        }
         theme_apply_window(dlg);
         theme_apply_control(GetDlgItem(dlg, IDC_CONFIRM_EXE));
         /* Owner-draw buttons do not take Enter themselves: a private default id lets
@@ -368,53 +389,166 @@ static INT_PTR CALLBACK confirm_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
     case WM_DRAWITEM:
         draw_button((const DRAWITEMSTRUCT *)lp, GetDlgCtrlID(((const DRAWITEMSTRUCT *)lp)->hwndItem) == IDCANCEL);
         return TRUE;
-    case WM_COMMAND:
-        if (LOWORD(wp) == IDC_CONFIRM_ENTER) {
+    case WM_COMMAND: {
+        confirm_args *c = (confirm_args *)GetWindowLongPtrW(dlg, DWLP_USER);
+        int id = LOWORD(wp);
+        if (id == IDC_CONFIRM_ENTER) {
             HWND f = GetFocus();
             /* Enter: the focused button; anywhere else (the text box) means Vazgeç. */
-            EndDialog(dlg, f && GetDlgCtrlID(f) == IDOK && GetParent(f) == dlg ? IDOK : IDCANCEL);
-            return TRUE;
+            id = f && GetDlgCtrlID(f) == IDOK && GetParent(f) == dlg ? IDOK : IDCANCEL;
         }
-        if (LOWORD(wp) == IDOK || LOWORD(wp) == IDCANCEL) {
-            EndDialog(dlg, LOWORD(wp));
+        if (id == IDOK || id == IDCANCEL) {
+            if (c)
+                c->trust_signer = id == IDOK && c->signer_name &&
+                                  IsDlgButtonChecked(dlg, IDC_CONFIRM_SIGNER) == BST_CHECKED;
+            EndDialog(dlg, id);
             return TRUE;
         }
         break;
     }
+    }
     return FALSE;
+}
+
+/* The CN= value of a subject DN, for display ("WeMod LLC"); the whole DN if it has none. */
+static void signer_short_name(const wchar_t *dn, wchar_t *out, size_t cch)
+{
+    const wchar_t *p = wcsstr(dn, L"CN="), *end;
+    wchar_t raw[DLLGUARD_SIGNER_CCH];
+    size_t n;
+    if (!p) {
+        paths_display(out, cch, dn);
+        return;
+    }
+    p += 3;
+    end = wcschr(p, L',');
+    n = end ? (size_t)(end - p) : wcslen(p);
+    if (n >= ARRAYSIZE(raw))
+        n = ARRAYSIZE(raw) - 1;
+    wmemcpy(raw, p, n);
+    raw[n] = L'\0';
+    paths_display(out, cch, raw);
+}
+
+/* TRUE if path is validly signed, not by Microsoft, and dn receives its subject DN. */
+static BOOL dll_signer_dn(const wchar_t *path, wchar_t *dn, size_t cch)
+{
+    BOOL is_signed = FALSE, microsoft = FALSE;
+    return dllcheck_signer(path, NULL, &is_signed, &microsoft, dn, cch) && is_signed &&
+           !microsoft && dn[0] && !wcschr(dn, L';');
+}
+
+/* Approving one DLL approves every unread suspect DLL of the same program and rule
+   (a PyInstaller app unpacks several at once), each re-hashed against what was shown. */
+#define GROUP_MAX RULE_MAX_DLL
+static alert_rec g_group[GROUP_MAX];
+
+static int collect_group(const alert_rec *a)
+{
+    int i, j, n = alert_unread_count(), ng = 0;
+    g_group[ng++] = *a;
+    for (i = 0; i < n && ng < GROUP_MAX; i++) {
+        const alert_rec *k = alert_unread_get(i);
+        BOOL dup = FALSE;
+        if (k->rule != a->rule || !is_dll_alert(k) || wcscmp(k->action, DLLGUARD_SUSPECT) != 0 ||
+            !k->sha256[0] || !paths_equal(k->exe, a->exe))
+            continue;
+        for (j = 0; j < ng && !dup; j++)
+            dup = wcscmp(g_group[j].sha256, k->sha256) == 0;
+        if (!dup)
+            g_group[ng++] = *k;
+    }
+    return ng;
+}
+
+/* After an approval: every unread DLL alert of the rule that would now pass is read. */
+static void mark_approved_read(const rule *r, BOOL by_signer, const wchar_t *dn)
+{
+    wchar_t got[DLLGUARD_SIGNER_CCH];
+    int i;
+    for (i = alert_unread_count() - 1; i >= 0; i--) {
+        const alert_rec *k = alert_unread_get(i);
+        if (k->rule != r || !is_dll_alert(k) || !k->sha256[0])
+            continue;
+        if (rules_dll_allowed(r, k->sha256) ||
+            (by_signer && dll_signer_dn(k->file, got, ARRAYSIZE(got)) && wcscmp(got, dn) == 0))
+            alert_mark_read(i);
+    }
+}
+
+/* The DLL half of on_allow: the whole group of a, and optionally its signer. */
+static void allow_dlls(const alert_rec *a)
+{
+    static wchar_t list[GROUP_MAX * (MAX_PATH + 2)];
+    confirm_args c;
+    wchar_t signer_text[DLLGUARD_SIGNER_CCH + 16], dn[DLLGUARD_SIGNER_CCH] = L"";
+    wchar_t name[DLLGUARD_SIGNER_CCH], hex[RULE_SHA256_CCH], shown[MAX_PATH];
+    int i, ng = collect_group(a), changed = 0;
+    DWORD err = ERROR_SUCCESS;
+
+    list[0] = L'\0';
+    for (i = 0; i < ng; i++) {
+        paths_display(shown, ARRAYSIZE(shown), g_group[i].file); /* attacker-chosen names */
+        if (i)
+            append_text(list, ARRAYSIZE(list), L"\r\n");
+        append_text(list, ARRAYSIZE(list), shown);
+    }
+    dll_signer_text(a->file, signer_text, ARRAYSIZE(signer_text));
+    ZeroMemory(&c, sizeof(c));
+    c.exe = list;
+    c.rule = a->rule->name;
+    c.sha256 = a->sha256;
+    c.signer_text = signer_text;
+    c.count = ng;
+    if (dll_signer_dn(a->file, dn, ARRAYSIZE(dn))) {
+        signer_short_name(dn, name, ARRAYSIZE(name));
+        c.signer_name = name;
+    }
+    if (DialogBoxParamW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_ALLOW_CONFIRM), g_main,
+                        confirm_proc, (LPARAM)&c) != IDOK)
+        return;
+    for (i = 0; i < ng && err == ERROR_SUCCESS; i++) {
+        /* Approve only the content the user was shown, never what the path holds now. */
+        if (!dllcheck_sha256(g_group[i].file, NULL, hex, ARRAYSIZE(hex)) ||
+            wcscmp(hex, g_group[i].sha256) != 0) {
+            changed++;
+            continue;
+        }
+        err = rules_allow_dll(a->rule->name, g_group[i].sha256);
+    }
+    if (err == ERROR_SUCCESS && c.trust_signer)
+        err = rules_allow_signer(a->rule->name, dn);
+    if (err != ERROR_SUCCESS)
+        error_box(g_main, L"İzin verilemedi", err);
+    else if (changed)
+        ui_message(g_main, L"Bazılarına izin verilmedi",
+                   L"Bir ya da daha fazla dosya uyarıdan sonra değişti ya da okunamadı; onlara "
+                   L"izin verilmedi.", TRUE);
+    mark_approved_read(a->rule, err == ERROR_SUCCESS && c.trust_signer, dn);
 }
 
 static void on_allow(void)
 {
     alert_rec a; /* a copy: new alerts may arrive while the dialog is open */
     confirm_args c;
-    wchar_t signer_text[DLLGUARD_SIGNER_CCH + 16], hex[RULE_SHA256_CCH];
-    BOOL dll;
-    INT_PTR r;
+    wchar_t exe_d[MAX_PATH * 2];
     DWORD err;
     int i;
 
     if (!selected_alert(&a) || allow_blocked(&a))
         return;
-    dll = is_dll_alert(&a);
-    c.exe = dll ? a.file : a.exe;
-    c.rule = a.rule->name;
-    c.sha256 = NULL;
-    c.signer_text = NULL;
-    if (dll) {
-        dll_signer_text(a.file, signer_text, ARRAYSIZE(signer_text));
-        c.sha256 = a.sha256;
-        c.signer_text = signer_text;
+    if (is_dll_alert(&a)) {
+        allow_dlls(&a);
+        refresh_alerts(NULL);
+        return;
     }
-    r = DialogBoxParamW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_ALLOW_CONFIRM), g_main,
-                        confirm_proc, (LPARAM)&c);
-    if (r == IDOK && dll &&
-        (!dllcheck_sha256(a.file, NULL, hex, ARRAYSIZE(hex)) || wcscmp(hex, a.sha256) != 0)) {
-        /* Approve only the content the user was shown, never what the path holds now. */
-        ui_message(g_main, L"İzin verilemedi",
-                   L"Dosya uyarıdan sonra değişti ya da okunamadı; izin verilmedi.", TRUE);
-    } else if (r == IDOK) {
-        err = dll ? rules_allow_dll(a.rule->name, a.sha256) : rules_allow_app(a.rule->name, a.exe);
+    paths_display(exe_d, ARRAYSIZE(exe_d), a.exe);
+    ZeroMemory(&c, sizeof(c));
+    c.exe = exe_d;
+    c.rule = a.rule->name;
+    if (DialogBoxParamW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_ALLOW_CONFIRM), g_main,
+                        confirm_proc, (LPARAM)&c) == IDOK) {
+        err = rules_allow_app(a.rule->name, a.exe);
         if (err != ERROR_SUCCESS) {
             error_box(g_main, L"İzin verilemedi", err);
         } else {

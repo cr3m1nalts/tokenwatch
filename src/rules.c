@@ -913,6 +913,34 @@ DWORD rules_allow_dll(const wchar_t *rule_name, const wchar_t *sha256)
     return e;
 }
 
+DWORD rules_allow_signer(const wchar_t *rule_name, const wchar_t *dn)
+{
+    wchar_t section[80];
+    rule *r;
+    int i;
+    DWORD e;
+
+    if (!rule_name || !dn || !dn[0] || wcschr(dn, L';') ||
+        wcslen(dn) >= ARRAYSIZE(g_rules[0].signers[0]) ||
+        !paths_format(section, ARRAYSIZE(section), L"allow %ls", rule_name))
+        return ERROR_INVALID_PARAMETER;
+
+    AcquireSRWLockExclusive(&g_lock);
+    r = find_rule(rule_name);
+    for (i = 0; r && i < r->signer_count && wcscmp(r->signers[i], dn) != 0; i++)
+        ;
+    if (!r)
+        e = ERROR_NOT_FOUND;
+    else if (i < r->signer_count)
+        e = ERROR_SUCCESS;
+    else if (r->signer_count >= RULE_MAX_SIGNER)
+        e = ERROR_INSUFFICIENT_BUFFER;
+    else if ((e = list_edit(section, L"signer", dn, TRUE, NULL)) == ERROR_SUCCESS)
+        wcscpy_s(r->signers[r->signer_count++], ARRAYSIZE(r->signers[0]), dn);
+    ReleaseSRWLockExclusive(&g_lock);
+    return e;
+}
+
 BOOL rules_signer_trusted(const rule *r, const wchar_t *dn)
 {
     int i;

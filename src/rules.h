@@ -9,7 +9,7 @@
 #define RULE_MAX_LEAVES 16
 #define RULE_MAX_EXCLUDE 4
 #define RULE_MAX_DLL 32
-#define RULE_MAX_SIGNER 4
+#define RULE_MAX_SIGNER 8
 #define RULE_SHA256_CCH 65 /* 64 lowercase hex + NUL */
 
 /* Response steps shown after a high severity alert (window detail pane and console). */
@@ -118,6 +118,11 @@ BOOL rules_valid_sha256(const wchar_t *hex);
 /* Approves a DLL by content: adds sha256 to [dll <rule_name>] sha256= and to memory. Same
    returns as rules_allow_app, plus ERROR_INVALID_PARAMETER for a bad digest. */
 DWORD rules_allow_dll(const wchar_t *rule_name, const wchar_t *sha256);
+
+/* Trusts every DLL signed by dn for rule_name's processes: adds it to [allow <rule_name>]
+   signer= and to memory. Same returns as rules_allow_dll; ERROR_INVALID_PARAMETER for an
+   empty dn or one with ';' (the list separator). */
+DWORD rules_allow_signer(const wchar_t *rule_name, const wchar_t *dn);
 
 /* TRUE if dn (the dllcheck_signer subject string) equals, in full and case-sensitively, one of
    r's extra trusted DLL signers (rules.ini signer=). An empty dn never matches. */

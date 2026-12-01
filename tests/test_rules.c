@@ -490,7 +490,7 @@ static void test_signer_from_ini(void)
     DeleteFileW(g_ini);
 
     /* Too many entries: the extra ones are dropped. */
-    load_oyun(L"signer=CN=1;CN=2;CN=3;CN=4;CN=5;CN=6\n", L"");
+    load_oyun(L"signer=CN=1;CN=2;CN=3;CN=4;CN=5;CN=6;CN=7;CN=8;CN=9;CN=10\n", L"");
     r = find(L"oyun");
     CHECK(r && r->signer_count == RULE_MAX_SIGNER);
     DeleteFileW(g_ini);
@@ -602,6 +602,26 @@ static void test_dll_section_bad_hash_skipped(void)
     DeleteFileW(g_ini);
 }
 
+/* "Trust this signer" from the alert window: written to [allow edge] signer=, survives a
+   reload, added once, and ';' (the list separator) is refused. */
+static void test_allow_signer(void)
+{
+    static const wchar_t DN[] = L"CN=WeMod LLC, O=WeMod LLC, L=New York, S=New York, C=US";
+    setup(FALSE);
+    CHECK(!rules_signer_trusted(find(L"edge"), DN));
+    CHECK(rules_allow_signer(L"edge", DN) == ERROR_SUCCESS);
+    CHECK(rules_signer_trusted(find(L"edge"), DN));
+    CHECK(rules_allow_signer(L"edge", DN) == ERROR_SUCCESS);
+    CHECK(find(L"edge")->signer_count == 1);
+    reload(FALSE);
+    CHECK(rules_signer_trusted(find(L"edge"), DN));
+    CHECK(find(L"edge")->signer_count == 1);
+    CHECK(rules_allow_signer(L"edge", L"CN=a;CN=b") == ERROR_INVALID_PARAMETER);
+    CHECK(rules_allow_signer(L"edge", L"") == ERROR_INVALID_PARAMETER);
+    CHECK(rules_allow_signer(L"nosuch", DN) == ERROR_NOT_FOUND);
+    DeleteFileW(g_ini);
+}
+
 static BOOL g_sig_result;
 static BOOL sig_stub(const wchar_t *exe)
 {
@@ -663,6 +683,7 @@ int main(void)
     test_allow_builtin_dir_then_unallow();
     test_unallow_keeps_builtin_dir();
     test_allow_rejects_bad_path();
+    test_allow_signer();
     test_proc_access_system();
     if (g_failed) {
         printf("%d check(s) failed\n", g_failed);
