@@ -196,7 +196,7 @@ int decoy_install(void)
     fclose(f);
     if (!created)
         DeleteFileW(manifest);
-    wprintf(L"%d tuzak kuruldu. İzlemeyi başlatmak için tokenwatch'ı yeniden çalıştırın.\n", created);
+    wprintf(L"%d tuzak kuruldu.\n", created);
     return 0;
 }
 

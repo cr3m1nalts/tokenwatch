@@ -487,7 +487,9 @@ static void open_log(void)
 {
     wchar_t dir[MAX_PATH], path[MAX_PATH], old[MAX_PATH];
     WIN32_FILE_ATTRIBUTE_DATA fa;
+    HANDLE h;
     FILE *f;
+    int fd;
 
     if (!is_elevated() || !ExpandEnvironmentStringsW(L"%ProgramData%\\TokenWatch", dir, MAX_PATH) ||
         !paths_ensure_private_dir(dir) ||
@@ -497,10 +499,26 @@ static void open_log(void)
     if (GetFileAttributesExW(path, GetFileExInfoStandard, &fa) &&
         (fa.nFileSizeHigh || fa.nFileSizeLow > TW_LOG_MAX))
         MoveFileExW(path, old, MOVEFILE_REPLACE_EXISTING);
-    if (_wfreopen_s(&f, path, L"a, ccs=UTF-8", stderr) != 0)
+    /* Shared for reading (the About page shows it while we append). A window app starts
+       with invalid std streams: reopen both on NUL for real descriptors, then point them
+       at the log. */
+    h = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                    NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE)
         return;
-    _dup2(_fileno(stderr), _fileno(stdout));
+    fd = _open_osfhandle((intptr_t)h, _O_APPEND | _O_WRONLY);
+    if (fd < 0) {
+        CloseHandle(h);
+        return;
+    }
+    if (_wfreopen_s(&f, L"NUL", L"w", stdout) != 0 || _wfreopen_s(&f, L"NUL", L"w", stderr) != 0 ||
+        _dup2(fd, _fileno(stdout)) != 0 || _dup2(fd, _fileno(stderr)) != 0) {
+        _close(fd);
+        return;
+    }
+    _close(fd);
     _setmode(_fileno(stdout), _O_U8TEXT);
+    _setmode(_fileno(stderr), _O_U8TEXT);
     setvbuf(stdout, NULL, _IONBF, 0);
     {
         SYSTEMTIME st;
