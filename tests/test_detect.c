@@ -162,7 +162,7 @@ static void test_process_access(void)
         ev.exe = STEALER;
         ev.path = CHROME;
         ev.access = PROCESS_DUP_HANDLE;
-        ev.from_child = TRUE;
+        ev.from_descendant = TRUE;
         ev.time_ms = 1000;
         CHECK(detect_event(&ev).sev == SEV_ORTA);
         ev.pid = 22;

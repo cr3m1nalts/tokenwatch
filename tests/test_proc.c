@@ -91,13 +91,36 @@ int main(void)
             /* Creator link: kept while the creator lives, lost when its pid is reused. */
             const DWORD kid = 0xFFFFFFE0;
             proc_add(kid, L"C:\\g\\game.exe", dead);
-            CHECK(proc_started_by(kid, dead));
-            CHECK(!proc_started_by(kid, 0xFFFFFFE4));
+            CHECK(proc_descends_from(kid, dead));
+            CHECK(!proc_descends_from(kid, 0xFFFFFFE4));
             proc_add(dead, L"C:\\x\\impostor.exe", 0); /* same pid, new process */
-            CHECK(!proc_started_by(kid, dead));
+            CHECK(!proc_descends_from(kid, dead));
             proc_add(0xFFFFFFE8, L"C:\\g\\orphan.exe", 0xFFFFFFEC); /* creator unknown */
-            CHECK(!proc_started_by(0xFFFFFFE8, 0xFFFFFFEC));
+            CHECK(!proc_descends_from(0xFFFFFFE8, 0xFFFFFFEC));
             proc_add(dead, L"C:\\b\\browser.exe", 0);
+        }
+        {
+            /* steam -> launcher -> game: the game descends from steam even after the
+               launcher is gone; a chain longer than PROC_MAX_ANCESTORS does not. */
+            const DWORD steam = 0xFFFFFFD0, launcher = 0xFFFFFFD4, game = 0xFFFFFFD8;
+            DWORD p = 0xFFFFFF00, prev = steam;
+            int k;
+            proc_add(steam, L"C:\\s\\steam.exe", 0);
+            proc_add(launcher, L"C:\\s\\apps\\launcher.exe", steam);
+            proc_add(game, L"C:\\s\\apps\\game.exe", launcher);
+            proc_remove(launcher);
+            Sleep(PROC_STOP_GRACE_MS + 200);
+            proc_remove(0xFFFFFFFC); /* purges the launcher's entry */
+            CHECK(proc_descends_from(game, steam));
+            CHECK(!proc_descends_from(steam, game));
+            for (k = 0; k <= PROC_MAX_ANCESTORS; k++, p += 4) {
+                proc_add(p, L"C:\\s\\deep.exe", prev);
+                prev = p;
+            }
+            CHECK(!proc_descends_from(prev, steam)); /* PROC_MAX_ANCESTORS + 1 levels down */
+            CHECK(proc_descends_from(prev - 4, steam));
+            proc_add(steam, L"C:\\x\\impostor.exe", 0); /* reused pid */
+            CHECK(!proc_descends_from(game, steam));
         }
         proc_remove(dead);
         exe = proc_lookup(dead);

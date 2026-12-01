@@ -141,7 +141,7 @@ static void on_audit_event(PEVENT_RECORD rec)
     if (!rules_owner(ev.path))
         return;
     ev.exe = proc_lookup(ev.pid);
-    ev.from_child = proc_started_by(ev.pid, (DWORD)target);
+    ev.from_descendant = proc_descends_from(ev.pid, (DWORD)target);
     dispatch(&ev);
 }
 

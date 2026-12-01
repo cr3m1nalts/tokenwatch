@@ -10,8 +10,10 @@
    the pid that started it (ETW header pid, not the spoofable ParentProcessID), 0 if unknown. */
 void proc_add(DWORD pid, const wchar_t *exe, DWORD creator);
 
-/* TRUE if creator started pid and is still the same process (not a reused pid). */
-BOOL proc_started_by(DWORD pid, DWORD creator);
+/* TRUE if ancestor started pid, or started its starter..., up to PROC_MAX_ANCESTORS
+   levels, and is still the same process (not a reused pid). */
+#define PROC_MAX_ANCESTORS 4
+BOOL proc_descends_from(DWORD pid, DWORD ancestor);
 
 /* On process exit: pid keeps its exe for PROC_STOP_GRACE_MS, because a killed process's
    last file reads are logged after its stop event; then it is forgotten, so a reused pid

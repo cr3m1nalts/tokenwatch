@@ -33,7 +33,7 @@ typedef struct {
     const wchar_t *path; /* normalized DOS path for Create; see event_type for the others */
     const wchar_t *exe;  /* resolved exe path or NULL */
     DWORD access;        /* EV_PROC_OPEN: desired access mask */
-    BOOL from_child;     /* EV_PROC_OPEN: the target started the opener */
+    BOOL from_descendant; /* EV_PROC_OPEN: the target started the opener (or its starter...) */
     const wchar_t *cmdline; /* EV_PROC_START: command line or NULL */
     ULONG64 time_ms;     /* monotonic milliseconds */
 } tw_event;

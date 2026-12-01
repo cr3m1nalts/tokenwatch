@@ -197,11 +197,12 @@ decision detect_event(const tw_event *ev)
             return none;
         if (ev->access & DETECT_INJECT_ACCESS)
             return make(ev, r, SEV_YUKSEK, L"enjeksiyon girişimi", ev->path);
-        /* A child taking handles from the app that started it (a Steam game from steam.exe)
-           is common. Not trusted though: a reused handle's reads still alert YÜKSEK. */
+        /* A descendant taking handles from the app that started its line (a Steam game,
+           via its launcher, from steam.exe) is common. Not trusted though: a reused
+           handle's reads still alert YÜKSEK. */
         if (ev->access & PROCESS_DUP_HANDLE)
-            return make(ev, r, ev->from_child ? SEV_ORTA : SEV_YUKSEK, L"tanıtıcı kopyalama",
-                        ev->path);
+            return make(ev, r, ev->from_descendant ? SEV_ORTA : SEV_YUKSEK,
+                        L"tanıtıcı kopyalama", ev->path);
         if ((ev->access & PROCESS_VM_READ) && !rules_trusted_reader(ev->exe))
             return make(ev, r, SEV_ORTA, L"bellek okuma", ev->path);
         return none;

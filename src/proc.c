@@ -108,10 +108,16 @@ int proc_sig_cache_size(void)
 
 typedef struct {
     DWORD pid;
+    ULONGLONG seq;
+} proc_link;
+
+typedef struct {
+    DWORD pid;
     ULONGLONG stopped; /* GetTickCount64 at the stop event, 0 while running */
-    ULONGLONG seq;     /* unique per entry, so a reused creator pid never matches */
-    DWORD creator;     /* pid that started this one, 0 if unknown */
-    ULONGLONG creator_seq;
+    ULONGLONG seq;     /* unique per entry, so a reused ancestor pid never matches */
+    /* Creator first, then its creator...; copied at start, so a launcher that has exited
+       since (steam.exe -> GGDLauncher.exe -> game) keeps the chain. pid 0 ends it. */
+    proc_link anc[PROC_MAX_ANCESTORS];
     wchar_t exe[MAX_PATH];
 } proc_entry;
 
@@ -151,9 +157,18 @@ void proc_add(DWORD pid, const wchar_t *exe, DWORD creator)
 {
     proc_entry *e, *c = creator ? find(creator) : NULL;
     ULONGLONG cseq = c && !c->stopped ? c->seq : 0;
+    int i;
+    /* Copied before the next find: a find can move entries. */
+    proc_link chain[PROC_MAX_ANCESTORS] = { 0 };
+    if (cseq) {
+        chain[0].pid = creator;
+        chain[0].seq = cseq;
+        for (i = 1; i < PROC_MAX_ANCESTORS; i++)
+            chain[i] = c->anc[i - 1];
+    }
     if (wcslen(exe) >= MAX_PATH)
         return; /* never store a truncated path: it could match an allow prefix */
-    e = find(pid); /* after find(creator): a find can move entries */
+    e = find(pid);
     if (!e) {
         if (g_count >= MAX_PROCS)
             return;
@@ -162,20 +177,24 @@ void proc_add(DWORD pid, const wchar_t *exe, DWORD creator)
     }
     e->stopped = 0;
     e->seq = ++g_seq;
-    e->creator = cseq ? creator : 0;
-    e->creator_seq = cseq;
+    memcpy(e->anc, chain, sizeof(e->anc));
     wcscpy_s(e->exe, MAX_PATH, exe);
 }
 
-BOOL proc_started_by(DWORD pid, DWORD creator)
+BOOL proc_descends_from(DWORD pid, DWORD ancestor)
 {
-    proc_entry *e = find(pid), *c;
-    DWORD want = e ? e->creator : 0;
-    ULONGLONG seq = e ? e->creator_seq : 0;
-    if (!want || want != creator)
+    proc_entry *e = find(pid), *a;
+    ULONGLONG seq = 0;
+    int i;
+    for (i = 0; e && i < PROC_MAX_ANCESTORS && e->anc[i].pid; i++)
+        if (e->anc[i].pid == ancestor) {
+            seq = e->anc[i].seq;
+            break;
+        }
+    if (!seq)
         return FALSE;
-    c = find(creator);
-    return c && c->seq == seq;
+    a = find(ancestor);
+    return a && a->seq == seq;
 }
 
 void proc_remove(DWORD pid)
