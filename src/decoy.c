@@ -12,15 +12,23 @@
 #define ETH_PREFIX L"UTC--2021-03-14T09-12-45.000000000Z--"
 
 typedef struct {
-    const wchar_t *root; /* app folder under %APPDATA%; must not exist */
-    const wchar_t *dir;  /* folder of the decoy file, relative to %APPDATA% */
+    BOOL local;          /* under %LOCALAPPDATA%, not %APPDATA% */
+    const wchar_t *root; /* app folder under the base; must not exist */
+    const wchar_t *dir;  /* folder of the decoy file, relative to the base */
     const wchar_t *leaf; /* NULL: Ethereum keystore name with random address */
 } decoy_spec;
 
+/* Places common stealers read (plan M7.7). No allow list: nothing legitimate opens them. */
 static const decoy_spec DECOYS[] = {
-    { L"Exodus", L"Exodus\\exodus.wallet", L"seed.seco" },
-    { L"Ethereum", L"Ethereum\\keystore", NULL },
-    { L"Opera Software", L"Opera Software\\Opera Stable", L"Login Data" },
+    { FALSE, L"Exodus", L"Exodus\\exodus.wallet", L"seed.seco" },
+    { FALSE, L"Ethereum", L"Ethereum\\keystore", NULL },
+    { FALSE, L"Opera Software", L"Opera Software\\Opera Stable", L"Login Data" },
+    { FALSE, L"Electrum", L"Electrum\\wallets", L"default_wallet" },
+    { FALSE, L"Bitcoin", L"Bitcoin\\wallets", L"wallet.dat" },
+    { FALSE, L"atomic", L"atomic\\Local Storage\\leveldb", L"000003.log" },
+    { FALSE, L"FileZilla", L"FileZilla", L"recentservers.xml" },
+    { TRUE, L"EpicGamesLauncher", L"EpicGamesLauncher\\Saved\\Config\\Windows",
+      L"GameUserSettings.ini" },
 };
 
 static BOOL manifest_path(wchar_t *out)
@@ -29,9 +37,9 @@ static BOOL manifest_path(wchar_t *out)
     return n > 0 && n <= MAX_PATH;
 }
 
-static BOOL appdata_path(wchar_t *out)
+static BOOL env_dir(const wchar_t *var, wchar_t *out)
 {
-    DWORD n = ExpandEnvironmentStringsW(L"%APPDATA%", out, MAX_PATH);
+    DWORD n = ExpandEnvironmentStringsW(var, out, MAX_PATH);
     if (n == 0 || n > MAX_PATH || wcschr(out, L'%'))
         return FALSE;
     paths_normalize(out);
@@ -43,13 +51,18 @@ static BOOL join(wchar_t *out, const wchar_t *a, const wchar_t *b)
     return paths_format(out, MAX_PATH, L"%ls\\%ls", a, b);
 }
 
-BOOL decoy_is_known_path(const wchar_t *path, const wchar_t *appdata)
+static BOOL base_dirs(wchar_t *appdata, wchar_t *local)
+{
+    return env_dir(L"%APPDATA%", appdata) && env_dir(L"%LOCALAPPDATA%", local);
+}
+
+BOOL decoy_is_known_path(const wchar_t *path, const wchar_t *appdata, const wchar_t *local)
 {
     size_t i;
     for (i = 0; i < ARRAYSIZE(DECOYS); i++) {
         wchar_t dir[MAX_PATH], full[MAX_PATH];
         const wchar_t *slash, *leaf;
-        if (!join(dir, appdata, DECOYS[i].dir))
+        if (!join(dir, DECOYS[i].local ? local : appdata, DECOYS[i].dir))
             continue;
         slash = wcsrchr(path, L'\\');
         if (!slash || (size_t)(slash - path) != wcslen(dir) ||
@@ -137,12 +150,12 @@ static void put_line(FILE *f, const wchar_t *path)
 
 int decoy_install(void)
 {
-    wchar_t appdata[MAX_PATH], manifest[MAX_PATH], twdir[MAX_PATH];
+    wchar_t appdata[MAX_PATH], local[MAX_PATH], manifest[MAX_PATH], twdir[MAX_PATH];
     FILE *f;
     size_t i;
     int created = 0;
 
-    if (!appdata_path(appdata) || !manifest_path(manifest) ||
+    if (!base_dirs(appdata, local) || !manifest_path(manifest) ||
         !ExpandEnvironmentStringsW(L"%ProgramData%\\TokenWatch", twdir, MAX_PATH)) {
         fwprintf(stderr, L"hata: ortam değişkenleri okunamadı\n");
         return 1;
@@ -164,9 +177,10 @@ int decoy_install(void)
     for (i = 0; i < ARRAYSIZE(DECOYS); i++) {
         const decoy_spec *s = &DECOYS[i];
         wchar_t root[MAX_PATH], dir[MAX_PATH], file[MAX_PATH], leaf[96];
+        const wchar_t *base = s->local ? local : appdata;
         int rc;
 
-        if (!join(root, appdata, s->root) || !join(dir, appdata, s->dir))
+        if (!join(root, base, s->root) || !join(dir, base, s->dir))
             continue;
         if (GetFileAttributesW(root) != INVALID_FILE_ATTRIBUTES) {
             wprintf(L"  atlandı (uygulama kurulu): %ls\n", root);
@@ -216,12 +230,12 @@ static void remove_empty_parents(wchar_t *dir, const wchar_t *appdata)
 
 int decoy_remove(void)
 {
-    wchar_t appdata[MAX_PATH], manifest[MAX_PATH];
+    wchar_t appdata[MAX_PATH], local[MAX_PATH], manifest[MAX_PATH];
     char line[MAX_PATH * 4];
     FILE *f;
     int removed = 0, refused = 0;
 
-    if (!appdata_path(appdata) || !manifest_path(manifest)) {
+    if (!base_dirs(appdata, local) || !manifest_path(manifest)) {
         fwprintf(stderr, L"hata: ortam değişkenleri okunamadı\n");
         return 1;
     }
@@ -235,7 +249,7 @@ int decoy_remove(void)
         line[strcspn(line, "\r\n")] = '\0';
         if (!line[0] || !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, line, -1, path, MAX_PATH))
             continue;
-        if (!decoy_is_known_path(path, appdata)) {
+        if (!decoy_is_known_path(path, appdata, local)) {
             fwprintf(stderr, L"  reddedildi (bilinen tuzak yolu değil): %ls\n", path);
             refused++;
             continue;
@@ -252,7 +266,7 @@ int decoy_remove(void)
         slash = wcsrchr(path, L'\\');
         if (slash) {
             *slash = L'\0';
-            remove_empty_parents(path, appdata);
+            remove_empty_parents(path, paths_under_dir(path, local) ? local : appdata);
         }
     }
     fclose(f);

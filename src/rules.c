@@ -33,6 +33,13 @@ static const rule_guide GUIDE_TELEGRAM = {
 static const rule_guide GUIDE_STEAM = {
     L"Steam", L"Steam Guard → Diğer tüm cihazların yetkisini kaldır, ardından şifrenizi değiştirin." };
 
+/* Shown first on every YÜKSEK alert: a stealer takes its whole list in seconds (plan M7.7). */
+static const rule_guide GUIDE_ALL = {
+    L"Önce: bu bilgisayardaki tüm oturumları çalınmış sayın",
+    L"Stealer'lar listelerindeki her şeyi saniyeler içinde toplar; tek bir uyarı, hepsinin "
+    L"alındığı anlamına gelir. Sırayla: önce e-posta, sonra tarayıcı hesapları, Discord, Telegram, "
+    L"Steam, Epic ve diğer oyun başlatıcıları. Kripto cüzdanı varsa fonları yeni bir cüzdana taşıyın." };
+
 static const rule_guide GUIDE_GENERIC = {
     L"Diğer uygulama",
     L"Bu uygulamada açık tüm oturumları kapatın ve şifrenizi değiştirin." };
@@ -533,6 +540,8 @@ const rule_guide *rules_guide(const rule *r)
 {
     return r->guide;
 }
+
+const rule_guide *rules_general_guide(void) { return &GUIDE_ALL; }
 
 int rules_all_guides(const rule_guide **out, int max)
 {

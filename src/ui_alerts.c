@@ -249,10 +249,12 @@ static void update_alert_detail(void)
         }
         append_text(text, ARRAYSIZE(text),
                     L"\r\nBu adımları mümkünse telefondan yapın: zararlı hâlâ çalışıyor olabilir.\r\n");
+        if (a.sev == SEV_YUKSEK)
+            gl[n++] = rules_general_guide();
         if (a.rule && rules_guide(a.rule))
             gl[n++] = rules_guide(a.rule);
         else if (a.rule && a.rule->is_decoy)
-            n = rules_all_guides(gl, ARRAYSIZE(gl));
+            n += rules_all_guides(gl + n, ARRAYSIZE(gl) - n);
         for (k = 0; k < n; k++)
             if (paths_format(line, ARRAYSIZE(line), L"\r\n%ls\r\n%ls\r\n", gl[k]->title, gl[k]->text))
                 append_text(text, ARRAYSIZE(text), line);

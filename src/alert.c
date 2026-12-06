@@ -200,13 +200,13 @@ static void print_console(const alert_rec *a)
 static void print_guide_console(const alert_rec *a)
 {
     const rule_guide *gs[16];
-    int i, n;
+    int i, n = 1;
+    gs[0] = rules_general_guide(); /* only YÜKSEK alerts get here */
     if (a->rule->is_decoy) {
-        wprintf(L"  Gerçek veri çalınmadı ama makinede büyük olasılıkla stealer var. Hepsini uygulayın:\n");
-        n = rules_all_guides(gs, ARRAYSIZE(gs));
-    } else {
-        gs[0] = rules_guide(a->rule);
-        n = gs[0] ? 1 : 0;
+        wprintf(L"  Tuzak açıldı: makinede büyük olasılıkla stealer var. Hepsini uygulayın:\n");
+        n += rules_all_guides(gs + 1, ARRAYSIZE(gs) - 1);
+    } else if (rules_guide(a->rule)) {
+        gs[n++] = rules_guide(a->rule);
     }
     for (i = 0; i < n; i++)
         wprintf(L"  - %ls: %ls\n", gs[i]->title, gs[i]->text);

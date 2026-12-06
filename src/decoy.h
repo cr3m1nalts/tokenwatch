@@ -14,8 +14,8 @@ int decoy_install(void);
    folders above them up to the app root, then the manifest. Returns an exit code. */
 int decoy_remove(void);
 
-/* TRUE if path is one this tool could have created as a decoy (testable). appdata is the
-   expanded %APPDATA%. */
-BOOL decoy_is_known_path(const wchar_t *path, const wchar_t *appdata);
+/* TRUE if path is one this tool could have created as a decoy (testable). appdata and local
+   are the expanded %APPDATA% and %LOCALAPPDATA%. */
+BOOL decoy_is_known_path(const wchar_t *path, const wchar_t *appdata, const wchar_t *local);
 
 #endif

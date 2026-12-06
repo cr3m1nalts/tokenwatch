@@ -98,6 +98,9 @@ void rules_set_signature_check(rules_sig_check fn);
 /* Response guide of r, or NULL (decoy). */
 const rule_guide *rules_guide(const rule *r);
 
+/* The "assume everything was stolen" step, shown before the rule guides on every YÜKSEK alert. */
+const rule_guide *rules_general_guide(void);
+
 /* Every distinct guide, for decoy hits. Returns the count written to out. */
 int rules_all_guides(const rule_guide **out, int max);
 
