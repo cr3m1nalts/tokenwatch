@@ -17,7 +17,8 @@
 
 #include <tlhelp32.h> /* after windows.h */
 
-#define TW_FILE_DIRECTORY_FILE 0x00000001 /* CreateOptions flag (ntifs.h) */
+#define TW_FILE_DIRECTORY_FILE 0x00000001     /* CreateOptions flags (ntifs.h) */
+#define TW_FILE_NON_DIRECTORY_FILE 0x00000040
 
 static HANDLE g_stop_event;
 
@@ -179,7 +180,11 @@ static void on_file_create(PEVENT_RECORD rec, tw_event *ev)
         dos[0] = L'\0';
     etw_get_fixed(rec, L"CreateOptions", &options);
     ev->is_directory = (options & TW_FILE_DIRECTORY_FILE) != 0;
-    protected_path = dos[0] && (ev->is_directory ? rules_match_dir(dos) : rules_match(dos)) != NULL;
+    ev->not_directory = (options & TW_FILE_NON_DIRECTORY_FILE) != 0;
+    /* Same choice as detect_event's EV_CREATE (see there). */
+    protected_path = dos[0] && ((!ev->is_directory && rules_match(dos)) ||
+                                (!ev->not_directory &&
+                                 rules_match_dir(dos, ev->is_directory ? -1 : 2)));
     /* Unprotected opens matter only if they reuse a tracked file_object. */
     if (!protected_path && !detect_tracks(ev->file_object))
         return;

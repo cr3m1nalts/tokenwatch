@@ -66,10 +66,10 @@ void rules_reload_decoys(void);
 /* Rule protecting path, or NULL. path must be a normalized DOS path. */
 const rule *rules_match(const wchar_t *path);
 
-/* Rule whose files a folder holds: the folder is a rule's prefix, lies under it, or is up to
-   two levels above it or above a decoy. Moving such a folder hides the files from
-   rules_match. dir must be a normalized DOS path. */
-const rule *rules_match_dir(const wchar_t *dir);
+/* Rule whose files a folder holds: the folder is a rule's prefix, lies under it (at most
+   max_below levels; < 0 for any depth), or is up to two levels above it or above a decoy.
+   Moving such a folder hides the files from rules_match. dir: normalized DOS path. */
+const rule *rules_match_dir(const wchar_t *dir, int max_below);
 
 /* Rule for a path inside a shadow copy, given without the volume ("\Users\..."). */
 const rule *rules_match_shadow(const wchar_t *rest);

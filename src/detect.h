@@ -38,7 +38,8 @@ typedef struct {
     event_type type;
     DWORD pid;
     ULONG64 file_object;
-    BOOL is_directory;
+    BOOL is_directory;   /* EV_CREATE: opened as a folder (FILE_DIRECTORY_FILE) */
+    BOOL not_directory;  /* EV_CREATE: opened as a file only (FILE_NON_DIRECTORY_FILE) */
     const wchar_t *path; /* normalized DOS path for Create; see event_type for the others */
     const wchar_t *exe;  /* resolved exe path or NULL */
     DWORD access;        /* EV_PROC_OPEN: desired access mask */

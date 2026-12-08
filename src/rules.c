@@ -629,22 +629,29 @@ const rule *rules_match(const wchar_t *path)
     return found;
 }
 
+/* Folder levels from dir down to path, or -1 if path is not under dir. */
+static int levels_below(const wchar_t *dir, const wchar_t *path)
+{
+    const wchar_t *p;
+    int n = 0;
+    if (!paths_under_dir(path, dir))
+        return -1;
+    for (p = path + wcslen(dir); *p; p++)
+        n += *p == L'\\';
+    return n;
+}
+
 /* TRUE if dir is path or one of its two nearest parent folders. Higher ones (AppData\Local,
    the profile) are opened all the time and cannot be renamed while in use. */
 static BOOL near_parent(const wchar_t *dir, const wchar_t *path)
 {
-    const wchar_t *p;
-    int up = 0;
-    if (!paths_under_dir(path, dir))
-        return FALSE;
-    for (p = path + wcslen(dir); *p; p++)
-        up += *p == L'\\';
-    return up <= 2;
+    int up = levels_below(dir, path);
+    return up >= 0 && up <= 2;
 }
 
-const rule *rules_match_dir(const wchar_t *dir)
+const rule *rules_match_dir(const wchar_t *dir, int max_below)
 {
-    int i;
+    int i, below;
     const rule *found = NULL;
     AcquireSRWLockShared(&g_lock);
     for (i = 0; i < g_decoy_count && !found; i++)
@@ -652,7 +659,9 @@ const rule *rules_match_dir(const wchar_t *dir)
             found = &g_decoy_rule;
     for (i = 0; i < g_rule_count && !found; i++)
         if (!g_rules[i].disabled &&
-            (paths_under_dir(dir, g_rules[i].prefix) || near_parent(dir, g_rules[i].prefix)))
+            (((below = levels_below(g_rules[i].prefix, dir)) >= 0 &&
+              (max_below < 0 || below <= max_below)) ||
+             near_parent(dir, g_rules[i].prefix)))
             found = &g_rules[i];
     ReleaseSRWLockShared(&g_lock);
     return found;

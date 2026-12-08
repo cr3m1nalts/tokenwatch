@@ -171,11 +171,18 @@ decision detect_event(const tw_event *ev)
     decision none = { SEV_NONE, NULL, NULL, NULL };
     const rule *r;
     DWORD access;
+    BOOL dir_like;
     int i;
 
     switch (ev->type) {
     case EV_CREATE:
-        r = !ev->path ? NULL : ev->is_directory ? rules_match_dir(ev->path) : rules_match(ev->path);
+        r = !ev->path || ev->is_directory ? NULL : rules_match(ev->path);
+        /* Rename opens a folder without saying it is one (neither flag): such opens near
+           protected files are kept as folders too, but only two levels into a prefix so a
+           browser's cache files do not flood the table. */
+        dir_like = !r && ev->path && !ev->not_directory;
+        if (dir_like)
+            r = rules_match_dir(ev->path, ev->is_directory ? -1 : 2);
         if (!r) {
             /* A reused file_object now points at another file. */
             i = find_file(ev->file_object);
@@ -186,7 +193,7 @@ decision detect_event(const tw_event *ev)
         /* Track allowed opens too: a foreign process may read through a duplicated handle. */
         track(ev, r);
         /* Opening a folder is routine; only moving it away counts (EV_LINK). */
-        if (ev->is_directory)
+        if (dir_like)
             return none;
         if (rules_allowed(r, ev->pid, ev->exe))
             return none;

@@ -92,6 +92,15 @@ static void test_link_and_move(void)
     setup();
     CHECK(send_dir(20, STEALER, 0x55, L"C:\\U\\Opera Stable") == SEV_NONE); /* decoy folder */
     CHECK(send_link(20, STEALER, 0x55, DETECT_LINK_RENAME) == SEV_YUKSEK);
+    /* Rename opens the folder with neither directory flag. */
+    setup();
+    CHECK(send(EV_CREATE, 20, STEALER, 0x58, L"C:\\U\\Opera Stable", 1000) == SEV_NONE);
+    CHECK(send_link(20, STEALER, 0x58, DETECT_LINK_RENAME) == SEV_YUKSEK);
+    /* Such opens deep inside a prefix (cache files) are not kept. */
+    setup();
+    CHECK(send(EV_CREATE, 10, CHROME, 0x59, L"C:\\U\\Chrome\\User Data\\Default\\Cache\\f_1", 1000) ==
+          SEV_NONE);
+    CHECK(!detect_tracks(0x59));
     /* Unrelated folders and files are not tracked. */
     setup();
     CHECK(send_dir(20, STEALER, 0x56, L"C:\\Other\\x") == SEV_NONE);
