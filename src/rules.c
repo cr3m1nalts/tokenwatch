@@ -129,7 +129,10 @@ static const wchar_t *const PROC_ACCESS_EXES[] = {
     /* Shell Infrastructure Host: read msedge.exe memory in the 2026-11-30 run. */
     L"%SystemRoot%\\System32\\sihost.exe",
     /* AMD External Events: opened steam.exe with full access on a game start (2026-12-01). */
-    L"%SystemRoot%\\System32\\atieah64.exe" };
+    L"%SystemRoot%\\System32\\atieah64.exe",
+    /* Windows Error Reporting reads a crashing or hung app's memory to make its report. */
+    L"%SystemRoot%\\System32\\WerFault.exe", L"%SystemRoot%\\System32\\wermgr.exe",
+    L"%SystemRoot%\\System32\\perfmon.exe", L"%SystemRoot%\\System32\\resmon.exe" };
 /* Installed driver packages (admin-only; the folder name changes with every driver
    version, so no exact path): AMD's atieclxx.exe opens game processes with full access. */
 static const wchar_t DRIVER_STORE[] = L"%SystemRoot%\\System32\\DriverStore\\FileRepository";
@@ -142,7 +145,9 @@ static rule g_raw_rule;
 static wchar_t g_proc_access[ARRAYSIZE(PROC_ACCESS_EXES)][MAX_PATH];
 /* Admin-writable install roots for trusted memory readers. %SystemRoot% is left out:
    a signed tool (procdump) could be dropped into user-writable Windows\Temp. */
-static const wchar_t *const TRUSTED_READER_DIRS[] = { L"%ProgramFiles%", L"%ProgramFiles(x86)%" };
+/* Admin-only install folders; SystemApps holds the shell hosts (SearchHost, StartMenu...). */
+static const wchar_t *const TRUSTED_READER_DIRS[] = { L"%ProgramFiles%", L"%ProgramFiles(x86)%",
+                                                      L"%SystemRoot%\\SystemApps" };
 static wchar_t g_reader_dirs[ARRAYSIZE(TRUSTED_READER_DIRS)][MAX_PATH];
 static wchar_t g_decoys[MAX_DECOYS][MAX_PATH];
 static int g_decoy_count;
@@ -474,12 +479,26 @@ void rules_add_decoy(const wchar_t *path)
    shortcut: the warning goes only to the log, raise an alert once alerts start before rules. */
 static BOOL config_trusted(const wchar_t *path)
 {
-    wchar_t aside[MAX_PATH];
-    DWORD granted;
+    wchar_t aside[MAX_PATH], dir[MAX_PATH], *slash;
+    DWORD granted, dir_granted;
 
     if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES)
         return TRUE; /* nothing to load */
-    if (paths_untrusted_rights(path, &granted) && !(granted & PATHS_WRITE_MASK))
+    /* The folder must be locked down first (main.c does it before rules_init), or a file
+       could be swapped in between this check and the load. */
+    if (!paths_copy(dir, MAX_PATH, path) || !(slash = wcsrchr(dir, L'\\')))
+        return FALSE;
+    *slash = L'\0';
+    if (!paths_untrusted_rights(dir, &dir_granted) ||
+        (dir_granted & (PATHS_WRITE_MASK | FILE_DELETE_CHILD))) {
+        fwprintf(stderr, L"uyarı: %ls yönetici olmayanlarca yazılabiliyor, kurallar yüklenmedi\n", dir);
+        return FALSE;
+    }
+    if (!paths_untrusted_rights(path, &granted)) {
+        fwprintf(stderr, L"uyarı: %ls izinleri okunamadı, yüklenmedi\n", path);
+        return FALSE; /* cannot tell: neither load nor move a file that may be the user's */
+    }
+    if (!(granted & PATHS_WRITE_MASK))
         return TRUE;
     if (paths_format(aside, MAX_PATH, L"%ls.guvenilmez", path))
         MoveFileExW(path, aside, MOVEFILE_REPLACE_EXISTING);
@@ -487,13 +506,20 @@ static BOOL config_trusted(const wchar_t *path)
     return FALSE;
 }
 
-static void load_decoys(void)
+static BOOL decoys_trusted(void)
+{
+    wchar_t manifest[MAX_PATH];
+    return expand(L"%ProgramData%\\TokenWatch\\decoys.txt", manifest) && config_trusted(manifest);
+}
+
+/* trusted: config_trusted(manifest) already ran (it is slow; callers run it outside g_lock). */
+static void load_decoys(BOOL trusted)
 {
     wchar_t manifest[MAX_PATH];
     char line[MAX_PATH * 3];
     FILE *f;
 
-    if (!expand(L"%ProgramData%\\TokenWatch\\decoys.txt", manifest) || !config_trusted(manifest))
+    if (!trusted || !expand(L"%ProgramData%\\TokenWatch\\decoys.txt", manifest))
         return;
     if (_wfopen_s(&f, manifest, L"rb") || !f)
         return;
@@ -557,7 +583,7 @@ void rules_init(void)
                 wprintf(L"rules.ini uygulandı: %ls\n", ini);
         }
     }
-    load_decoys();
+    load_decoys(decoys_trusted());
 }
 
 const rule_guide *rules_guide(const rule *r)
@@ -581,9 +607,10 @@ int rules_decoy_count(void) { return g_decoy_count; }
 
 void rules_reload_decoys(void)
 {
+    BOOL trusted = decoys_trusted();
     AcquireSRWLockExclusive(&g_lock);
     g_decoy_count = 0;
-    load_decoys();
+    load_decoys(trusted);
     ReleaseSRWLockExclusive(&g_lock);
 }
 
@@ -818,6 +845,7 @@ static DWORD ini_prepare(const wchar_t *a, const wchar_t *b)
         return e ? e : ERROR_WRITE_FAULT;
     }
     CloseHandle(h);
+    paths_own_by_admins(g_ini); /* else config_trusted would refuse it (fails in unelevated tests) */
     return ERROR_SUCCESS;
 }
 

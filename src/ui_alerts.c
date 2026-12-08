@@ -261,7 +261,7 @@ static void update_alert_detail(void)
         if (unsigned_exe)
             append_text(text, ARRAYSIZE(text),
                         L"\r\nİmzasız program: pencereden izin verilemez. Gerçekten gerekiyorsa "
-                        L"rules.ini'yi elle düzenleyin.\r\n");
+                        L"rules.ini'yi yönetici olarak elle düzenleyin.\r\n");
     }
     SetDlgItemTextW(d, IDC_ALERT_DETAIL, text);
     EnableWindow(GetDlgItem(d, IDC_ALERT_OPEN), sel && a.exe[0]);

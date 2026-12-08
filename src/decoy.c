@@ -172,6 +172,7 @@ int decoy_install(void)
         fwprintf(stderr, L"hata: manifest yazılamadı: %ls\n", manifest);
         return 1;
     }
+    paths_own_by_admins(manifest); /* else rules.c refuses to load it */
 
     wprintf(L"profil: %ls\n", appdata);
     for (i = 0; i < ARRAYSIZE(DECOYS); i++) {

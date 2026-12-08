@@ -122,11 +122,16 @@ static void test_queue_full_keeps_high(void)
     d.action = L"okudu";
     d.path = L"C:\\x\\yuksek";
     alert_emit(&d, 2, L"C:\\b.exe");
+    d.path = L"C:\\x\\yuksek2";
+    alert_emit(&d, 3, L"C:\\b.exe");
     alert_drain();
     for (i = 0; i < alert_unread_count(); i++)
         found += wcscmp(alert_unread_get(i)->file, L"C:\\x\\yuksek") == 0;
     CHECK(found == 1);
-    CHECK(alert_unread_count() == before + 1);
+    CHECK(alert_unread_count() == before + 2);
+    /* Still in time order: the second high is the newest. */
+    CHECK(wcscmp(alert_unread_get(0)->file, L"C:\\x\\yuksek2") == 0);
+    CHECK(wcscmp(alert_unread_get(1)->file, L"C:\\x\\yuksek") == 0);
     alert_shutdown();
     DeleteFileW(alert_jsonl_path());
 }

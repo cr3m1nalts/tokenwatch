@@ -70,6 +70,15 @@ BOOL paths_untrusted_rights(const wchar_t *path, DWORD *granted)
     return TRUE;
 }
 
+BOOL paths_own_by_admins(const wchar_t *path)
+{
+    BYTE sid[SECURITY_MAX_SID_SIZE];
+    DWORD n = sizeof(sid);
+    return CreateWellKnownSid(WinBuiltinAdministratorsSid, NULL, sid, &n) &&
+           SetNamedSecurityInfoW((LPWSTR)path, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, sid,
+                                 NULL, NULL, NULL) == ERROR_SUCCESS;
+}
+
 BOOL paths_ensure_private_dir(const wchar_t *dir)
 {
     PSECURITY_DESCRIPTOR sd = NULL;

@@ -122,13 +122,20 @@ static BOOL suppressed(const tw_event *ev, const rule *r, severity sev)
     return FALSE;
 }
 
-/* Chromium accepts any case and "-", "--" or "/" before a switch, so match the name alone. */
+/* Chromium accepts any case and "-", "--" or "/" before a switch. The prefix must start an
+   argument: the same text inside a URL ("?q=remote-debugging-port", "#--type=") is no switch. */
 static BOOL has_switch(const wchar_t *cmdline, const wchar_t *name)
 {
     size_t n = wcslen(name);
-    for (; *cmdline; cmdline++)
-        if (_wcsnicmp(cmdline, name, n) == 0)
+    const wchar_t *p, *q;
+    for (p = cmdline; *p; p++) {
+        if ((*p != L'-' && *p != L'/') || (p > cmdline && p[-1] != L' ' && p[-1] != L'\t' &&
+                                            p[-1] != L'"'))
+            continue;
+        q = *p == L'/' ? p + 1 : p + (p[1] == L'-' ? 2 : 1);
+        if (_wcsnicmp(q, name, n) == 0)
             return TRUE;
+    }
     return FALSE;
 }
 
@@ -219,19 +226,26 @@ decision detect_event(const tw_event *ev)
         r = rules_owner(ev->path);
         if (!r || rules_proc_access_allowed(r, ev->pid, ev->exe))
             return none;
-        access = effective_access(ev->access);
-        if (access & DETECT_INJECT_ACCESS)
+        /* Only rights asked for by name count as injection or handle copying. Ones that come
+           from MAXIMUM_ALLOWED or a generic right may never be granted (a low-integrity
+           caller gets query rights only), so they are judged like a memory read below. */
+        access = effective_access(ev->access) & ~ev->access;
+        if (ev->access & DETECT_INJECT_ACCESS)
             return make(ev, r, SEV_YUKSEK, L"enjeksiyon girişimi", ev->path);
         /* A game taking handles from the launcher that started it (steam.exe -> launcher ->
            game) is routine: ORTA, but only where the rule opts in. Dup rights reach the
            target's memory (its own pseudo-handle can be copied), so a file a browser or chat
            app opened for the user must not get this. */
-        if (access & PROCESS_DUP_HANDLE)
+        if (ev->access & PROCESS_DUP_HANDLE)
             return make(ev, r, ev->from_descendant && r->descendant_dup_ok ? SEV_ORTA : SEV_YUKSEK,
                         L"tanıtıcı kopyalama", ev->path);
         /* Decrypted cookies and tokens sit in the target's memory: reading it is theft. */
-        if ((access & PROCESS_VM_READ) && !rules_trusted_reader(ev->exe))
-            return make(ev, r, SEV_YUKSEK, L"bellek okuma", ev->path);
+        if (((ev->access & PROCESS_VM_READ) ||
+             (access & (DETECT_INJECT_ACCESS | PROCESS_DUP_HANDLE | PROCESS_VM_READ))) &&
+            !rules_trusted_reader(ev->exe))
+            return make(ev, r, SEV_YUKSEK,
+                        ev->access & PROCESS_VM_READ ? L"bellek okuma" : L"tam erişim isteği",
+                        ev->path);
         return none;
 
     case EV_PROC_START:

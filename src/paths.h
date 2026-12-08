@@ -52,11 +52,16 @@ BOOL paths_ensure_private_dir(const wchar_t *dir);
    all bits when the DACL is NULL or the owner is not one of them. FALSE if unreadable. */
 BOOL paths_untrusted_rights(const wchar_t *path, DWORD *granted);
 
+/* Makes BUILTIN\Administrators the owner of path. Under the "object creator" owner policy an
+   elevated admin's files belong to the user's own SID, which unelevated malware shares. */
+BOOL paths_own_by_admins(const wchar_t *path);
+
 /* Copy of src for showing on screen only (never for storing or comparing): control
    characters (< 0x20, 0x7F-0x9F), zero-width and direction marks (U+200B-U+200F, U+061C,
    U+FEFF), line/paragraph separators (U+2028, U+2029) and bidi embedding/override/isolate
    controls (U+202A-U+202E, U+2066-U+2069) become U+FFFD, so an attacker-chosen exe or
-   folder name cannot fake extra lines or reverse text. Truncates to fit; dst is always terminated when cch > 0. */
+   folder name cannot fake extra lines or reverse text. Truncates to fit; dst is always
+   terminated when cch > 0. */
 void paths_display(wchar_t *dst, size_t cch, const wchar_t *src);
 
 /* Case-insensitive full string equality. */

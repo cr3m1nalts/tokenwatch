@@ -121,7 +121,11 @@ void alert_emit(const decision *d, DWORD pid, const wchar_t *exe)
             LeaveCriticalSection(&g_lock);
             return;
         }
-        a = &g_queue[(g_head + i - 1) % QUEUE_MAX];
+        /* Drop that slot and move the highs after it down, so the queue (and events.jsonl)
+           stays in time order; the new one goes at the end. */
+        for (; i < g_len; i++)
+            g_queue[(g_head + i - 1) % QUEUE_MAX] = g_queue[(g_head + i) % QUEUE_MAX];
+        a = &g_queue[(g_head + g_len - 1) % QUEUE_MAX];
     } else {
         a = &g_queue[(g_head + g_len) % QUEUE_MAX];
         g_len++;

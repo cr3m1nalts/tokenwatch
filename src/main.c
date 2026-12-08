@@ -397,6 +397,7 @@ static int run(void)
     DWORD rc;
     HANDLE scan = NULL;
     BOOL dll_ok;
+    wchar_t twdir[MAX_PATH];
 
     /* Check first, so a non-elevated run creates nothing under %ProgramData%. */
     if (!is_elevated()) {
@@ -421,6 +422,12 @@ static int run(void)
         fwprintf(stderr, L"uyarı: SeDebugPrivilege açılamadı (%lu); bazı sistem süreçleri 'bilinmiyor' görünebilir\n",
                  GetLastError());
     paths_init();
+    /* Before rules_init: config_trusted relies on the folder being admin-only. */
+    if (!ExpandEnvironmentStringsW(L"%ProgramData%\\TokenWatch", twdir, MAX_PATH) ||
+        !paths_ensure_private_dir(twdir)) {
+        fwprintf(stderr, L"hata: %%ProgramData%%\\TokenWatch hazırlanamadı (%lu)\n", GetLastError());
+        return 1;
+    }
     rules_init();
     rules_set_signature_check(proc_signature_ok);
     print_rules();

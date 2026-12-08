@@ -10,6 +10,9 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_compile_definitions(UNICODE _UNICODE WIN32_LEAN_AND_MEAN)
+# Static CRT: with /DEPENDENTLOADFLAG:0x800 (System32 only) the exe would otherwise need the
+# VC++ redistributable installed, and a vcruntime140.dll next to it is a planting target.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 add_compile_options(/W4 /WX /utf-8)
 # d2d.cpp is the only C++ file: no C++ exceptions or RTTI (no C++ runtime beyond vcruntime).
 # The defaults are removed so the per-file /EHs-c- /GR- do not trigger D9025 override warnings.

@@ -238,6 +238,13 @@ static void test_debug_port_start(void)
     setup();
     CHECK(send_proc(EV_PROC_START, 20, STEALER, CHROME, 0,
                     L"chrome.exe --remote-debugging-port=9222 about:blank#--type=") == SEV_YUKSEK);
+    /* The same text inside a URL is no switch. */
+    setup();
+    CHECK(send_proc(EV_PROC_START, 20, STEALER, CHROME, 0,
+                    L"chrome.exe \"https://x.test/?q=--remote-debugging-port\"") == SEV_NONE);
+    setup();
+    CHECK(send_proc(EV_PROC_START, 20, STEALER, CHROME, 0,
+                    L"chrome.exe -remote-debugging-pipe") == SEV_YUKSEK);
     /* A bundled Chromium outside the rule's install path is not covered. */
     CHECK(send_proc(EV_PROC_START, 20, STEALER, L"C:\\tools\\chromium\\chrome.exe", 0,
                     L"chrome.exe --remote-debugging-port=9222") == SEV_NONE);
