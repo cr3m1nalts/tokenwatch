@@ -12,9 +12,13 @@
 #define SYSTEM_PID 4
 
 static const wchar_t *const BROWSER_LEAVES[] = {
-    L"Cookies", L"Login Data", L"Web Data", L"Local State", NULL };
+    L"Cookies", L"Login Data", L"Web Data", L"Local State", L"Login Data For Account",
+    /* SQLite's side files hold recent rows too. */
+    L"Cookies-journal", L"Login Data-journal", L"Web Data-journal",
+    L"Login Data For Account-journal", NULL };
 static const wchar_t *const FIREFOX_LEAVES[] = {
-    L"cookies.sqlite", L"logins.json", L"key4.db", NULL };
+    L"cookies.sqlite", L"logins.json", L"key4.db", L"cookies.sqlite-wal", L"key4.db-journal",
+    NULL };
 static const wchar_t *const STEAM_LEAVES[] = {
     L"loginusers.vdf", L"config.vdf", NULL };
 
