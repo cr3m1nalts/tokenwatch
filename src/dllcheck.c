@@ -19,8 +19,7 @@
 #define CHUNK (64 * 1024)
 
 /* Rights through which a non-admin could replace the file or plant one next to it. */
-#define FILE_MASK (FILE_WRITE_DATA | FILE_APPEND_DATA | WRITE_DAC | WRITE_OWNER | DELETE | \
-                   GENERIC_WRITE | GENERIC_ALL)
+#define FILE_MASK PATHS_WRITE_MASK
 /* The DLL's own folder: FILE_ADD_FILE / FILE_ADD_SUBDIRECTORY are the same bits as
    FILE_WRITE_DATA / FILE_APPEND_DATA. */
 #define PARENT_MASK (FILE_MASK | FILE_DELETE_CHILD)
@@ -54,53 +53,6 @@ static int g_file_count, g_file_next;
 /* dllcheck_why: per thread, as both the DLL worker and the UI call in. */
 static __declspec(thread) wchar_t g_why[DECISION_WHY_CCH];
 
-/* S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464 (TrustedInstaller). */
-static const struct {
-    BYTE rev, count;
-    SID_IDENTIFIER_AUTHORITY auth;
-    DWORD sub[6];
-} g_trusted_installer = { SID_REVISION, 6, SECURITY_NT_AUTHORITY,
-                          { 80, 956008885u, 3418522649u, 1831038044u, 1853292631u, 2271478464u } };
-
-static BOOL trusted_sid(PSID sid)
-{
-    return IsWellKnownSid(sid, WinLocalSystemSid) ||
-           IsWellKnownSid(sid, WinBuiltinAdministratorsSid) ||
-           EqualSid(sid, (PSID)&g_trusted_installer);
-}
-
-/* Rights that non-trusted SIDs hold on path; everything when the DACL is NULL or the owner
-   is not trusted (an owner can always rewrite the DACL). Deny ACEs are ignored: counting
-   too much only means checking more. */
-static BOOL untrusted_rights(const wchar_t *path, DWORD *granted)
-{
-    PSECURITY_DESCRIPTOR sd = NULL;
-    PSID owner = NULL;
-    PACL dacl = NULL;
-    ACE_HEADER *ace;
-    DWORD i;
-
-    if (GetNamedSecurityInfoW(path, SE_FILE_OBJECT,
-                              OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner,
-                              NULL, &dacl, NULL, &sd) != ERROR_SUCCESS)
-        return FALSE;
-    *granted = 0;
-    if (!owner || !dacl || !trusted_sid(owner))
-        *granted = ~0u;
-    else
-        for (i = 0; i < dacl->AceCount; i++) {
-            if (!GetAce(dacl, i, (void **)&ace) || (ace->AceFlags & INHERIT_ONLY_ACE))
-                continue;
-            /* Callback ACEs share the layout and can grant just the same. */
-            if ((ace->AceType == ACCESS_ALLOWED_ACE_TYPE ||
-                 ace->AceType == ACCESS_ALLOWED_CALLBACK_ACE_TYPE) &&
-                !trusted_sid((PSID)&((ACCESS_ALLOWED_ACE *)ace)->SidStart))
-                *granted |= ((ACCESS_ALLOWED_ACE *)ace)->Mask;
-        }
-    LocalFree(sd);
-    return TRUE;
-}
-
 /* Folder verdicts are cached for the run: a folder only admins can write keeps its ACL,
    and replacing the folder itself needs rights an ancestor check would flag. */
 static BOOL dir_rights(const wchar_t *dir, DWORD *granted)
@@ -119,7 +71,7 @@ static BOOL dir_rights(const wchar_t *dir, DWORD *granted)
     if (hit)
         return TRUE;
 
-    if (!untrusted_rights(dir, granted))
+    if (!paths_untrusted_rights(dir, granted))
         return FALSE;
     AcquireSRWLockExclusive(&g_lock);
     e = &g_dirs[g_dir_count < DLLCHECK_CACHE_MAX ? g_dir_count++ : g_dir_next];
@@ -137,7 +89,7 @@ BOOL dllcheck_writable(const wchar_t *path, BOOL *out)
     DWORD granted;
     BOOL parent = TRUE;
 
-    if (!paths_copy(p, MAX_PATH, path) || !untrusted_rights(p, &granted))
+    if (!paths_copy(p, MAX_PATH, path) || !paths_untrusted_rights(p, &granted))
         return FALSE;
     *out = (granted & FILE_MASK) != 0;
     /* Every folder up to and including the drive root. */

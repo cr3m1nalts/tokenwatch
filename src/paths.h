@@ -41,13 +41,22 @@ BOOL paths_copy(wchar_t *dst, size_t cch, const wchar_t *src);
 BOOL paths_format(wchar_t *out, size_t cch, const wchar_t *fmt, ...);
 
 /* Creates (or re-secures) dir with a protected DACL: SYSTEM and Administrators full
-   control, Users read-only. Stops non-admin malware from planting decoys.txt or rules.ini. */
+   control, nothing for Users. Stops non-admin malware from planting decoys.txt or rules.ini. */
 BOOL paths_ensure_private_dir(const wchar_t *dir);
 
+/* Rights through which a non-admin could replace or rewrite a file. */
+#define PATHS_WRITE_MASK (FILE_WRITE_DATA | FILE_APPEND_DATA | WRITE_DAC | WRITE_OWNER | DELETE | \
+                          GENERIC_WRITE | GENERIC_ALL)
+
+/* Rights that SIDs other than SYSTEM, Administrators and TrustedInstaller hold on path;
+   all bits when the DACL is NULL or the owner is not one of them. FALSE if unreadable. */
+BOOL paths_untrusted_rights(const wchar_t *path, DWORD *granted);
+
 /* Copy of src for showing on screen only (never for storing or comparing): control
-   characters (< 0x20, 0x7F) and bidi embedding/override/isolate controls (U+202A-U+202E,
-   U+2066-U+2069) become U+FFFD, so an attacker-chosen exe or folder name cannot fake extra
-   lines or reverse text. Truncates to fit; dst is always terminated when cch > 0. */
+   characters (< 0x20, 0x7F-0x9F), zero-width and direction marks (U+200B-U+200F, U+061C,
+   U+FEFF), line/paragraph separators (U+2028, U+2029) and bidi embedding/override/isolate
+   controls (U+202A-U+202E, U+2066-U+2069) become U+FFFD, so an attacker-chosen exe or
+   folder name cannot fake extra lines or reverse text. Truncates to fit; dst is always terminated when cch > 0. */
 void paths_display(wchar_t *dst, size_t cch, const wchar_t *src);
 
 /* Case-insensitive full string equality. */

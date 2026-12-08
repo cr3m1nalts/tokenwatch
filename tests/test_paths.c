@@ -197,9 +197,12 @@ static void test_display(void)
     /* U+202E "abc" -> visually "cba"; every embedding/override/isolate control goes. */
     paths_display(out, ARRAYSIZE(out), L"\x202A\x202B\x202C\x202D\x202E" L"exe.txt\x2066\x2067\x2068\x2069");
     CHECK(wcscmp(out, L"\xFFFD\xFFFD\xFFFD\xFFFD\xFFFD" L"exe.txt\xFFFD\xFFFD\xFFFD\xFFFD") == 0);
+    /* Marks, zero-width chars, line separators and C1 controls go too. */
+    paths_display(out, ARRAYSIZE(out), L"\x200B\x200E\x200F\x061C\x2028\x2029\xFEFF\x0085\x009F");
+    CHECK(wcscmp(out, L"\xFFFD\xFFFD\xFFFD\xFFFD\xFFFD\xFFFD\xFFFD\xFFFD\xFFFD") == 0);
     /* Neighbours stay. */
-    paths_display(out, ARRAYSIZE(out), L"\x2029\x202F\x2065\x206A");
-    CHECK(wcscmp(out, L"\x2029\x202F\x2065\x206A") == 0);
+    paths_display(out, ARRAYSIZE(out), L"\x2010\x202F\x2065\x206A\x00A0");
+    CHECK(wcscmp(out, L"\x2010\x202F\x2065\x206A\x00A0") == 0);
 
     /* Too long: truncated, still terminated, no crash. */
     paths_display(out, 4, L"abcdef");
@@ -208,8 +211,37 @@ static void test_display(void)
     CHECK(out[0] == 0);
 }
 
+/* rules.ini and decoys.txt are applied only when no one but admins can write them. */
+static void test_untrusted_rights(void)
+{
+    wchar_t dir[MAX_PATH], file[MAX_PATH];
+    DWORD granted = 0;
+    HANDLE h;
+
+    /* Shipped with Windows: owner TrustedInstaller, Users read only. */
+    CHECK(GetSystemDirectoryW(dir, MAX_PATH));
+    CHECK(paths_format(file, MAX_PATH, L"%ls\\kernel32.dll", dir));
+    CHECK(paths_untrusted_rights(file, &granted));
+    CHECK((granted & PATHS_WRITE_MASK) == 0);
+
+    /* Made by this (test) user, as malware would plant it. */
+    CHECK(GetTempPathW(MAX_PATH, dir));
+    CHECK(paths_format(file, MAX_PATH, L"%lstw_untrusted_%lu.ini", dir, GetCurrentProcessId()));
+    h = CreateFileW(file, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    CHECK(h != INVALID_HANDLE_VALUE);
+    if (h != INVALID_HANDLE_VALUE)
+        CloseHandle(h);
+    granted = 0;
+    CHECK(paths_untrusted_rights(file, &granted));
+    CHECK((granted & PATHS_WRITE_MASK) != 0);
+    DeleteFileW(file);
+
+    CHECK(!paths_untrusted_rights(L"C:\\tw-no-such-dir\\x.ini", &granted));
+}
+
 int main(void)
 {
+    test_untrusted_rights();
     test_display();
     test_global_system32_depth();
     test_nt_to_dos();

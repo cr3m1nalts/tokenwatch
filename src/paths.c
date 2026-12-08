@@ -18,8 +18,57 @@ BOOL paths_format(wchar_t *out, size_t cch, const wchar_t *fmt, ...)
     return n >= 0;
 }
 
-/* Protected (no inheritance from %ProgramData%): SYSTEM, Administrators full; Users read. */
-#define PRIVATE_DIR_SDDL L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FRFX;;;BU)"
+/* Protected (no inheritance from %ProgramData%): SYSTEM and Administrators only. Users get
+   nothing: decoys.txt would tell malware which files to skip, rules.ini what is allowed and
+   events.jsonl whether it was seen. The UI runs elevated, so it needs no Users ACE. */
+#define PRIVATE_DIR_SDDL L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+
+/* S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464 (TrustedInstaller). */
+static const struct {
+    BYTE rev, count;
+    SID_IDENTIFIER_AUTHORITY auth;
+    DWORD sub[6];
+} g_trusted_installer = { SID_REVISION, 6, SECURITY_NT_AUTHORITY,
+                          { 80, 956008885u, 3418522649u, 1831038044u, 1853292631u, 2271478464u } };
+
+static BOOL trusted_sid(PSID sid)
+{
+    return IsWellKnownSid(sid, WinLocalSystemSid) ||
+           IsWellKnownSid(sid, WinBuiltinAdministratorsSid) ||
+           EqualSid(sid, (PSID)&g_trusted_installer);
+}
+
+/* Rights that non-trusted SIDs hold on path; everything when the DACL is NULL or the owner
+   is not trusted (an owner can always rewrite the DACL). Deny ACEs are ignored: counting
+   too much only means checking more. */
+BOOL paths_untrusted_rights(const wchar_t *path, DWORD *granted)
+{
+    PSECURITY_DESCRIPTOR sd = NULL;
+    PSID owner = NULL;
+    PACL dacl = NULL;
+    ACE_HEADER *ace;
+    DWORD i;
+
+    if (GetNamedSecurityInfoW(path, SE_FILE_OBJECT,
+                              OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner,
+                              NULL, &dacl, NULL, &sd) != ERROR_SUCCESS)
+        return FALSE;
+    *granted = 0;
+    if (!owner || !dacl || !trusted_sid(owner))
+        *granted = ~0u;
+    else
+        for (i = 0; i < dacl->AceCount; i++) {
+            if (!GetAce(dacl, i, (void **)&ace) || (ace->AceFlags & INHERIT_ONLY_ACE))
+                continue;
+            /* Callback ACEs share the layout and can grant just the same. */
+            if ((ace->AceType == ACCESS_ALLOWED_ACE_TYPE ||
+                 ace->AceType == ACCESS_ALLOWED_CALLBACK_ACE_TYPE) &&
+                !trusted_sid((PSID)&((ACCESS_ALLOWED_ACE *)ace)->SidStart))
+                *granted |= ((ACCESS_ALLOWED_ACE *)ace)->Mask;
+        }
+    LocalFree(sd);
+    return TRUE;
+}
 
 BOOL paths_ensure_private_dir(const wchar_t *dir)
 {
@@ -84,8 +133,9 @@ void paths_display(wchar_t *dst, size_t cch, const wchar_t *src)
         return;
     for (i = 0; i + 1 < cch && src[i]; i++) {
         wchar_t c = src[i];
-        BOOL bad = c < 0x20 || c == 0x7F || (c >= 0x202A && c <= 0x202E) ||
-                   (c >= 0x2066 && c <= 0x2069);
+        BOOL bad = c < 0x20 || (c >= 0x7F && c <= 0x9F) || (c >= 0x200B && c <= 0x200F) ||
+                   c == 0x061C || c == 0x2028 || c == 0x2029 || (c >= 0x202A && c <= 0x202E) ||
+                   (c >= 0x2066 && c <= 0x2069) || c == 0xFEFF;
         dst[i] = bad ? (wchar_t)0xFFFD : c;
     }
     /* Do not end on half a surrogate pair. */

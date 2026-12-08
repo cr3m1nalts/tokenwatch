@@ -463,13 +463,33 @@ void rules_add_decoy(const wchar_t *path)
     g_decoy_count++;
 }
 
+/* rules.ini and decoys.txt steer detection, so only files that no one but SYSTEM, admins and
+   TrustedInstaller can write are applied. A non-admin could plant one in
+   %ProgramData%\TokenWatch before the first run (the folder is re-secured, its files are not).
+   The file is moved aside so the next save starts clean.
+   shortcut: the warning goes only to the log, raise an alert once alerts start before rules. */
+static BOOL config_trusted(const wchar_t *path)
+{
+    wchar_t aside[MAX_PATH];
+    DWORD granted;
+
+    if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES)
+        return TRUE; /* nothing to load */
+    if (paths_untrusted_rights(path, &granted) && !(granted & PATHS_WRITE_MASK))
+        return TRUE;
+    if (paths_format(aside, MAX_PATH, L"%ls.guvenilmez", path))
+        MoveFileExW(path, aside, MOVEFILE_REPLACE_EXISTING);
+    fwprintf(stderr, L"uyarı: %ls yönetici olmayan biri tarafından yazılabiliyor, yüklenmedi\n", path);
+    return FALSE;
+}
+
 static void load_decoys(void)
 {
     wchar_t manifest[MAX_PATH];
     char line[MAX_PATH * 3];
     FILE *f;
 
-    if (!expand(L"%ProgramData%\\TokenWatch\\decoys.txt", manifest))
+    if (!expand(L"%ProgramData%\\TokenWatch\\decoys.txt", manifest) || !config_trusted(manifest))
         return;
     if (_wfopen_s(&f, manifest, L"rb") || !f)
         return;
@@ -529,7 +549,7 @@ void rules_init(void)
         wchar_t ini[MAX_PATH];
         if (expand(L"%ProgramData%\\TokenWatch\\rules.ini", ini)) {
             rules_set_ini_path(ini);
-            if (rules_load_ini(ini) > 0)
+            if (config_trusted(ini) && rules_load_ini(ini) > 0)
                 wprintf(L"rules.ini uygulandı: %ls\n", ini);
         }
     }
