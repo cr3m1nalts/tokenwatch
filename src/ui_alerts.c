@@ -369,10 +369,10 @@ static INT_PTR CALLBACK confirm_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
                              c->signer_text, c->sha256, c->rule))
                 SetDlgItemTextW(dlg, IDC_CONFIRM_TEXT, t);
         } else if (paths_format(t, ARRAYSIZE(t), /* only signed exes get here (allow_blocked) */
-                                L"İmza: geçerli\n\nBu program sadece %ls dosyalarına ve süreçlerine "
+                                L"İmza: %ls\n\nBu program sadece %ls dosyalarına ve süreçlerine "
                                 L"erişebilecek. Diğer uygulamalara dokunursa yine uyarı gelir.\n\nBu "
-                                L"programı tanımıyorsanız izin vermeyin.",
-                                c->rule)) {
+                                L"programı ya da imzalayanı tanımıyorsanız izin vermeyin.",
+                                c->signer_text, c->rule)) {
             SetDlgItemTextW(dlg, IDC_CONFIRM_TEXT, t);
         }
         /* Off by default: a signer covers every DLL that firm signs, now and after updates. */
@@ -540,7 +540,7 @@ static void on_allow(void)
 {
     alert_rec a; /* a copy: new alerts may arrive while the dialog is open */
     confirm_args c;
-    wchar_t exe_d[MAX_PATH * 2];
+    wchar_t exe_d[MAX_PATH * 2], signer_text[DLLGUARD_SIGNER_CCH + 16];
     DWORD err;
     int i;
 
@@ -552,8 +552,11 @@ static void on_allow(void)
         return;
     }
     paths_display(exe_d, ARRAYSIZE(exe_d), a.exe);
+    /* "İmza: geçerli" alone hid who signed it: any CA's signature passes. */
+    dll_signer_text(a.exe, signer_text, ARRAYSIZE(signer_text));
     ZeroMemory(&c, sizeof(c));
     c.exe = exe_d;
+    c.signer_text = signer_text;
     c.rule = a.rule->name;
     if (DialogBoxParamW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_ALLOW_CONFIRM), g_main,
                         confirm_proc, (LPARAM)&c) == IDOK) {
