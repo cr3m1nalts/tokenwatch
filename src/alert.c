@@ -260,7 +260,9 @@ static void show_balloon(const alert_rec *a)
     wchar_t name[MAX_PATH];
     if (!g_tray)
         return;
-    paths_display(name, ARRAYSIZE(name), base_name(a->exe)); /* attacker-chosen file name */
+    /* Attacker-chosen file name; capped at 40 chars so a long one cannot push the rule and
+       the action out of the 256-char balloon. */
+    paths_display(name, 41, base_name(a->exe));
     g_nid.uFlags = NIF_INFO;
     g_nid.dwInfoFlags = NIIF_WARNING;
     wcscpy_s(g_nid.szInfoTitle, ARRAYSIZE(g_nid.szInfoTitle), L"TokenWatch — şüpheli erişim");
