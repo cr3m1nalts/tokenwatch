@@ -111,12 +111,21 @@ void alert_emit(const decision *d, DWORD pid, const wchar_t *exe)
     EnterCriticalSection(&g_lock);
     was_empty = g_len == 0;
     if (g_len == QUEUE_MAX) {
-        LeaveCriticalSection(&g_lock);
+        /* A flood of cheap ORTA alerts must not push out a YÜKSEK: it takes the newest
+           non-YÜKSEK slot instead. Only lower alerts (or a full queue of highs) are lost. */
+        int i = g_len;
+        while (d->sev == SEV_YUKSEK && i > 0 && g_queue[(g_head + i - 1) % QUEUE_MAX].sev == SEV_YUKSEK)
+            i--;
         InterlockedIncrement(&g_dropped);
-        return;
+        if (d->sev != SEV_YUKSEK || i == 0) {
+            LeaveCriticalSection(&g_lock);
+            return;
+        }
+        a = &g_queue[(g_head + i - 1) % QUEUE_MAX];
+    } else {
+        a = &g_queue[(g_head + g_len) % QUEUE_MAX];
+        g_len++;
     }
-    a = &g_queue[(g_head + g_len) % QUEUE_MAX];
-    g_len++;
     GetSystemTimeAsFileTime(&a->when);
     a->sev = d->sev;
     a->action = d->action;

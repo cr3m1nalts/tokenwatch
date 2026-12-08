@@ -103,6 +103,34 @@ static void test_jsonl_sha256(void)
     DeleteFileW(alert_jsonl_path());
 }
 
+/* A full queue keeps a YÜKSEK and drops an ORTA in its place. */
+static void test_queue_full_keeps_high(void)
+{
+    wchar_t dir[MAX_PATH];
+    decision d = { SEV_ORTA, L"açtı", NULL, L"C:\\x\\orta", NULL };
+    int i, before, found = 0;
+    rules_clear();
+    rules_add(L"test", L"C:\\x", NULL, L"");
+    d.rule = rules_get(0);
+    GetTempPathW(ARRAYSIZE(dir), dir);
+    CHECK(alert_init_for_test(dir));
+    before = alert_unread_count();
+
+    for (i = 0; i < 300; i++)
+        alert_emit(&d, 1, L"C:\\a.exe");
+    d.sev = SEV_YUKSEK;
+    d.action = L"okudu";
+    d.path = L"C:\\x\\yuksek";
+    alert_emit(&d, 2, L"C:\\b.exe");
+    alert_drain();
+    for (i = 0; i < alert_unread_count(); i++)
+        found += wcscmp(alert_unread_get(i)->file, L"C:\\x\\yuksek") == 0;
+    CHECK(found == 1);
+    CHECK(alert_unread_count() == before + 1);
+    alert_shutdown();
+    DeleteFileW(alert_jsonl_path());
+}
+
 int main(void)
 {
     wchar_t out[256];
@@ -115,6 +143,7 @@ int main(void)
 
     test_last_logged();
     test_jsonl_sha256();
+    test_queue_full_keeps_high();
 
     if (g_failed) {
         printf("%d check(s) failed\n", g_failed);
