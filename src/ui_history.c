@@ -66,6 +66,7 @@ static void paint_history(HWND d, HDC dc)
 
 static history_entry g_hist[HIST_MAX]; /* main thread only */
 static int g_hist_n;
+static BOOL g_hist_high; /* g_hist holds only YÜKSEK lines */
 
 static HWND hist_item(int id)
 {
@@ -89,13 +90,16 @@ void refresh_history(BOOL reload)
 
     if (!list)
         return;
-    if (reload) {
-        g_hist_n = history_load(alert_jsonl_path(), g_hist, HIST_MAX);
+    only_high = SendDlgItemMessageW(d, IDC_HIST_FILTER, CB_GETCURSEL, 0, 0) == 1;
+    /* "Only high" loads only high lines: filtering the last HIST_MAX lines would let a
+       flood of ORTA lines hide them. */
+    if (reload || only_high != g_hist_high) {
+        g_hist_high = only_high;
+        g_hist_n = history_load(alert_jsonl_path(), g_hist, HIST_MAX, only_high);
         for (i = 0; i < g_hist_n; i++) /* alert.c writes "<bilinmiyor>" for an unknown program */
             if (wcscmp(g_hist[i].exe, L"<bilinmiyor>") == 0)
                 g_hist[i].exe[0] = 0;
     }
-    only_high = SendDlgItemMessageW(d, IDC_HIST_FILTER, CB_GETCURSEL, 0, 0) == 1;
     week = IsDlgButtonChecked(d, IDC_HIST_WEEK) == BST_CHECKED;
     GetSystemTimeAsFileTime(&ft);
     now.LowPart = ft.dwLowDateTime;

@@ -1,4 +1,5 @@
 #include "history.h"
+#include "detect.h"
 #include "paths.h"
 
 #include <stdlib.h>
@@ -164,7 +165,7 @@ BOOL history_parse_line(const char *utf8, history_entry *out)
     return parse_wide(wide, out);
 }
 
-int history_load(const wchar_t *path, history_entry *out, int max)
+int history_load(const wchar_t *path, history_entry *out, int max, BOOL high_only)
 {
     HANDLE h;
     LARGE_INTEGER size;
@@ -197,7 +198,9 @@ int history_load(const wchar_t *path, history_entry *out, int max)
         line = nl;
         if (end > line && end[-1] == '\r') end--;
         *end = 0;
-        if (history_parse_line(line, &out[count])) count++;
+        if (history_parse_line(line, &out[count]) &&
+            (!high_only || wcscmp(out[count].sev, severity_name(SEV_YUKSEK)) == 0))
+            count++;
         end = nl > buf ? nl - 1 : buf;
     }
     HeapFree(GetProcessHeap(), 0, buf);

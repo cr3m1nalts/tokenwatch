@@ -92,6 +92,9 @@ static void write_file(const wchar_t *path, const char *const *lines, int n)
 #define LINE_N(pid) \
     "{\"zaman\":\"2026-11-22T19:39:53.784Z\",\"önem\":\"YÜKSEK\",\"eylem\":\"okudu\"," \
     "\"kural\":\"edge\",\"dosya\":\"d\",\"pid\":" #pid ",\"exe\":\"e\"}"
+#define LINE_ORTA(pid) \
+    "{\"zaman\":\"2026-11-22T19:39:53.784Z\",\"önem\":\"ORTA\",\"eylem\":\"açtı\"," \
+    "\"kural\":\"edge\",\"dosya\":\"d\",\"pid\":" #pid ",\"exe\":\"e\"}"
 
 static void test_load_order_and_limit(void)
 {
@@ -103,19 +106,36 @@ static void test_load_order_and_limit(void)
     swprintf(path, MAX_PATH, L"%ls\\tw_history_test.jsonl", tmp);
     write_file(path, lines, 5);
 
-    CHECK(history_load(path, out, 3) == 3);
+    CHECK(history_load(path, out, 3, FALSE) == 3);
     CHECK(out[0].pid == 5);
     CHECK(out[1].pid == 4);
     CHECK(out[2].pid == 2);
-    CHECK(history_load(path, out, 2) == 2);
+    CHECK(history_load(path, out, 2, FALSE) == 2);
     CHECK(out[0].pid == 5);
+    DeleteFileW(path);
+}
+
+/* Newer ORTA lines do not push a YÜKSEK out when only highs are asked for. */
+static void test_load_high_only(void)
+{
+    wchar_t tmp[MAX_PATH], path[MAX_PATH];
+    history_entry out[2];
+    const char *lines[4] = { LINE_N(1), LINE_ORTA(2), LINE_ORTA(3), LINE_ORTA(4) };
+
+    GetTempPathW(MAX_PATH, tmp);
+    swprintf(path, MAX_PATH, L"%ls\\tw_history_high.jsonl", tmp);
+    write_file(path, lines, 4);
+    CHECK(history_load(path, out, 2, FALSE) == 2);
+    CHECK(out[0].pid == 4 && out[1].pid == 3);
+    CHECK(history_load(path, out, 2, TRUE) == 1);
+    CHECK(out[0].pid == 1);
     DeleteFileW(path);
 }
 
 static void test_load_missing(void)
 {
     history_entry out[2];
-    CHECK(history_load(L"C:\\definitely\\not\\here\\events.jsonl", out, 2) == 0);
+    CHECK(history_load(L"C:\\definitely\\not\\here\\events.jsonl", out, 2, FALSE) == 0);
 }
 
 int main(void)
@@ -125,6 +145,7 @@ int main(void)
     test_parse_turkish();
     test_parse_broken();
     test_load_order_and_limit();
+    test_load_high_only();
     test_load_missing();
     if (g_failed) {
         printf("%d check(s) failed\n", g_failed);

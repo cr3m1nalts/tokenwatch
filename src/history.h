@@ -20,7 +20,8 @@ typedef struct {
 BOOL history_parse_line(const char *utf8, history_entry *out);
 
 /* Loads the last max valid lines of the file at path, newest first (out[0] is the newest).
-   Returns the count; 0 if the file is missing or empty. Broken lines are skipped. */
-int history_load(const wchar_t *path, history_entry *out, int max);
+   Returns the count; 0 if the file is missing or empty. Broken lines are skipped. With
+   high_only, only YÜKSEK lines count, so a flood of ORTA lines cannot push them out. */
+int history_load(const wchar_t *path, history_entry *out, int max, BOOL high_only);
 
 #endif
