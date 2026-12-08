@@ -239,8 +239,44 @@ static void test_untrusted_rights(void)
     CHECK(!paths_untrusted_rights(L"C:\\tw-no-such-dir\\x.ini", &granted));
 }
 
+/* Other names for the same file must not slip past the leaf match. */
+static void test_alias_names(void)
+{
+    wchar_t p[MAX_PATH], dir[MAX_PATH], file[MAX_PATH], shortp[MAX_PATH];
+    HANDLE h;
+
+    wcscpy_s(p, MAX_PATH, L"\\Device\\HarddiskVolume1\\U\\Login Data::$DATA");
+    paths_strip_streams(p);
+    CHECK(wcscmp(p, L"\\Device\\HarddiskVolume1\\U\\Login Data") == 0);
+    wcscpy_s(p, MAX_PATH, L"\\Device\\HarddiskVolume1\\U::$INDEX_ALLOCATION\\a:s:$DATA");
+    paths_strip_streams(p);
+    CHECK(wcscmp(p, L"\\Device\\HarddiskVolume1\\U\\a") == 0);
+    wcscpy_s(p, MAX_PATH, L"\\Device\\HarddiskVolume1\\plain");
+    paths_strip_streams(p);
+    CHECK(wcscmp(p, L"\\Device\\HarddiskVolume1\\plain") == 0);
+
+    /* 8.3: only checkable where the volume makes short names. */
+    CHECK(GetTempPathW(MAX_PATH, dir));
+    CHECK(paths_format(file, MAX_PATH, L"%lstw long name test %lu.txt", dir, GetCurrentProcessId()));
+    h = CreateFileW(file, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    CHECK(h != INVALID_HANDLE_VALUE);
+    if (h != INVALID_HANDLE_VALUE)
+        CloseHandle(h);
+    if (GetShortPathNameW(file, shortp, MAX_PATH) && wcschr(shortp, L'~')) {
+        CHECK(paths_expand_short(shortp, MAX_PATH));
+        CHECK(_wcsicmp(shortp, file) == 0);
+    } else {
+        printf("test_alias_names: no 8.3 names on this volume, short-name check skipped\n");
+    }
+    DeleteFileW(file);
+    wcscpy_s(p, MAX_PATH, L"C:\\tw-no-such\\A~1.TXT");
+    CHECK(paths_expand_short(p, MAX_PATH));
+    CHECK(wcscmp(p, L"C:\\tw-no-such\\A~1.TXT") == 0);
+}
+
 int main(void)
 {
+    test_alias_names();
     test_untrusted_rights();
     test_display();
     test_global_system32_depth();

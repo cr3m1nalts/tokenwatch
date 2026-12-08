@@ -70,6 +70,32 @@ BOOL paths_untrusted_rights(const wchar_t *path, DWORD *granted)
     return TRUE;
 }
 
+void paths_strip_streams(wchar_t *nt)
+{
+    wchar_t *src = nt, *dst = nt;
+    while (*src) {
+        if (*src == L':') {
+            while (*src && *src != L'\\')
+                src++;
+            continue;
+        }
+        *dst++ = *src++;
+    }
+    *dst = L'\0';
+}
+
+BOOL paths_expand_short(wchar_t *path, size_t cch)
+{
+    wchar_t buf[2048];
+    DWORD n;
+    if (!wcschr(path, L'~'))
+        return TRUE;
+    n = GetLongPathNameW(path, buf, ARRAYSIZE(buf));
+    if (n == 0 || n >= ARRAYSIZE(buf))
+        return TRUE; /* gone or unreadable: keep the name as opened */
+    return paths_copy(path, cch, buf);
+}
+
 BOOL paths_own_by_admins(const wchar_t *path)
 {
     BYTE sid[SECURITY_MAX_SID_SIZE];

@@ -161,6 +161,8 @@ static void on_file_create(PEVENT_RECORD rec, tw_event *ev)
 
     if (!etw_get_wstr(rec, L"FileName", nt, ARRAYSIZE(nt)))
         nt[0] = L'\0';
+    /* The name is as opened: "x::$DATA" and 8.3 short names reach the same file. */
+    paths_strip_streams(nt);
     /* M7c: shadow copy paths have no drive letter; raw devices have no file path. */
     if (paths_is_raw_device(nt) || paths_shadow_rest(nt)) {
         const wchar_t *rest = paths_shadow_rest(nt);
@@ -172,7 +174,8 @@ static void on_file_create(PEVENT_RECORD rec, tw_event *ev)
         dispatch(ev);
         return;
     }
-    if (!nt[0] || !paths_nt_to_dos(nt, dos, ARRAYSIZE(dos)))
+    if (!nt[0] || !paths_nt_to_dos(nt, dos, ARRAYSIZE(dos)) ||
+        !paths_expand_short(dos, ARRAYSIZE(dos)))
         dos[0] = L'\0';
     protected_path = dos[0] && rules_match(dos);
     /* Unprotected opens matter only if they reuse a tracked file_object. */

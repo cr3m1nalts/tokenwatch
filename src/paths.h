@@ -22,6 +22,15 @@ const wchar_t *paths_shadow_rest(const wchar_t *nt);
    \Device\HarddiskVolumeShadowCopyN with nothing after it, or \Device\HarddiskN\DRn. */
 BOOL paths_is_raw_device(const wchar_t *nt);
 
+/* Removes NTFS stream suffixes from every path component, in place: "Login Data::$DATA"
+   opens the same bytes as "Login Data", and "dir::$INDEX_ALLOCATION\x" walks the same
+   folder. Only for NT paths ("\Device\..."), which have no drive-letter colon. */
+void paths_strip_streams(wchar_t *nt);
+
+/* Replaces 8.3 short components ("SEED~1.SEC") with the long names, in place, when path
+   contains '~' and the file exists. FALSE only if a long path would not fit. */
+BOOL paths_expand_short(wchar_t *path, size_t cch);
+
 /* Forward slashes to backslashes, trailing backslashes removed (except "C:\"). In place. */
 void paths_normalize(wchar_t *path);
 
