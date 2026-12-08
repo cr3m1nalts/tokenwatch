@@ -122,6 +122,29 @@ static BOOL suppressed(const tw_event *ev, const rule *r, severity sev)
     return FALSE;
 }
 
+/* Chromium accepts any case and "-", "--" or "/" before a switch, so match the name alone. */
+static BOOL has_switch(const wchar_t *cmdline, const wchar_t *name)
+{
+    size_t n = wcslen(name);
+    for (; *cmdline; cmdline++)
+        if (_wcsnicmp(cmdline, name, n) == 0)
+            return TRUE;
+    return FALSE;
+}
+
+/* Specific process rights a request ends up with: generic rights map through the process
+   type's mapping, and MAXIMUM_ALLOWED gets everything a same-user caller may have. */
+static DWORD effective_access(DWORD access)
+{
+    if (access & (MAXIMUM_ALLOWED | GENERIC_ALL))
+        access |= PROCESS_ALL_ACCESS;
+    if (access & GENERIC_WRITE)
+        access |= DETECT_INJECT_ACCESS | PROCESS_DUP_HANDLE;
+    if (access & GENERIC_READ)
+        access |= PROCESS_VM_READ;
+    return access;
+}
+
 static decision make(const tw_event *ev, const rule *r, severity sev, const wchar_t *action,
                      const wchar_t *path)
 {
@@ -140,6 +163,7 @@ decision detect_event(const tw_event *ev)
 {
     decision none = { SEV_NONE, NULL, NULL, NULL };
     const rule *r;
+    DWORD access;
     int i;
 
     switch (ev->type) {
@@ -195,28 +219,31 @@ decision detect_event(const tw_event *ev)
         r = rules_owner(ev->path);
         if (!r || rules_proc_access_allowed(r, ev->pid, ev->exe))
             return none;
-        if (ev->access & DETECT_INJECT_ACCESS)
+        access = effective_access(ev->access);
+        if (access & DETECT_INJECT_ACCESS)
             return make(ev, r, SEV_YUKSEK, L"enjeksiyon girişimi", ev->path);
         /* A game taking handles from the launcher that started it (steam.exe -> launcher ->
            game) is routine: ORTA, but only where the rule opts in. Dup rights reach the
            target's memory (its own pseudo-handle can be copied), so a file a browser or chat
            app opened for the user must not get this. */
-        if (ev->access & PROCESS_DUP_HANDLE)
+        if (access & PROCESS_DUP_HANDLE)
             return make(ev, r, ev->from_descendant && r->descendant_dup_ok ? SEV_ORTA : SEV_YUKSEK,
                         L"tanıtıcı kopyalama", ev->path);
-        if ((ev->access & PROCESS_VM_READ) && !rules_trusted_reader(ev->exe))
-            return make(ev, r, SEV_ORTA, L"bellek okuma", ev->path);
+        /* Decrypted cookies and tokens sit in the target's memory: reading it is theft. */
+        if ((access & PROCESS_VM_READ) && !rules_trusted_reader(ev->exe))
+            return make(ev, r, SEV_YUKSEK, L"bellek okuma", ev->path);
         return none;
 
     case EV_PROC_START:
         r = rules_owner(ev->path);
         if (!r || !ev->cmdline ||
-            (!wcsstr(ev->cmdline, L"--remote-debugging-port") &&
-             !wcsstr(ev->cmdline, L"--remote-debugging-pipe")))
+            (!has_switch(ev->cmdline, L"remote-debugging-port") &&
+             !has_switch(ev->cmdline, L"remote-debugging-pipe")))
             return none;
         /* Chromium passes the flag on to its children (--type=renderer, gpu-process...);
-           the browser process itself already alerted. */
-        if (wcsstr(ev->cmdline, L"--type="))
+           the browser process itself already alerted. Only the browser starts those, so a
+           "--type=" from anyone else (even hidden in a URL) does not count. */
+        if (has_switch(ev->cmdline, L"type=") && rules_allowed(r, ev->pid, ev->exe))
             return none;
         return make(ev, r, SEV_YUKSEK, L"hata ayıklama portuyla başlattı", ev->path);
     }

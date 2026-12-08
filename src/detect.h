@@ -20,6 +20,10 @@ typedef enum {
 
 /* Process access rights (winnt.h) that matter for M7a. */
 #define DETECT_INJECT_ACCESS (PROCESS_VM_WRITE | PROCESS_CREATE_THREAD | PROCESS_VM_OPERATION)
+/* Generic and MAXIMUM_ALLOWED requests carry none of those bits but are granted them. */
+#define DETECT_GENERIC_ACCESS (MAXIMUM_ALLOWED | GENERIC_ALL | GENERIC_WRITE | GENERIC_READ)
+/* Process-open events worth parsing further. */
+#define DETECT_WATCHED_ACCESS     (DETECT_INJECT_ACCESS | PROCESS_DUP_HANDLE | PROCESS_VM_READ | DETECT_GENERIC_ACCESS)
 
 #define DETECT_TABLE_MAX 4096
 #define DETECT_AGE_MS (10ULL * 60 * 1000)

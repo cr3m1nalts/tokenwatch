@@ -903,7 +903,8 @@ DWORD rules_allow_app(const wchar_t *rule_name, const wchar_t *exe)
     int i;
     DWORD e;
 
-    if (!rule_name || !exe || !is_absolute(exe) || wcschr(exe, L'%') ||
+    /* ';' separates list entries on reload: "C:\a;x\b.exe" would come back as "C:\a". */
+    if (!rule_name || !exe || !is_absolute(exe) || wcspbrk(exe, L"%;\r\n") ||
         !paths_copy(path, MAX_PATH, exe) || !paths_format(section, ARRAYSIZE(section), L"allow %ls", rule_name))
         return ERROR_INVALID_PARAMETER;
     paths_normalize(path);

@@ -81,6 +81,9 @@ static void test_allow_only_that_app(void)
     CHECK(rules_allowed(find(L"edge"), 100, EXE_X));
     CHECK(!rules_allowed(find(L"discord"), 100, EXE_X));
     CHECK(rules_allow_app(L"nope", EXE_X) == ERROR_NOT_FOUND);
+    /* A ';' in the path would widen the entry to its parent folder on reload. */
+    CHECK(rules_allow_app(L"edge", L"C:\\T\\a;b\\x.exe") == ERROR_INVALID_PARAMETER);
+    CHECK(!rules_allowed(find(L"edge"), 100, L"C:\\T\\a\\y.exe"));
     DeleteFileW(g_ini);
 }
 

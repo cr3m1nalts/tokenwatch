@@ -56,7 +56,6 @@ static void dispatch(tw_event *ev)
 static void check_start(DWORD pid, const wchar_t *exe, PEVENT_RECORD rec)
 {
     tw_event ev;
-    DWORD parent = 0;
 
     if (!rules_owner(exe))
         return;
@@ -65,11 +64,10 @@ static void check_start(DWORD pid, const wchar_t *exe, PEVENT_RECORD rec)
     ev.time_ms = GetTickCount64();
     ev.path = exe;
     ev.cmdline = procguard_cmdline(pid);
-    /* The alert names the parent: it chose the arguments. */
-    if (etw_get_u32(rec, L"ParentProcessID", &parent)) {
-        ev.pid = parent;
-        ev.exe = proc_lookup(parent);
-    }
+    /* The alert names the creator: it chose the arguments. The header pid is the real
+       creator; ParentProcessID can be spoofed (PROC_THREAD_ATTRIBUTE_PARENT_PROCESS). */
+    ev.pid = rec->EventHeader.ProcessId;
+    ev.exe = proc_lookup(ev.pid);
     dispatch(&ev);
 }
 
@@ -134,7 +132,7 @@ static void on_audit_event(PEVENT_RECORD rec)
 
     if (rec->EventHeader.EventDescriptor.Id != KA_EVENT_OPEN_PROCESS ||
         !etw_get_fixed(rec, L"DesiredAccess", &access) ||
-        !(access & (DETECT_INJECT_ACCESS | PROCESS_DUP_HANDLE | PROCESS_VM_READ)) ||
+        !(access & DETECT_WATCHED_ACCESS) ||
         !etw_get_fixed(rec, L"TargetProcessId", &target))
         return;
     /* Denied opens give the caller nothing. */

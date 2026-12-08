@@ -181,7 +181,19 @@ static void test_process_access(void)
             chrome->descendant_dup_ok = FALSE;
     }
     setup();
-    CHECK(send_proc(EV_PROC_OPEN, 20, STEALER, CHROME, PROCESS_VM_READ, NULL) == SEV_ORTA);
+    CHECK(send_proc(EV_PROC_OPEN, 20, STEALER, CHROME, PROCESS_VM_READ, NULL) == SEV_YUKSEK);
+    /* Generic and MAXIMUM_ALLOWED requests are granted the specific rights. */
+    setup();
+    CHECK(send_proc(EV_PROC_OPEN, 20, STEALER, CHROME, MAXIMUM_ALLOWED, NULL) == SEV_YUKSEK);
+    setup();
+    CHECK(send_proc(EV_PROC_OPEN, 20, STEALER, CHROME, GENERIC_ALL, NULL) == SEV_YUKSEK);
+    setup();
+    CHECK(send_proc(EV_PROC_OPEN, 20, STEALER, CHROME, GENERIC_WRITE, NULL) == SEV_YUKSEK);
+    setup();
+    CHECK(send_proc(EV_PROC_OPEN, 20, STEALER, CHROME, GENERIC_READ, NULL) == SEV_YUKSEK);
+    setup();
+    CHECK(send_proc(EV_PROC_OPEN, 20, STEALER, CHROME, PROCESS_QUERY_LIMITED_INFORMATION, NULL) ==
+          SEV_NONE);
     /* Another protected app (signed, own install dir) reading memory stays quiet... */
     rules_add(L"discord", L"C:\\U\\discord", NULL, L"C:\\U\\Local\\Discord");
     CHECK(send_proc(EV_PROC_OPEN, 30, L"C:\\U\\Local\\Discord\\Discord.exe", CHROME,
@@ -215,6 +227,17 @@ static void test_debug_port_start(void)
     setup();
     CHECK(send_proc(EV_PROC_START, 10, CHROME, CHROME, 0,
                     L"chrome.exe --remote-debugging-port=9222") == SEV_YUKSEK);
+    /* Any case or prefix Chromium accepts. */
+    setup();
+    CHECK(send_proc(EV_PROC_START, 20, STEALER, CHROME, 0,
+                    L"chrome.exe --REMOTE-DEBUGGING-PORT=9222") == SEV_YUKSEK);
+    setup();
+    CHECK(send_proc(EV_PROC_START, 20, STEALER, CHROME, 0,
+                    L"chrome.exe /remote-debugging-port=9222") == SEV_YUKSEK);
+    /* "--type=" only exempts children the browser started, not one hidden in a URL. */
+    setup();
+    CHECK(send_proc(EV_PROC_START, 20, STEALER, CHROME, 0,
+                    L"chrome.exe --remote-debugging-port=9222 about:blank#--type=") == SEV_YUKSEK);
     /* A bundled Chromium outside the rule's install path is not covered. */
     CHECK(send_proc(EV_PROC_START, 20, STEALER, L"C:\\tools\\chromium\\chrome.exe", 0,
                     L"chrome.exe --remote-debugging-port=9222") == SEV_NONE);
