@@ -53,6 +53,9 @@ target_compile_definitions(tokenwatch PRIVATE TW_VERSION=L"${PROJECT_VERSION}")
 set_target_properties(tokenwatch PROPERTIES WIN32_EXECUTABLE TRUE)
 # The UAC level comes from src/tokenwatch.manifest; the linker's own (asInvoker) would clash.
 target_link_options(tokenwatch PRIVATE /ENTRY:wmainCRTStartup /MANIFESTUAC:NO)
+# Imports load from System32 only (0x800 = LOAD_LIBRARY_SEARCH_SYSTEM32): the elevated exe
+# may sit in a user-writable folder (Downloads), where a planted tdh.dll would run as admin.
+target_link_options(tokenwatch PRIVATE /DEPENDENTLOADFLAG:0x800)
 target_link_libraries(tokenwatch PRIVATE twcore advapi32 tdh wintrust crypt32 bcrypt comctl32 ole32 d2d1 dwmapi uxtheme)
 
 add_executable(fake_reader tools/fake_reader.c)

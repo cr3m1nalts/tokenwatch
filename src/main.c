@@ -528,6 +528,8 @@ static void open_log(void)
 
 int wmain(int argc, wchar_t **argv)
 {
+    /* Later loads (COM, the shell) also skip the exe's folder; see /DEPENDENTLOADFLAG. */
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (GetStdHandle(STD_ERROR_HANDLE)) {
         _setmode(_fileno(stdout), _O_U16TEXT);
         _setmode(_fileno(stderr), _O_U16TEXT);
