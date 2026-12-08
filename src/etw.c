@@ -97,10 +97,12 @@ static ULONG enable_filtered(const GUID *provider, ULONGLONG keywords, const USH
    writes, queries, renames and more. The filter keeps just 12, 14 and 15. */
 static ULONG enable_kernel_file(void)
 {
-    static const USHORT ids[] = { KF_EVENT_CREATE, KF_EVENT_CLOSE, KF_EVENT_READ };
+    static const USHORT ids[] = { KF_EVENT_CREATE, KF_EVENT_CLOSE, KF_EVENT_READ,
+                                  KF_EVENT_RENAME_PATH, KF_EVENT_SETLINK_PATH };
     return enable_filtered(&KERNEL_FILE_PROVIDER,
-                           KF_KEYWORD_CREATE | KF_KEYWORD_READ | KF_KEYWORD_FILEIO, ids,
-                           ARRAYSIZE(ids));
+                           KF_KEYWORD_CREATE | KF_KEYWORD_READ | KF_KEYWORD_FILEIO |
+                               KF_KEYWORD_RENAME_SETLINK_PATH,
+                           ids, ARRAYSIZE(ids));
 }
 
 DWORD etw_start(etw_callback cb, void *ctx)

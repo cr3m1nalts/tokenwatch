@@ -44,6 +44,61 @@ static severity send(event_type t, DWORD pid, const wchar_t *exe, ULONG64 fo,
     return detect_event(&ev).sev;
 }
 
+static severity send_dir(DWORD pid, const wchar_t *exe, ULONG64 fo, const wchar_t *path)
+{
+    tw_event ev;
+    ZeroMemory(&ev, sizeof(ev));
+    ev.type = EV_CREATE;
+    ev.pid = pid;
+    ev.exe = exe;
+    ev.file_object = fo;
+    ev.path = path;
+    ev.is_directory = TRUE;
+    ev.time_ms = 1000;
+    return detect_event(&ev).sev;
+}
+
+static severity send_link(DWORD pid, const wchar_t *exe, ULONG64 fo, DWORD how)
+{
+    tw_event ev;
+    ZeroMemory(&ev, sizeof(ev));
+    ev.type = EV_LINK;
+    ev.pid = pid;
+    ev.exe = exe;
+    ev.file_object = fo;
+    ev.access = how;
+    ev.time_ms = 1001;
+    return detect_event(&ev).sev;
+}
+
+/* A hard link or a moved folder gives protected files a name no rule knows. */
+static void test_link_and_move(void)
+{
+    setup();
+    /* Hard link: the file is opened by its own name first. */
+    CHECK(send(EV_CREATE, 20, STEALER, 0x51, COOKIES, 1000) == SEV_ORTA);
+    CHECK(send_link(20, STEALER, 0x51, 0) == SEV_YUKSEK);
+    setup();
+    CHECK(send(EV_CREATE, 10, CHROME, 0x52, COOKIES, 1000) == SEV_NONE);
+    CHECK(send_link(10, CHROME, 0x52, DETECT_LINK_RENAME) == SEV_NONE);
+    /* Opening a protected folder is quiet; moving it is not. */
+    setup();
+    CHECK(send_dir(20, STEALER, 0x53, L"C:\\U\\Chrome\\User Data\\Default") == SEV_NONE);
+    CHECK(detect_tracks(0x53));
+    CHECK(send_link(20, STEALER, 0x53, DETECT_LINK_RENAME) == SEV_YUKSEK);
+    setup();
+    CHECK(send_dir(20, STEALER, 0x54, L"C:\\U\\Chrome") == SEV_NONE); /* parent of the prefix */
+    CHECK(send_link(20, STEALER, 0x54, DETECT_LINK_RENAME) == SEV_YUKSEK);
+    setup();
+    CHECK(send_dir(20, STEALER, 0x55, L"C:\\U\\Opera Stable") == SEV_NONE); /* decoy folder */
+    CHECK(send_link(20, STEALER, 0x55, DETECT_LINK_RENAME) == SEV_YUKSEK);
+    /* Unrelated folders and files are not tracked. */
+    setup();
+    CHECK(send_dir(20, STEALER, 0x56, L"C:\\Other\\x") == SEV_NONE);
+    CHECK(!detect_tracks(0x56));
+    CHECK(send_link(20, STEALER, 0x57, DETECT_LINK_RENAME) == SEV_NONE);
+}
+
 static void test_allowed_silent(void)
 {
     setup();
@@ -117,7 +172,8 @@ static void test_directory_ignored(void)
     ev.is_directory = TRUE;
     ev.time_ms = 1000;
     CHECK(detect_event(&ev).sev == SEV_NONE);
-    CHECK(!detect_tracks(0x7));
+    /* Kept only so that moving the folder can be seen (EV_LINK); a read never comes. */
+    CHECK(detect_tracks(0x7));
 }
 
 static void test_aging(void)
@@ -266,6 +322,7 @@ static void test_shadow_and_raw(void)
 
 int main(void)
 {
+    test_link_and_move();
     test_process_access();
     test_debug_port_start();
     test_shadow_and_raw();

@@ -177,12 +177,12 @@ static void on_file_create(PEVENT_RECORD rec, tw_event *ev)
     if (!nt[0] || !paths_nt_to_dos(nt, dos, ARRAYSIZE(dos)) ||
         !paths_expand_short(dos, ARRAYSIZE(dos)))
         dos[0] = L'\0';
-    protected_path = dos[0] && rules_match(dos);
+    etw_get_fixed(rec, L"CreateOptions", &options);
+    ev->is_directory = (options & TW_FILE_DIRECTORY_FILE) != 0;
+    protected_path = dos[0] && (ev->is_directory ? rules_match_dir(dos) : rules_match(dos)) != NULL;
     /* Unprotected opens matter only if they reuse a tracked file_object. */
     if (!protected_path && !detect_tracks(ev->file_object))
         return;
-    etw_get_fixed(rec, L"CreateOptions", &options);
-    ev->is_directory = (options & TW_FILE_DIRECTORY_FILE) != 0;
     ev->path = dos[0] ? dos : NULL;
     if (protected_path)
         ev->exe = proc_lookup(ev->pid);
@@ -210,6 +210,13 @@ static void on_file_event(PEVENT_RECORD rec)
         ev.type = id == KF_EVENT_READ ? EV_READ : EV_CLOSE;
         if (ev.type == EV_READ)
             ev.exe = proc_lookup(ev.pid);
+        dispatch(&ev);
+    } else if (id == KF_EVENT_RENAME_PATH || id == KF_EVENT_SETLINK_PATH) {
+        if (!detect_tracks(ev.file_object))
+            return;
+        ev.type = EV_LINK;
+        ev.access = id == KF_EVENT_RENAME_PATH ? DETECT_LINK_RENAME : 0;
+        ev.exe = proc_lookup(ev.pid);
         dispatch(&ev);
     }
 }

@@ -15,8 +15,12 @@ typedef enum {
     EV_SHADOW_OPEN, /* path: file inside a shadow copy, without the volume ("\Users\...") */
     EV_RAW_OPEN,    /* raw volume or disk opened; path: NT device name */
     EV_PROC_OPEN,   /* pid/exe opened target (path = target exe) with access */
-    EV_PROC_START   /* pid/exe (the parent) started path with cmdline */
+    EV_PROC_START,  /* pid/exe (the parent) started path with cmdline */
+    EV_LINK         /* pid/exe renamed (access == DETECT_LINK_RENAME) or hard-linked the
+                       open file_object */
 } event_type;
+
+#define DETECT_LINK_RENAME 1
 
 /* Process access rights (winnt.h) that matter for M7a. */
 #define DETECT_INJECT_ACCESS (PROCESS_VM_WRITE | PROCESS_CREATE_THREAD | PROCESS_VM_OPERATION)

@@ -175,7 +175,7 @@ decision detect_event(const tw_event *ev)
 
     switch (ev->type) {
     case EV_CREATE:
-        r = (ev->path && !ev->is_directory) ? rules_match(ev->path) : NULL;
+        r = !ev->path ? NULL : ev->is_directory ? rules_match_dir(ev->path) : rules_match(ev->path);
         if (!r) {
             /* A reused file_object now points at another file. */
             i = find_file(ev->file_object);
@@ -185,6 +185,9 @@ decision detect_event(const tw_event *ev)
         }
         /* Track allowed opens too: a foreign process may read through a duplicated handle. */
         track(ev, r);
+        /* Opening a folder is routine; only moving it away counts (EV_LINK). */
+        if (ev->is_directory)
+            return none;
         if (rules_allowed(r, ev->pid, ev->exe))
             return none;
         /* Decoys have no legitimate reader: even an open is high severity. */
@@ -203,6 +206,20 @@ decision detect_event(const tw_event *ev)
         if (rules_allowed(r, ev->pid, ev->exe))
             return none;
         return make(ev, r, SEV_YUKSEK, L"okudu", g_files[i].path);
+
+    case EV_LINK:
+        /* A hard link or a move gives the file (or its folder) a name no rule knows, and
+           reading it there is silent. Linking needs the file opened by its own name first,
+           moving needs the folder opened: both are tracked. */
+        i = find_file(ev->file_object);
+        if (i < 0)
+            return none;
+        r = g_files[i].rule;
+        if (rules_allowed(r, ev->pid, ev->exe))
+            return none;
+        return make(ev, r, SEV_YUKSEK,
+                    ev->access == DETECT_LINK_RENAME ? L"taşıdı" : L"bağlantı oluşturdu",
+                    g_files[i].path);
 
     case EV_CLOSE:
         i = find_file(ev->file_object);
