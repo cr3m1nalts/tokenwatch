@@ -772,9 +772,9 @@ static int allowed_locked(const rule *r, DWORD pid, const wchar_t *exe)
     return DENIED;
 }
 
-static BOOL signed_ok(const wchar_t *exe)
+static BOOL signed_ok(DWORD pid, const wchar_t *exe)
 {
-    return g_sig_check ? g_sig_check(exe) : TRUE;
+    return g_sig_check ? g_sig_check(pid, exe) : TRUE;
 }
 
 BOOL rules_allowed(const rule *r, DWORD pid, const wchar_t *exe)
@@ -783,7 +783,7 @@ BOOL rules_allowed(const rule *r, DWORD pid, const wchar_t *exe)
     AcquireSRWLockShared(&g_lock);
     v = allowed_locked(r, pid, exe);
     ReleaseSRWLockShared(&g_lock);
-    return v == ALLOWED || (v == ALLOWED_IF_SIGNED && signed_ok(exe));
+    return v == ALLOWED || (v == ALLOWED_IF_SIGNED && signed_ok(pid, exe));
 }
 
 BOOL rules_proc_access_allowed(const rule *r, DWORD pid, const wchar_t *exe)
@@ -794,10 +794,10 @@ BOOL rules_proc_access_allowed(const rule *r, DWORD pid, const wchar_t *exe)
     for (i = 0; exe && i < ARRAYSIZE(g_proc_access); i++)
         if (g_proc_access[i][0] && paths_equal(exe, g_proc_access[i]))
             return TRUE;
-    return exe && g_driver_store[0] && paths_under_dir(exe, g_driver_store) && signed_ok(exe);
+    return exe && g_driver_store[0] && paths_under_dir(exe, g_driver_store) && signed_ok(pid, exe);
 }
 
-BOOL rules_trusted_reader(const wchar_t *exe)
+BOOL rules_trusted_reader(DWORD pid, const wchar_t *exe)
 {
     size_t i;
     BOOL placed;
@@ -809,7 +809,7 @@ BOOL rules_trusted_reader(const wchar_t *exe)
     ReleaseSRWLockShared(&g_lock);
     for (i = 0; !placed && i < ARRAYSIZE(g_reader_dirs); i++)
         placed = g_reader_dirs[i][0] && paths_under_dir(exe, g_reader_dirs[i]);
-    return placed && signed_ok(exe);
+    return placed && signed_ok(pid, exe);
 }
 
 /* ---- Runtime changes ------------------------------------------------------- */

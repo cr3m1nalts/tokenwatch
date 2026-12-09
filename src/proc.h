@@ -28,6 +28,13 @@ const wchar_t *proc_lookup(DWORD pid);
    no revocation check and no URL retrieval, so the tool never touches the network. */
 BOOL proc_signature_ok(const wchar_t *exe);
 
+/* TRUE if process pid (running exe) is signed. In a folder a non-admin can write, the file
+   at exe could have been swapped after the process started (the running image can be
+   renamed away and a signed copy put at its name), so the file is held and must be
+   unchanged since the process was created; the verdict is kept for the life of the pid.
+   Elsewhere, and for pid 0, it is proc_signature_ok(exe). ETW callback thread only. */
+BOOL proc_process_signed(DWORD pid, const wchar_t *exe);
+
 /* Test hook: entries in the signature cache (at most PROC_SIG_CACHE_MAX). */
 #define PROC_SIG_CACHE_MAX 256
 int proc_sig_cache_size(void);

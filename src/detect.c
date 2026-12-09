@@ -266,7 +266,7 @@ decision detect_event(const tw_event *ev)
         /* Decrypted cookies and tokens sit in the target's memory: reading it is theft. */
         if (((ev->access & PROCESS_VM_READ) ||
              (access & (DETECT_INJECT_ACCESS | PROCESS_DUP_HANDLE | PROCESS_VM_READ))) &&
-            !rules_trusted_reader(ev->exe))
+            !rules_trusted_reader(ev->pid, ev->exe))
             return make(ev, r, SEV_YUKSEK,
                         ev->access & PROCESS_VM_READ ? L"bellek okuma" : L"tam erişim isteği",
                         ev->path);

@@ -1,4 +1,5 @@
 #include <stdio.h>
+
 #include <wchar.h>
 
 #include "../src/proc.h"
@@ -50,6 +51,93 @@ static DWORD WINAPI hammer(void *arg)
     return 0;
 }
 
+/* Starts exe suspended (never runs); 0 on failure. */
+static DWORD start_suspended(const wchar_t *exe, HANDLE *proc)
+{
+    STARTUPINFOW si = { sizeof si };
+    PROCESS_INFORMATION pi;
+    if (!CreateProcessW(exe, NULL, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, NULL, &si, &pi))
+        return 0;
+    CloseHandle(pi.hThread);
+    *proc = pi.hProcess;
+    return pi.dwProcessId;
+}
+
+/* C1: in a user-writable folder the verdict comes from the file the process started from.
+   explorer.exe: embedded-signed on every Windows (most System32 exes are catalog-only).
+   Copies keep their names and stay out of %TEMP%. Behavior-based antivirus (Norton
+   IDP.Generic) still kills this test: it swaps a running exe, which is what malware does. */
+static void test_process_signed(const wchar_t *signed_src)
+{
+    wchar_t root[MAX_PATH], dir_a[MAX_PATH], dir_b[MAX_PATH], good[MAX_PATH], bad[MAX_PATH],
+        moved[MAX_PATH], unsigned_src[MAX_PATH];
+    wchar_t *slash;
+    HANDLE h1 = NULL, h2 = NULL;
+    DWORD p1, p2;
+
+    /* fake_reader.exe, built next to this test: not signed. Not this exe itself: an
+       antivirus kills a process that copies its own image. */
+    GetModuleFileNameW(NULL, unsigned_src, MAX_PATH);
+    slash = wcsrchr(unsigned_src, L'\\');
+    CHECK(slash != NULL);
+    if (!slash)
+        return;
+    *slash = 0;
+    swprintf_s(root, MAX_PATH, L"%ls\\tw_c1_test", unsigned_src);
+    swprintf_s(dir_a, MAX_PATH, L"%ls\\a", root);
+    swprintf_s(dir_b, MAX_PATH, L"%ls\\b", root);
+    swprintf_s(good, MAX_PATH, L"%ls\\explorer.exe", dir_a);
+    swprintf_s(bad, MAX_PATH, L"%ls\\explorer.exe", dir_b);
+    swprintf_s(moved, MAX_PATH, L"%ls\\old.exe", dir_b);
+    wcscat_s(unsigned_src, MAX_PATH, L"\\fake_reader.exe");
+    CreateDirectoryW(root, NULL);
+    CreateDirectoryW(dir_a, NULL);
+    CreateDirectoryW(dir_b, NULL);
+    DeleteFileW(good);
+    DeleteFileW(bad);
+    DeleteFileW(moved);
+    CHECK(CopyFileW(signed_src, good, FALSE));
+    CHECK(CopyFileW(unsigned_src, bad, FALSE));
+    Sleep(100); /* changes within USN_SLACK of a process start count as after it */
+
+    p1 = start_suspended(good, &h1);
+    CHECK(p1 != 0);
+    if (p1) {
+        proc_add(p1, good, 0);
+        CHECK(proc_process_signed(p1, good));
+        CHECK(proc_process_signed(p1, good)); /* cached for the pid */
+    }
+    /* Unsigned process; its file is renamed away and a signed copy takes its name. */
+    p2 = start_suspended(bad, &h2);
+    CHECK(p2 != 0);
+    if (p2) {
+        proc_add(p2, bad, 0);
+        CHECK(MoveFileW(bad, moved));
+        CHECK(CopyFileW(signed_src, bad, FALSE));
+        CHECK(proc_signature_ok(bad));        /* the path alone is fooled */
+        CHECK(!proc_process_signed(p2, bad)); /* the process check is not */
+    }
+    CHECK(!proc_process_signed(0xFFFFFFF0, good)); /* no such process: fail closed */
+    if (h1) {
+        TerminateProcess(h1, 0);
+        WaitForSingleObject(h1, 5000);
+        CloseHandle(h1);
+        proc_remove(p1);
+    }
+    if (h2) {
+        TerminateProcess(h2, 0);
+        WaitForSingleObject(h2, 5000);
+        CloseHandle(h2);
+        proc_remove(p2);
+    }
+    DeleteFileW(good);
+    DeleteFileW(bad);
+    DeleteFileW(moved);
+    RemoveDirectoryW(dir_a);
+    RemoveDirectoryW(dir_b);
+    RemoveDirectoryW(root);
+}
+
 int main(void)
 {
     HANDLE t[THREADS];
@@ -58,7 +146,7 @@ int main(void)
     int i;
 
     /* proc.c reports every unsigned file on stdout; results go to stderr. */
-    freopen_s(&null_out, "NUL", "w", stdout);
+    if (!GetEnvironmentVariableW(L"TW_VERBOSE", NULL, 0)) freopen_s(&null_out, "NUL", "w", stdout);
 
     /* Single-threaded first: keep only the files that really are signed on this machine. */
     if (GetWindowsDirectoryW(win, MAX_PATH))
@@ -68,6 +156,11 @@ int main(void)
                 g_signed_n++;
     fprintf(stderr, "test_proc: %d signed reference file(s)\n", g_signed_n);
     CHECK(g_signed_n > 0); /* Microsoft roots are in LocalMachine ROOT */
+    {
+        wchar_t explorer[MAX_PATH];
+        swprintf_s(explorer, MAX_PATH, L"%ls\\explorer.exe", win);
+        test_process_signed(explorer);
+    }
 
     for (i = 0; i < THREADS; i++)
         t[i] = CreateThread(NULL, 0, hammer, (void *)(INT_PTR)(i * 3), 0, NULL);

@@ -444,7 +444,7 @@ static int run(void)
         return 1;
     }
     rules_init();
-    rules_set_signature_check(proc_signature_ok);
+    rules_set_signature_check(proc_process_signed);
     print_rules();
     if (!alert_init()) {
         fwprintf(stderr, L"hata: %%ProgramData%%\\TokenWatch hazırlanamadı (%lu)\n", GetLastError());

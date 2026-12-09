@@ -6,6 +6,7 @@
 #include <wchar.h>
 #include <wintrust.h>
 
+#include "dllcheck.h"
 #include "paths.h"
 
 #define MAX_SIGS PROC_SIG_CACHE_MAX
@@ -118,6 +119,7 @@ typedef struct {
     /* Creator first, then its creator...; copied at start, so a launcher that has exited
        since (steam.exe -> GGDLauncher.exe -> game) keeps the chain. pid 0 ends it. */
     proc_link anc[PROC_MAX_ANCESTORS];
+    int sig; /* proc_process_signed: 0 not yet decided, 1 signed, 2 not */
     wchar_t exe[MAX_PATH];
 } proc_entry;
 
@@ -177,6 +179,7 @@ void proc_add(DWORD pid, const wchar_t *exe, DWORD creator)
     }
     e->stopped = 0;
     e->seq = ++g_seq;
+    e->sig = 0;
     memcpy(e->anc, chain, sizeof(e->anc));
     wcscpy_s(e->exe, MAX_PATH, exe);
 }
@@ -226,4 +229,56 @@ const wchar_t *proc_lookup(DWORD pid)
     proc_add(pid, exe, 0);
     e = find(pid);
     return e && e->exe[0] ? e->exe : NULL;
+}
+
+/* The file at exe, held so it cannot change, must be the one the process started from:
+   neither it nor a folder above it changed since the process was created. */
+static BOOL image_signed(DWORD pid, const wchar_t *exe)
+{
+    FILETIME created, x1, x2, x3;
+    ULARGE_INTEGER t;
+    wchar_t signer[DLLGUARD_SIGNER_CCH];
+    BOOL ok = FALSE, is_signed = FALSE, microsoft;
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid), file;
+
+    if (!h)
+        return FALSE; /* gone before a first look: cannot vouch for it */
+    ok = GetProcessTimes(h, &created, &x1, &x2, &x3);
+    CloseHandle(h);
+    if (!ok)
+        return FALSE;
+    t.LowPart = created.dwLowDateTime;
+    t.HighPart = created.dwHighDateTime;
+    if (dllcheck_hold(pid, 0, 0, exe, t.QuadPart, &file) != DLLGUARD_MAP_OK) {
+        wprintf(L"not: süreç imajı doğrulanamadı (%ls), izinli sayılmayacak: %ls\n",
+                dllcheck_why(), exe);
+        return FALSE;
+    }
+    ok = dllcheck_signer(exe, file, &is_signed, &microsoft, signer, ARRAYSIZE(signer)) &&
+         is_signed;
+    dllcheck_release(file);
+    if (!ok)
+        wprintf(L"not: imza geçersiz, izinli sayılmayacak: %ls\n", exe);
+    return ok;
+}
+
+BOOL proc_process_signed(DWORD pid, const wchar_t *exe)
+{
+    proc_entry *e;
+    BOOL writable = TRUE, ok;
+
+    if (!pid || !exe)
+        return exe && proc_signature_ok(exe);
+    /* Admin-only folders: only an admin could swap the file, the path cache is enough.
+       An unreadable ACL counts as writable. */
+    if (dllcheck_writable(exe, &writable) && !writable)
+        return proc_signature_ok(exe);
+    e = find(pid);
+    if (e && e->sig && paths_equal(e->exe, exe))
+        return e->sig == 1;
+    ok = image_signed(pid, exe);
+    e = find(pid); /* image_signed does not touch the table, but stay safe */
+    if (e && paths_equal(e->exe, exe))
+        e->sig = ok ? 1 : 2;
+    return ok;
 }

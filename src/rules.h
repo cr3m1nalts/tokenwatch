@@ -93,11 +93,12 @@ BOOL rules_proc_access_allowed(const rule *r, DWORD pid, const wchar_t *exe);
 
 /* TRUE if a pure memory read by exe needs no alert: a signed exe of a protected app, or a
    signed exe under Program Files. Stealers usually run from AppData, Downloads or Temp. */
-BOOL rules_trusted_reader(const wchar_t *exe);
+BOOL rules_trusted_reader(DWORD pid, const wchar_t *exe);
 
 /* Signature checker for per-rule allowed exes: their folders (Discord, Telegram) are
    user-writable. NULL (default) disables the check, e.g. in unit tests. */
-typedef BOOL (*rules_sig_check)(const wchar_t *exe);
+/* pid: the process running exe (0 when only the file is asked about). */
+typedef BOOL (*rules_sig_check)(DWORD pid, const wchar_t *exe);
 void rules_set_signature_check(rules_sig_check fn);
 
 /* Response guide of r, or NULL (decoy). */

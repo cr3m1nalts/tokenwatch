@@ -626,8 +626,9 @@ static void test_allow_signer(void)
 }
 
 static BOOL g_sig_result;
-static BOOL sig_stub(const wchar_t *exe)
+static BOOL sig_stub(DWORD pid, const wchar_t *exe)
 {
+    (void)pid;
     (void)exe;
     return g_sig_result;
 }
