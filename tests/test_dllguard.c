@@ -32,6 +32,7 @@ static int g_failed;
 #define EXE_NONAME  L"C:\\App\\noname.exe"
 #define EXE_FAKED   L"C:\\App\\faked.exe"
 #define EXE_BETA    L"C:\\Beta\\beta.exe"
+#define EXE_USER    L"C:\\App\\user.exe"
 
 /* The fake file system: every answer comes from this table, looked up by path. */
 typedef struct {
@@ -55,6 +56,7 @@ static const fake_file FILES[] = {
     { EXE_NONAME,  FALSE, TRUE,  FALSE, L"",           NULL },
     { EXE_FAKED,   FALSE, FALSE, FALSE, L"CN=App Inc", NULL }, /* unsigned: name proves nothing */
     { EXE_BETA,    FALSE, TRUE,  FALSE, L"CN=Beta Inc", NULL },
+    { EXE_USER,    TRUE,  TRUE,  FALSE, L"CN=App Inc", NULL }, /* signed but user-writable */
 };
 
 static int n_writable, n_signer, n_sha256, n_mapped, n_hold;
@@ -172,8 +174,22 @@ static void fake_release(HANDLE file)
     g_released_total++;
 }
 
+static BOOL g_exited, g_missing; /* what exited / missing answer */
+
+static BOOL fake_exited(DWORD pid)
+{
+    (void)pid;
+    return g_exited;
+}
+
+static BOOL fake_missing(const wchar_t *path)
+{
+    (void)path;
+    return g_missing;
+}
+
 static const dllguard_os FAKE = { fake_writable, fake_signer, fake_sha256, fake_mapped,
-                                  fake_hold, fake_release };
+                                  fake_hold, fake_release, NULL, fake_exited, fake_missing };
 
 static wchar_t g_ini[MAX_PATH];
 static wchar_t g_hash[RULE_SHA256_CCH], g_path[MAX_PATH];
@@ -201,6 +217,7 @@ static void setup(void)
     g_last_loaded = g_last_hold_base = 0;
     g_hold_path[0][0] = g_hold_path[1][0] = L'\0';
     g_hold_base[0] = g_hold_base[1] = 0;
+    g_exited = g_missing = FALSE;
 }
 
 static decision check(DWORD pid, const wchar_t *exe, const wchar_t *dll)
@@ -522,24 +539,82 @@ static void test_mapped_gone_uses_event_path(void)
     CHECK(d.sha256 != NULL && wcscmp(d.sha256, H2) == 0);
 }
 
-/* Paths too long for path_out: no key to suppress by, so each load alerts. */
-static void test_empty_path_never_suppressed(void)
+/* Paths too long for path_out still alert, as unverified with no path. */
+static void test_empty_path_alerts(void)
 {
-    wchar_t a[400], b[400];
+    wchar_t a[400];
     decision d;
     setup();
     wcscpy_s(a, ARRAYSIZE(a), L"C:\\App\\");
-    wcscpy_s(b, ARRAYSIZE(b), L"C:\\App\\");
-    while (wcslen(a) < 320) {
+    while (wcslen(a) < 320)
         wcscat_s(a, ARRAYSIZE(a), L"a");
-        wcscat_s(b, ARRAYSIZE(b), L"b");
-    }
     d = check(1, EXE, a);
     CHECK(d.sev == SEV_YUKSEK);
     CHECK(d.action != NULL && wcscmp(d.action, DLLGUARD_UNVERIFIED) == 0);
     CHECK(d.path != NULL && d.path[0] == L'\0');
-    CHECK(check(1, EXE, b).sev == SEV_YUKSEK);
-    CHECK(check(1, EXE, a).sev == SEV_YUKSEK);
+}
+
+/* Unverified loads alert once per process and severity. */
+static void test_unverified_once_per_process(void)
+{
+    setup();
+    g_hold_result = DLLGUARD_MAP_FAIL;
+    g_mapped = DLL_A;
+    CHECK(check(1, EXE, DLL_A).sev == SEV_YUKSEK);
+    g_mapped = DLL_B;
+    CHECK(check(1, EXE, DLL_B).sev == SEV_NONE);  /* same process: one alert */
+    CHECK(check(2, EXE, DLL_B).sev == SEV_YUKSEK); /* another process alerts */
+    dllguard_forget(1);
+    CHECK(check(1, EXE, DLL_B).sev == SEV_YUKSEK); /* pid reused after exit */
+}
+
+/* Process exited, file gone (PyInstaller cleanup), exe signed and admin-only: ORTA. */
+static void cleaned_up(void)
+{
+    setup();
+    g_map_result = DLLGUARD_MAP_GONE;
+    g_changed = LOADED; /* the event path cannot be held as the loaded file */
+    g_exited = g_missing = TRUE;
+}
+
+static void test_cleaned_up_after_exit_is_orta(void)
+{
+    decision d;
+    cleaned_up();
+    d = check(1, EXE, DLL_A);
+    CHECK(d.sev == SEV_ORTA);
+    CHECK(d.action != NULL && wcscmp(d.action, DLLGUARD_UNVERIFIED) == 0);
+    CHECK(d.why != NULL && wcsstr(d.why, L"süreç kapandı") != NULL);
+    CHECK(check(1, EXE, DLL_B).sev == SEV_NONE);  /* grouped */
+
+    cleaned_up();
+    g_exited = FALSE; /* freed and deleted while the process runs */
+    CHECK(check(1, EXE, DLL_A).sev == SEV_YUKSEK);
+
+    cleaned_up();
+    g_missing = FALSE; /* file there but changed since the load */
+    CHECK(check(1, EXE, DLL_A).sev == SEV_YUKSEK);
+
+    cleaned_up();
+    CHECK(check(1, EXE_NOSIG, DLL_A).sev == SEV_YUKSEK);
+
+    cleaned_up();
+    CHECK(check(1, EXE_USER, DLL_A).sev == SEV_YUKSEK);
+
+    cleaned_up();
+    fail_signer = TRUE; /* exe signature cannot be read */
+    CHECK(check(1, EXE, DLL_A).sev == SEV_YUKSEK);
+}
+
+/* A YÜKSEK hides a later ORTA of the same process, never the other way round. */
+static void test_orta_never_hides_yuksek(void)
+{
+    cleaned_up();
+    CHECK(check(1, EXE, DLL_A).sev == SEV_ORTA);
+    g_exited = FALSE;
+    CHECK(check(1, EXE, DLL_B).sev == SEV_YUKSEK);
+    g_exited = TRUE;
+    CHECK(check(1, EXE, DLL_A).sev == SEV_NONE);
 }
 
 static void test_unsigned_alerts(void)
@@ -607,13 +682,13 @@ static void test_no_os_fails_closed(void)
     check_unverified(L"eşleme");
 }
 
-static void test_unverified_suppressed_by_path(void)
+static void test_unverified_suppressed_by_process(void)
 {
     setup();
     fail_writable = TRUE;
     CHECK(check(1, EXE, DLL_A).sev == SEV_YUKSEK);
     CHECK(check(1, EXE, DLL_A).sev == SEV_NONE);
-    CHECK(check(1, EXE, DLL_B).sev == SEV_YUKSEK);
+    CHECK(check(1, EXE, DLL_B).sev == SEV_NONE);
 }
 
 static void test_two_dlls_two_alerts(void)
@@ -863,14 +938,17 @@ int main(void)
     test_changed_after_load_alerts();
     test_older_than_load_proceeds();
     test_gone_changed_after_load_alerts();
-    test_empty_path_never_suppressed();
+    test_empty_path_alerts();
+    test_unverified_once_per_process();
+    test_cleaned_up_after_exit_is_orta();
+    test_orta_never_hides_yuksek();
     test_unsigned_alerts();
     test_hash_approval_is_content();
     test_unverifiable_writable();
     test_unverifiable_signer();
     test_unverifiable_hash();
     test_no_os_fails_closed();
-    test_unverified_suppressed_by_path();
+    test_unverified_suppressed_by_process();
     test_two_dlls_two_alerts();
     test_suppressed_per_process();
     test_suppress_ring_overwrites_oldest();

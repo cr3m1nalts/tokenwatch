@@ -754,9 +754,29 @@ const wchar_t *dllcheck_why(void)
     return g_why;
 }
 
+BOOL dllcheck_exited(DWORD pid)
+{
+    BOOL done;
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
+    if (!h)
+        return GetLastError() == ERROR_INVALID_PARAMETER; /* no process has this pid */
+    done = WaitForSingleObject(h, 0) == WAIT_OBJECT_0;
+    CloseHandle(h);
+    return done;
+}
+
+BOOL dllcheck_missing(const wchar_t *path)
+{
+    DWORD err;
+    if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES)
+        return FALSE;
+    err = GetLastError();
+    return err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND;
+}
+
 static const dllguard_os g_os = { dllcheck_writable, dllcheck_signer, dllcheck_sha256,
                                   dllcheck_mapped_path, dllcheck_hold, dllcheck_release,
-                                  dllcheck_why };
+                                  dllcheck_why, dllcheck_exited, dllcheck_missing };
 
 const dllguard_os *dllcheck_os(void)
 {

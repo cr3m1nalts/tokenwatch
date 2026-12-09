@@ -50,6 +50,12 @@ typedef struct {
     /* Why the calling thread's last mapped_path or hold did not return OK (numbers and
        fixed words, no names). NULL field: no detail. */
     const wchar_t *(*why)(void);
+    /* TRUE only if process pid has certainly exited (a reused pid is alive). NULL field or
+       unsure: FALSE. */
+    BOOL (*exited)(DWORD pid);
+    /* TRUE only if path certainly does not exist (file or a folder above it not found).
+       NULL field or unsure: FALSE. */
+    BOOL (*missing)(const wchar_t *path);
 } dllguard_os;
 
 void dllguard_set_os(const dllguard_os *os);   /* copied; NULL fields = cannot tell */

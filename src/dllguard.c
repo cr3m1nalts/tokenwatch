@@ -33,15 +33,22 @@ void dllguard_forget(DWORD pid)
             g_seen[i].used = FALSE;
 }
 
-/* TRUE if this (pid, key) alerted before; otherwise remembers it. */
-static BOOL suppressed(DWORD pid, BOOL by_hash, const wchar_t *key)
+static BOOL seen_before(DWORD pid, BOOL by_hash, const wchar_t *key)
 {
-    seen *s;
     int i;
     for (i = 0; i < DLLGUARD_SUPPRESS_MAX; i++)
         if (g_seen[i].used && g_seen[i].pid == pid && g_seen[i].by_hash == by_hash &&
             paths_equal(g_seen[i].key, key))
             return TRUE;
+    return FALSE;
+}
+
+/* TRUE if this (pid, key) alerted before; otherwise remembers it. */
+static BOOL suppressed(DWORD pid, BOOL by_hash, const wchar_t *key)
+{
+    seen *s;
+    if (seen_before(pid, by_hash, key))
+        return TRUE;
     s = &g_seen[g_next];
     g_next = (g_next + 1) % DLLGUARD_SUPPRESS_MAX;
     s->used = TRUE;
@@ -52,14 +59,22 @@ static BOOL suppressed(DWORD pid, BOOL by_hash, const wchar_t *key)
     return FALSE;
 }
 
-static decision alert(DWORD pid, const rule *r, const wchar_t *action, const wchar_t *path,
-                      const wchar_t *hash)
+/* Suppression keys of unverified alerts; never equal to an absolute path. */
+#define KEY_YUKSEK L"*yuksek"
+#define KEY_ORTA   L"*orta"
+
+/* A suspect DLL alerts once per digest (each can be approved on its own). Unverified loads
+   alert once per process and severity: a PyInstaller app unpacks a dozen DLLs and deletes
+   them all on exit, and a YÜKSEK one already says what an ORTA one would. */
+static decision alert(DWORD pid, const rule *r, severity sev, const wchar_t *action,
+                      const wchar_t *path, const wchar_t *hash)
 {
     decision d = { SEV_NONE, NULL, NULL, NULL, NULL };
-    /* No path: every such load would share one key and hide the next DLL. */
-    if ((hash || path[0]) && suppressed(pid, hash != NULL, hash ? hash : path))
+    if (hash ? suppressed(pid, TRUE, hash)
+             : (sev == SEV_ORTA && seen_before(pid, FALSE, KEY_YUKSEK)) ||
+                   suppressed(pid, FALSE, sev == SEV_ORTA ? KEY_ORTA : KEY_YUKSEK))
         return d;
-    d.sev = SEV_YUKSEK;
+    d.sev = sev;
     d.action = action;
     d.rule = r;
     d.path = path;
@@ -70,13 +85,13 @@ static decision alert(DWORD pid, const rule *r, const wchar_t *action, const wch
 static wchar_t g_why[DECISION_WHY_CCH]; /* single-threaded like g_seen */
 
 /* An unverified alert naming the failed stage and, for an OS call, the OS's own detail. */
-static decision unverified(DWORD pid, const rule *r, const wchar_t *path, const wchar_t *stage,
-                           const wchar_t *detail)
+static decision unverified(DWORD pid, const rule *r, severity sev, const wchar_t *path,
+                           const wchar_t *stage, const wchar_t *detail, const wchar_t *note)
 {
-    decision d = alert(pid, r, DLLGUARD_UNVERIFIED, path, NULL);
+    decision d = alert(pid, r, sev, DLLGUARD_UNVERIFIED, path, NULL);
     /* Truncation is fine: the text is for a person reading the log. */
-    paths_format(g_why, ARRAYSIZE(g_why), L"%ls%ls%ls", stage, detail && detail[0] ? L": " : L"",
-                 detail ? detail : L"");
+    paths_format(g_why, ARRAYSIZE(g_why), L"%ls%ls%ls%ls", stage, detail && detail[0] ? L": " : L"",
+                 detail ? detail : L"", note ? note : L"");
     d.why = g_why;
     return d;
 }
@@ -128,19 +143,31 @@ static decision check(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64
     if (map != DLLGUARD_MAP_OK) {
         if (path_out[0] && g_os.writable && g_os.writable(path_out, &writable) && !writable)
             return none;
-        return unverified(pid, r, path_out, stage ? stage : L"yol yok",
-                          stage && g_os.why ? g_os.why() : NULL);
+        /* A program that unpacks DLLs to a temp folder and deletes them on exit (PyInstaller)
+           looks like load-then-delete. Still alerts, as ORTA, only when the process is gone,
+           the file is gone and the exe is signed in a folder only admins can write; a DLL
+           freed and deleted while the process runs stays YÜKSEK. */
+        if (path_out[0] && g_os.exited && g_os.missing && g_os.writable && g_os.signer &&
+            g_os.exited(pid) && g_os.missing(path_out) && g_os.writable(exe, &writable) &&
+            !writable &&
+            g_os.signer(exe, NULL, &exe_signed, &exe_ms, exe_signer, ARRAYSIZE(exe_signer)) &&
+            exe_signed)
+            return unverified(pid, r, SEV_ORTA, path_out, stage ? stage : L"yol yok",
+                              stage && g_os.why ? g_os.why() : NULL,
+                              L" (süreç kapandı, dosya silindi; exe imzalı)");
+        return unverified(pid, r, SEV_YUKSEK, path_out, stage ? stage : L"yol yok",
+                          stage && g_os.why ? g_os.why() : NULL, NULL);
     }
 
     /* Fail closed: a DLL that cannot be checked (deleted after load, locked) alerts. */
     if (!path_out[0] || !g_os.writable || !g_os.writable(path_out, &writable))
-        return unverified(pid, r, path_out, L"yazma izni", NULL);
+        return unverified(pid, r, SEV_YUKSEK, path_out, L"yazma izni", NULL, NULL);
     if (!writable)
         return none; /* only admins can plant it there: outside the threat model */
 
     if (!g_os.signer ||
         !g_os.signer(path_out, *file, &is_signed, &microsoft, signer, ARRAYSIZE(signer)))
-        return unverified(pid, r, path_out, L"imza", NULL);
+        return unverified(pid, r, SEV_YUKSEK, path_out, L"imza", NULL, NULL);
     /* Any valid signature is not enough: a cheap certificate must not pass. */
     if (is_signed &&
         (microsoft || rules_signer_trusted(r, signer) ||
@@ -151,10 +178,10 @@ static decision check(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64
 
     if (!g_os.sha256 || !g_os.sha256(path_out, *file, hash_out, RULE_SHA256_CCH) ||
         !rules_valid_sha256(hash_out))
-        return unverified(pid, r, path_out, L"sha256", NULL);
+        return unverified(pid, r, SEV_YUKSEK, path_out, L"sha256", NULL, NULL);
     if (rules_dll_allowed(r, hash_out))
         return none;
-    return alert(pid, r, DLLGUARD_SUSPECT, path_out, hash_out);
+    return alert(pid, r, SEV_YUKSEK, DLLGUARD_SUSPECT, path_out, hash_out);
 }
 
 static decision check_job(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64 base,
