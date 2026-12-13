@@ -193,6 +193,22 @@ static void test_aging(void)
     CHECK(!detect_tracks(0x8));
 }
 
+/* A full table drops the oldest entry and counts it, so the main loop can alert. */
+static void test_table_full_counts(void)
+{
+    ULONG64 i;
+    setup();
+    for (i = 1; i <= DETECT_TABLE_MAX; i++)
+        send(EV_CREATE, 10, CHROME, 0x10000 + i, COOKIES, 1000);
+    CHECK(detect_evicted() == 0);
+    send(EV_CREATE, 10, CHROME, 0x20000, COOKIES, 1000);
+    CHECK(detect_evicted() == 1);
+    CHECK(!detect_tracks(0x10001)); /* oldest (first of equal times) went */
+    CHECK(detect_tracks(0x20000));
+    detect_reset();
+    CHECK(detect_evicted() == 0);
+}
+
 static severity send_proc(event_type t, DWORD pid, const wchar_t *exe, const wchar_t *target,
                           DWORD access, const wchar_t *cmdline)
 {
@@ -344,6 +360,7 @@ int main(void)
     test_decoy_open_is_high();
     test_directory_ignored();
     test_aging();
+    test_table_full_counts();
     if (g_failed) {
         printf("%d check(s) failed\n", g_failed);
         return 1;

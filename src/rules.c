@@ -142,6 +142,7 @@ static rule g_rules[MAX_RULES];
 static int g_rule_count;
 static rule g_decoy_rule;
 static rule g_raw_rule;
+static rule g_lost_rule;
 static wchar_t g_proc_access[ARRAYSIZE(PROC_ACCESS_EXES)][MAX_PATH];
 /* Admin-writable install roots for trusted memory readers. %SystemRoot% is left out:
    a signed tool (procdump) could be dropped into user-writable Windows\Temp. */
@@ -181,6 +182,8 @@ void rules_clear(void)
     g_decoy_rule.is_decoy = TRUE;
     ZeroMemory(&g_raw_rule, sizeof(g_raw_rule));
     g_raw_rule.name = L"ham disk";
+    ZeroMemory(&g_lost_rule, sizeof(g_lost_rule));
+    g_lost_rule.name = L"olay kaybı";
     g_extra_global_count = 0;
     g_raw_disk = FALSE;
     if (!g_self_pid)
@@ -726,6 +729,11 @@ const rule *rules_owner(const wchar_t *exe)
 const rule *rules_raw_disk(void)
 {
     return &g_raw_rule;
+}
+
+const rule *rules_etw_lost(void)
+{
+    return &g_lost_rule;
 }
 
 BOOL rules_raw_disk_enabled(void)

@@ -67,6 +67,9 @@ void detect_reset(void);
    Read/Close events cheaply. */
 BOOL detect_tracks(ULONG64 file_object);
 int detect_tracked_count(void);
+/* Any thread. Tracked files dropped so far because the table was full: their later reads,
+   renames and links go unseen. */
+LONG detect_evicted(void);
 
 /* Create: a protected path is (re)entered in the table; any other path evicts a reused
    file_object. Read: alert if the reader is not allowed. Close: forget the file_object. */

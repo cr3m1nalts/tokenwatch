@@ -44,6 +44,11 @@ static void init_props(session_props *p)
        At 100 ms: 0.02-0.30 s (median 0.18 s), measured 2026-11-30. */
     p->props.LogFileMode = EVENT_TRACE_REAL_TIME_MODE | EVENT_TRACE_USE_MS_FLUSH_TIMER;
     p->props.FlushTimer = 100;
+    /* Room for short bursts (game installs, AV scans) so they don't raise a loss alert.
+       Nonpaged pool, allocated only as needed: at most 64 x 128 KB = 8 MB. A sustained
+       flood still outruns the consumer thread; check_lost alerts on that. */
+    p->props.BufferSize = 128;
+    p->props.MaximumBuffers = 64;
     p->props.LoggerNameOffset = offsetof(session_props, name);
 }
 

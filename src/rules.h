@@ -80,6 +80,9 @@ const rule *rules_owner(const wchar_t *exe);
 /* Pseudo rule for raw volume/disk opens (no guide). */
 const rule *rules_raw_disk(void);
 
+/* Pseudo rule for ETW event loss alerts (no guide). */
+const rule *rules_etw_lost(void);
+
 /* Raw disk alerts are off unless rules.ini has [global] raw_disk=1. */
 BOOL rules_raw_disk_enabled(void);
 

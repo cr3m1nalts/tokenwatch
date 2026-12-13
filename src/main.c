@@ -255,19 +255,40 @@ static void print_rules(void)
 /* Main thread: waits for stop, unexpected session end, queued alerts and tray messages. */
 #define LOST_CHECK_MS 10000
 
+/* Normal use loses nothing; a flood of opens (B3, measured 2026-12-13) made the session drop
+   events, decoy reads included. So any silent loss is itself an ORTA alert. */
+static void emit_loss(const wchar_t *why)
+{
+    decision d = { SEV_ORTA, L"olayları kaçırdı", rules_etw_lost(), NULL, NULL, 0, why };
+    fwprintf(stderr, L"uyarı: %ls\n", why);
+    alert_emit(&d, 0, NULL);
+}
+
 static void check_lost(void)
 {
     static ULONG last_events, last_buffers;
-    static LONG last_dropped;
+    static LONG last_dropped, last_evicted;
+    wchar_t why[DECISION_WHY_CCH];
     ULONG events, buffers;
-    LONG dropped = dllguard_dropped();
-    if (dropped > last_dropped)
-        fwprintf(stderr, L"uyarı: DLL denetim kuyruğu doldu: %ld yükleme denetlenmedi\n", dropped);
+    LONG dropped = dllguard_dropped(), evicted = detect_evicted();
+    if (dropped > last_dropped &&
+        paths_format(why, ARRAYSIZE(why), L"DLL denetim kuyruğu doldu: %ld yükleme denetlenmedi",
+                     dropped - last_dropped))
+        emit_loss(why);
     last_dropped = dropped;
+    if (evicted > last_evicted &&
+        paths_format(why, ARRAYSIZE(why),
+                     L"izleme tablosu doldu: %ld açık dosya izlemeden çıktı; okumaları ve taşınmaları görülmeyecek",
+                     evicted - last_evicted))
+        emit_loss(why);
+    last_evicted = evicted;
     if (!etw_lost(&events, &buffers))
         return;
-    if (events > last_events || buffers > last_buffers)
-        fwprintf(stderr, L"uyarı: ETW olay kaybı: %lu olay, %lu tampon (toplam)\n", events, buffers);
+    if ((events > last_events || buffers > last_buffers) &&
+        paths_format(why, ARRAYSIZE(why),
+                     L"ETW: son %d sn: %lu olay, %lu tampon kayboldu; bu sürede dosya okumaları görülmemiş olabilir",
+                     LOST_CHECK_MS / 1000, events - last_events, buffers - last_buffers))
+        emit_loss(why);
     last_events = events;
     last_buffers = buffers;
 }

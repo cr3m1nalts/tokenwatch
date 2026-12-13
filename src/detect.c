@@ -22,12 +22,14 @@ typedef struct {
 
 static tracked_file g_files[DETECT_TABLE_MAX];
 static int g_file_count;
+static volatile LONG g_evicted; /* entries pushed out of a full table */
 static recent_alert g_recent[SUPPRESS_MAX];
 static int g_recent_next;
 
 void detect_reset(void)
 {
     g_file_count = 0;
+    g_evicted = 0;
     g_recent_next = 0;
     ZeroMemory(g_recent, sizeof(g_recent));
 }
@@ -49,6 +51,11 @@ static void remove_file(int i)
 BOOL detect_tracks(ULONG64 file_object)
 {
     return g_file_count > 0 && find_file(file_object) >= 0;
+}
+
+LONG detect_evicted(void)
+{
+    return g_evicted;
 }
 
 int detect_tracked_count(void)
@@ -82,6 +89,7 @@ static void track(const tw_event *ev, const rule *r)
                 if (g_files[j].last_seen < g_files[oldest].last_seen)
                     oldest = j;
             remove_file(oldest);
+            InterlockedIncrement(&g_evicted);
         }
         i = g_file_count++;
     }

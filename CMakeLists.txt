@@ -64,6 +64,7 @@ target_link_libraries(tokenwatch PRIVATE twcore advapi32 tdh wintrust crypt32 bc
 add_executable(fake_reader tools/fake_reader.c)
 add_library(tw_test_dll SHARED tools/tw_test_dll.c)
 add_executable(dll_loader tools/dll_loader.c)
+add_executable(flood_probe tools/flood_probe.c)
 
 enable_testing()
 foreach(t test_paths test_detect test_alert test_decoy test_rules test_history test_status test_dllguard)
