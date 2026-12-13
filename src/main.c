@@ -271,7 +271,8 @@ static void check_lost(void)
     wchar_t why[DECISION_WHY_CCH];
     ULONG events, buffers;
     LONG dropped = dllguard_dropped(), evicted = detect_evicted();
-    LONG short_skip = paths_short_skipped();
+    LONG short_skip = paths_short_skipped(), hash_skip = proc_hash_skipped();
+    static LONG last_hash;
     if (dropped > last_dropped &&
         paths_format(why, ARRAYSIZE(why), L"DLL denetim kuyruğu doldu: %ld yükleme denetlenmedi",
                      dropped - last_dropped))
@@ -289,6 +290,12 @@ static void check_lost(void)
                      short_skip - last_short))
         emit_loss(why);
     last_short = short_skip;
+    if (hash_skip > last_hash &&
+        paths_format(why, ARRAYSIZE(why),
+                     L"imza denetimi seli: %ld süreç imzası denetlenmeden güvenilmez sayıldı",
+                     hash_skip - last_hash))
+        emit_loss(why);
+    last_hash = hash_skip;
     if (!etw_lost(&events, &buffers))
         return;
     if ((events > last_events || buffers > last_buffers) &&

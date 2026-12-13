@@ -138,6 +138,17 @@ static void test_process_signed(const wchar_t *signed_src)
     RemoveDirectoryW(root);
 }
 
+/* B3: uncached hashing draws on a refilling bucket; a refused take costs nothing. */
+static void test_hash_budget(void)
+{
+    const ULONG64 mb = 1024 * 1024, t = GetTickCount64() + 1000000; /* bucket full */
+    CHECK(proc_hash_budget_take(225 * mb, t));
+    CHECK(!proc_hash_budget_take(300 * mb, t)); /* 287 left */
+    CHECK(proc_hash_budget_take(300 * mb, t + 1000)); /* +50 */
+    CHECK(!proc_hash_budget_take(600 * mb, t + 1000000)); /* bigger than the bucket */
+    CHECK(proc_hash_budget_take(PROC_HASH_BUCKET_MB * mb, t + 1000000));
+}
+
 int main(void)
 {
     HANDLE t[THREADS];
@@ -161,6 +172,7 @@ int main(void)
         swprintf_s(explorer, MAX_PATH, L"%ls\\explorer.exe", win);
         test_process_signed(explorer);
     }
+    test_hash_budget(); /* after the real checks: it leaves the bucket empty */
 
     for (i = 0; i < THREADS; i++)
         t[i] = CreateThread(NULL, 0, hammer, (void *)(INT_PTR)(i * 3), 0, NULL);

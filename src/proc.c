@@ -231,10 +231,38 @@ const wchar_t *proc_lookup(DWORD pid)
     return e && e->exe[0] ? e->exe : NULL;
 }
 
+#define MB (1024ull * 1024ull)
+static ULONG64 g_hash_tokens = PROC_HASH_BUCKET_MB * MB, g_hash_last;
+static volatile LONG g_hash_skipped;
+
+BOOL proc_hash_budget_take(ULONG64 bytes, ULONG64 now_ms)
+{
+    if (now_ms > g_hash_last) {
+        ULONG64 add = (now_ms - g_hash_last) * (PROC_HASH_REFILL_MB * MB) / 1000;
+        g_hash_tokens = add >= PROC_HASH_BUCKET_MB * MB - g_hash_tokens ? PROC_HASH_BUCKET_MB * MB
+                                                                        : g_hash_tokens + add;
+        g_hash_last = now_ms;
+    }
+    if (bytes > g_hash_tokens)
+        return FALSE;
+    g_hash_tokens -= bytes;
+    return TRUE;
+}
+
+LONG proc_hash_skipped(void)
+{
+    return g_hash_skipped;
+}
+
+#define IMAGE_UNSIGNED 0
+#define IMAGE_SIGNED 1
+#define IMAGE_NO_BUDGET 2 /* not checked: do not remember */
+
 /* The file at exe, held so it cannot change, must be the one the process started from:
    neither it nor a folder above it changed since the process was created. */
-static BOOL image_signed(DWORD pid, const wchar_t *exe)
+static int image_signed(DWORD pid, const wchar_t *exe)
 {
+    LARGE_INTEGER size;
     FILETIME created, x1, x2, x3;
     ULARGE_INTEGER t;
     wchar_t signer[DLLGUARD_SIGNER_CCH];
@@ -242,30 +270,39 @@ static BOOL image_signed(DWORD pid, const wchar_t *exe)
     HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid), file;
 
     if (!h)
-        return FALSE; /* gone before a first look: cannot vouch for it */
+        return IMAGE_UNSIGNED; /* gone before a first look: cannot vouch for it */
     ok = GetProcessTimes(h, &created, &x1, &x2, &x3);
     CloseHandle(h);
     if (!ok)
-        return FALSE;
+        return IMAGE_UNSIGNED;
     t.LowPart = created.dwLowDateTime;
     t.HighPart = created.dwHighDateTime;
     if (dllcheck_hold(pid, 0, 0, exe, t.QuadPart, &file) != DLLGUARD_MAP_OK) {
         wprintf(L"not: süreç imajı doğrulanamadı (%ls), izinli sayılmayacak: %ls\n",
                 dllcheck_why(), exe);
-        return FALSE;
+        return IMAGE_UNSIGNED;
+    }
+    if (!dllcheck_is_cached(exe, file) &&
+        (!GetFileSizeEx(file, &size) ||
+         !proc_hash_budget_take((ULONG64)size.QuadPart, GetTickCount64()))) {
+        dllcheck_release(file);
+        InterlockedIncrement(&g_hash_skipped);
+        wprintf(L"not: imza denetim bütçesi bitti, izinli sayılmayacak: %ls\n", exe);
+        return IMAGE_NO_BUDGET;
     }
     ok = dllcheck_signer(exe, file, &is_signed, &microsoft, signer, ARRAYSIZE(signer)) &&
          is_signed;
     dllcheck_release(file);
     if (!ok)
         wprintf(L"not: imza geçersiz, izinli sayılmayacak: %ls\n", exe);
-    return ok;
+    return ok ? IMAGE_SIGNED : IMAGE_UNSIGNED;
 }
 
 BOOL proc_process_signed(DWORD pid, const wchar_t *exe)
 {
     proc_entry *e;
-    BOOL writable = TRUE, ok;
+    BOOL writable = TRUE;
+    int v;
 
     if (!pid || !exe)
         return exe && proc_signature_ok(exe);
@@ -276,9 +313,9 @@ BOOL proc_process_signed(DWORD pid, const wchar_t *exe)
     e = find(pid);
     if (e && e->sig && paths_equal(e->exe, exe))
         return e->sig == 1;
-    ok = image_signed(pid, exe);
+    v = image_signed(pid, exe);
     e = find(pid); /* image_signed does not touch the table, but stay safe */
-    if (e && paths_equal(e->exe, exe))
-        e->sig = ok ? 1 : 2;
-    return ok;
+    if (v != IMAGE_NO_BUDGET && e && paths_equal(e->exe, exe))
+        e->sig = v == IMAGE_SIGNED ? 1 : 2;
+    return v == IMAGE_SIGNED;
 }

@@ -35,6 +35,18 @@ BOOL proc_signature_ok(const wchar_t *exe);
    Elsewhere, and for pid 0, it is proc_signature_ok(exe). ETW callback thread only. */
 BOOL proc_process_signed(DWORD pid, const wchar_t *exe);
 
+/* Hashing for proc_process_signed stops the ETW thread (~1.7 ms per MB), and a fresh hard
+   link before each start defeats the cache. So uncached hashing draws on a bucket of
+   PROC_HASH_BUCKET_MB that refills PROC_HASH_REFILL_MB per second; when it is empty the
+   process counts as unsigned (not remembered) and proc_hash_skipped grows. */
+#define PROC_HASH_BUCKET_MB 512
+#define PROC_HASH_REFILL_MB 50
+/* Takes bytes from the bucket at time now_ms; FALSE (nothing taken) if they are not there.
+   ETW thread only; exposed for the tests. */
+BOOL proc_hash_budget_take(ULONG64 bytes, ULONG64 now_ms);
+/* Any thread. Signature checks refused for lack of budget so far. */
+LONG proc_hash_skipped(void);
+
 /* Test hook: entries in the signature cache (at most PROC_SIG_CACHE_MAX). */
 #define PROC_SIG_CACHE_MAX 256
 int proc_sig_cache_size(void);

@@ -331,10 +331,9 @@ static int file_find(const file_entry *k)
 
 /* Signature, hash and cache key of the open file h (path names it for WinVerifyTrust and
    the cache). */
-static BOOL inspect_handle(HANDLE h, const wchar_t *path, file_entry *e)
+static BOOL file_key(HANDLE h, const wchar_t *path, file_entry *e)
 {
     BY_HANDLE_FILE_INFORMATION bh;
-    int i;
 
     ZeroMemory(e, sizeof(*e));
     if (!paths_copy(e->path, MAX_PATH, path) || !GetFileInformationByHandle(h, &bh))
@@ -342,6 +341,27 @@ static BOOL inspect_handle(HANDLE h, const wchar_t *path, file_entry *e)
     e->volume = bh.dwVolumeSerialNumber;
     e->index = ((ULONG64)bh.nFileIndexHigh << 32) | bh.nFileIndexLow;
     e->usn = file_usn(h);
+    return TRUE;
+}
+
+BOOL dllcheck_is_cached(const wchar_t *path, HANDLE file)
+{
+    file_entry k;
+    int i = -1;
+    if (file_key(file, path, &k) && k.usn) {
+        AcquireSRWLockShared(&g_lock);
+        i = file_find(&k);
+        ReleaseSRWLockShared(&g_lock);
+    }
+    return i >= 0;
+}
+
+static BOOL inspect_handle(HANDLE h, const wchar_t *path, file_entry *e)
+{
+    int i;
+
+    if (!file_key(h, path, e))
+        return FALSE;
 
     if (e->usn) {
         AcquireSRWLockShared(&g_lock);

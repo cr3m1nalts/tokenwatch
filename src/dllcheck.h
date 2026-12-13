@@ -19,6 +19,9 @@ int dllcheck_mapped_path(DWORD pid, ULONG64 base, ULONG64 size, wchar_t *path, s
 int dllcheck_hold(DWORD pid, ULONG64 base, ULONG64 size, const wchar_t *path, ULONG64 loaded,
                   HANDLE *file);
 void dllcheck_release(HANDLE file);
+/* TRUE if dllcheck_signer/dllcheck_sha256 would answer file (held) from the cache, without
+   reading it. */
+BOOL dllcheck_is_cached(const wchar_t *path, HANDLE file);
 const wchar_t *dllcheck_why(void); /* see dllguard_os.why */
 BOOL dllcheck_exited(DWORD pid);              /* see dllguard_os.exited */
 BOOL dllcheck_missing(const wchar_t *path);  /* see dllguard_os.missing */
