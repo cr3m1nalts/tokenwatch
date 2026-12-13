@@ -44,6 +44,7 @@ typedef struct {
     const wchar_t *exe;  /* resolved exe path or NULL */
     DWORD access;        /* EV_PROC_OPEN: desired access mask */
     BOOL from_descendant; /* EV_PROC_OPEN: the target started the opener (or its starter...) */
+    BOOL shares_starter;  /* EV_PROC_OPEN: the target descends from the opener's starter */
     const wchar_t *cmdline; /* EV_PROC_START: command line or NULL */
     ULONG64 time_ms;     /* monotonic milliseconds */
 } tw_event;

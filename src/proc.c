@@ -184,6 +184,15 @@ void proc_add(DWORD pid, const wchar_t *exe, DWORD creator)
     wcscpy_s(e->exe, MAX_PATH, exe);
 }
 
+BOOL proc_shares_starter(DWORD opener, DWORD target)
+{
+    proc_entry *o = find(opener), *c;
+    if (!o || !o->anc[0].pid)
+        return FALSE;
+    c = find(o->anc[0].pid);
+    return c && c->seq == o->anc[0].seq && proc_descends_from(target, c->pid);
+}
+
 BOOL proc_descends_from(DWORD pid, DWORD ancestor)
 {
     proc_entry *e = find(pid), *a;

@@ -259,9 +259,12 @@ decision detect_event(const tw_event *ev)
         if (!r || rules_proc_access_allowed(r, ev->pid, ev->exe))
             return none;
         /* A console program starts its own conhost, which opens it with MAXIMUM_ALLOWED
-           (seen for Discord gpu_encoder_helper and Steam steamsysinfo, 2026-12-08/09). Only
-           that exact request from that child is quiet; named rights still alert. */
-        if (ev->access == MAXIMUM_ALLOWED && ev->from_descendant && rules_is_console_host(ev->exe))
+           (seen for Discord gpu_encoder_helper and Steam steamsysinfo, 2026-12-08/09), or
+           inherits its starter's console, whose conhost then opens it (PyInstaller's
+           hardwareupdater child, 2026-12-13). Only that exact request is quiet; named
+           rights still alert. Starting the target already gives a full handle anyway. */
+        if (ev->access == MAXIMUM_ALLOWED && (ev->from_descendant || ev->shares_starter) &&
+            rules_is_console_host(ev->exe))
             return none;
         /* Only rights asked for by name count as injection or handle copying. Ones that come
            from MAXIMUM_ALLOWED or a generic right may never be granted (a low-integrity

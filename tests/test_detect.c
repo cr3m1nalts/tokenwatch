@@ -193,7 +193,8 @@ static void test_aging(void)
     CHECK(!detect_tracks(0x8));
 }
 
-static severity send_conhost(const wchar_t *exe, DWORD access, BOOL child)
+/* child: 1 = the target started the opener, 2 = the target shares the opener's starter. */
+static severity send_conhost(const wchar_t *exe, DWORD access, int child)
 {
     tw_event ev;
     ZeroMemory(&ev, sizeof(ev));
@@ -202,7 +203,8 @@ static severity send_conhost(const wchar_t *exe, DWORD access, BOOL child)
     ev.exe = exe;
     ev.path = CHROME;
     ev.access = access;
-    ev.from_descendant = child;
+    ev.from_descendant = child == 1;
+    ev.shares_starter = child == 2;
     ev.time_ms = 1000;
     return detect_event(&ev).sev;
 }
@@ -215,6 +217,10 @@ static void test_console_host(void)
     CHECK(ExpandEnvironmentStringsW(L"%SystemRoot%\\Temp\\conhost.exe", fake, MAX_PATH) > 0);
     setup();
     CHECK(send_conhost(conhost, MAXIMUM_ALLOWED, TRUE) == SEV_NONE);
+    setup();
+    CHECK(send_conhost(conhost, MAXIMUM_ALLOWED, 2) == SEV_NONE); /* inherited console */
+    setup();
+    CHECK(send_conhost(conhost, MAXIMUM_ALLOWED | PROCESS_VM_READ, 2) == SEV_YUKSEK);
     setup();
     CHECK(send_conhost(conhost, MAXIMUM_ALLOWED, FALSE) == SEV_YUKSEK); /* not its client */
     setup();

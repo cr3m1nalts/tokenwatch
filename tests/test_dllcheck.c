@@ -737,8 +737,9 @@ static void test_mapped_path_freed_gone_wiped_fail(void)
     RemoveDirectoryW(dir);
 }
 
-/* A plain data view of a file is not a loaded image, whatever file it names. */
-static void test_mapped_path_data_view_fail(void)
+/* A plain data view of a file is not a loaded image, whatever file it names: the image was
+   freed and the address reused, so only the (held, USN-dated) event path can be checked. */
+static void test_mapped_path_data_view_gone(void)
 {
     wchar_t f[MAX_PATH], got[MAX_PATH];
     HANDLE h, map = NULL;
@@ -755,7 +756,7 @@ static void test_mapped_path_data_view_fail(void)
     CHECK(view != NULL);
     if (view) {
         CHECK(dllcheck_mapped_path(GetCurrentProcessId(), (ULONG64)(ULONG_PTR)view, 0, got,
-                                   ARRAYSIZE(got)) == DLLGUARD_MAP_FAIL);
+                                   ARRAYSIZE(got)) == DLLGUARD_MAP_GONE);
         UnmapViewOfFile(view);
     }
     if (map)
@@ -1042,7 +1043,7 @@ int main(void)
     test_mapped_path_private_gone();
     test_mapped_path_size_mismatch_fail();
     test_mapped_path_freed_gone_wiped_fail();
-    test_mapped_path_data_view_fail();
+    test_mapped_path_data_view_gone();
     test_missing_file_fails();
     test_temp_is_writable();
     test_system32_not_writable();

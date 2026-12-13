@@ -151,6 +151,7 @@ static void on_audit_event(PEVENT_RECORD rec)
         return;
     ev.exe = proc_lookup(ev.pid);
     ev.from_descendant = proc_descends_from(ev.pid, (DWORD)target);
+    ev.shares_starter = proc_shares_starter(ev.pid, (DWORD)target);
     dispatch(&ev);
 }
 

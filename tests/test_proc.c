@@ -227,6 +227,21 @@ int main(void)
             proc_add(steam, L"C:\\x\\impostor.exe", 0); /* reused pid */
             CHECK(!proc_descends_from(game, steam));
         }
+        {
+            /* PyInstaller: parent starts conhost and its child copy; the child shares the
+               parent's console, so that conhost opens it. */
+            const DWORD parent = 0xFFFFFE00, host = 0xFFFFFE04, child = 0xFFFFFE08,
+                        other = 0xFFFFFE0C;
+            proc_add(parent, L"C:\\s\\hwu.exe", 0);
+            proc_add(host, L"C:\\Windows\\System32\\conhost.exe", parent);
+            proc_add(child, L"C:\\s\\hwu.exe", parent);
+            proc_add(other, L"C:\\d\\discord.exe", 0);
+            CHECK(proc_shares_starter(host, child));
+            CHECK(!proc_shares_starter(host, other));
+            CHECK(!proc_shares_starter(other, child)); /* no known starter */
+            proc_add(parent, L"C:\\x\\impostor.exe", 0); /* starter pid reused */
+            CHECK(!proc_shares_starter(host, child));
+        }
         proc_remove(dead);
         exe = proc_lookup(dead);
         CHECK(exe && wcscmp(exe, L"C:\\b\\browser.exe") == 0);

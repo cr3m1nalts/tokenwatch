@@ -15,6 +15,10 @@ void proc_add(DWORD pid, const wchar_t *exe, DWORD creator);
 #define PROC_MAX_ANCESTORS 4
 BOOL proc_descends_from(DWORD pid, DWORD ancestor);
 
+/* TRUE if target descends from the process that started opener (that same process, not a
+   reused pid): a conhost and the console program that inherited its starter's console. */
+BOOL proc_shares_starter(DWORD opener, DWORD target);
+
 /* On process exit: pid keeps its exe for PROC_STOP_GRACE_MS, because a killed process's
    last file reads are logged after its stop event; then it is forgotten, so a reused pid
    is not misattributed. A new start for the pid (proc_add) replaces it at once. */
