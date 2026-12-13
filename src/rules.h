@@ -98,6 +98,9 @@ BOOL rules_allowed(const rule *r, DWORD pid, const wchar_t *exe);
    services, svchost, taskmgr). For foreign access to protected processes only. */
 BOOL rules_proc_access_allowed(const rule *r, DWORD pid, const wchar_t *exe);
 
+/* TRUE if exe is %SystemRoot%\System32\conhost.exe (admin-only path). */
+BOOL rules_is_console_host(const wchar_t *exe);
+
 /* TRUE if a pure memory read by exe needs no alert: a signed exe of a protected app, or a
    signed exe under Program Files. Stealers usually run from AppData, Downloads or Temp. */
 BOOL rules_trusted_reader(DWORD pid, const wchar_t *exe);

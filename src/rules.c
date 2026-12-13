@@ -144,6 +144,7 @@ static rule g_decoy_rule;
 static rule g_raw_rule;
 static rule g_lost_rule;
 static wchar_t g_proc_access[ARRAYSIZE(PROC_ACCESS_EXES)][MAX_PATH];
+static wchar_t g_conhost[MAX_PATH];
 /* Admin-writable install roots for trusted memory readers. %SystemRoot% is left out:
    a signed tool (procdump) could be dropped into user-writable Windows\Temp. */
 /* Admin-only install folders; SystemApps holds the shell hosts (SearchHost, StartMenu...). */
@@ -816,6 +817,14 @@ BOOL rules_proc_access_allowed(const rule *r, DWORD pid, const wchar_t *exe)
         if (g_proc_access[i][0] && paths_equal(exe, g_proc_access[i]))
             return TRUE;
     return exe && g_driver_store[0] && paths_under_dir(exe, g_driver_store) && signed_ok(pid, exe);
+}
+
+BOOL rules_is_console_host(const wchar_t *exe)
+{
+    /* ETW thread (and tests) only, so the lazy fill needs no lock. */
+    if (!g_conhost[0] && !expand(L"%SystemRoot%\\System32\\conhost.exe", g_conhost))
+        g_conhost[0] = L'\0';
+    return exe && g_conhost[0] && paths_equal(exe, g_conhost);
 }
 
 BOOL rules_trusted_reader(DWORD pid, const wchar_t *exe)

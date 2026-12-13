@@ -193,6 +193,36 @@ static void test_aging(void)
     CHECK(!detect_tracks(0x8));
 }
 
+static severity send_conhost(const wchar_t *exe, DWORD access, BOOL child)
+{
+    tw_event ev;
+    ZeroMemory(&ev, sizeof(ev));
+    ev.type = EV_PROC_OPEN;
+    ev.pid = 30;
+    ev.exe = exe;
+    ev.path = CHROME;
+    ev.access = access;
+    ev.from_descendant = child;
+    ev.time_ms = 1000;
+    return detect_event(&ev).sev;
+}
+
+/* 1c: a console program's own conhost opens it with MAXIMUM_ALLOWED. */
+static void test_console_host(void)
+{
+    wchar_t conhost[MAX_PATH], fake[MAX_PATH];
+    CHECK(ExpandEnvironmentStringsW(L"%SystemRoot%\\System32\\conhost.exe", conhost, MAX_PATH) > 0);
+    CHECK(ExpandEnvironmentStringsW(L"%SystemRoot%\\Temp\\conhost.exe", fake, MAX_PATH) > 0);
+    setup();
+    CHECK(send_conhost(conhost, MAXIMUM_ALLOWED, TRUE) == SEV_NONE);
+    setup();
+    CHECK(send_conhost(conhost, MAXIMUM_ALLOWED, FALSE) == SEV_YUKSEK); /* not its client */
+    setup();
+    CHECK(send_conhost(conhost, MAXIMUM_ALLOWED | PROCESS_VM_READ, TRUE) == SEV_YUKSEK);
+    setup();
+    CHECK(send_conhost(fake, MAXIMUM_ALLOWED, TRUE) == SEV_YUKSEK); /* not the System32 one */
+}
+
 /* A full table drops the oldest entry and counts it, so the main loop can alert. */
 static void test_table_full_counts(void)
 {
@@ -361,6 +391,7 @@ int main(void)
     test_directory_ignored();
     test_aging();
     test_table_full_counts();
+    test_console_host();
     if (g_failed) {
         printf("%d check(s) failed\n", g_failed);
         return 1;
