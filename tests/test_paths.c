@@ -275,9 +275,61 @@ static void test_alias_names(void)
     CHECK(wcscmp(p, L"C:\\tw-no-such\\A~1.TXT") == 0);
 }
 
+static BOOL relevant_yes(const wchar_t *dir) { (void)dir; return TRUE; }
+static BOOL relevant_no(const wchar_t *dir) { (void)dir; return FALSE; }
+
+/* B3: '~' names under a flood: expand only where relevant, at most the budget per second. */
+static void test_expand_short_fast(void)
+{
+    wchar_t dir[MAX_PATH], sub[MAX_PATH], file[MAX_PATH], shortp[MAX_PATH], p[MAX_PATH];
+    LONG skipped;
+    HANDLE h;
+    int i, unchanged = 0;
+
+    wcscpy_s(p, MAX_PATH, L"C:\\plain\\name.txt");
+    paths_expand_short_fast(p, MAX_PATH, 10000, relevant_yes);
+    CHECK(wcscmp(p, L"C:\\plain\\name.txt") == 0);
+
+    CHECK(GetTempPathW(MAX_PATH, dir));
+    CHECK(paths_format(sub, MAX_PATH, L"%lstw long dir %lu", dir, GetCurrentProcessId()));
+    CHECK(CreateDirectoryW(sub, NULL));
+    CHECK(paths_format(file, MAX_PATH, L"%ls\\tw long file.txt", sub));
+    h = CreateFileW(file, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    CHECK(h != INVALID_HANDLE_VALUE);
+    if (h != INVALID_HANDLE_VALUE)
+        CloseHandle(h);
+    if (!GetShortPathNameW(file, shortp, MAX_PATH) || !wcschr(shortp, L'~')) {
+        printf("test_expand_short_fast: no 8.3 names on this volume, skipped\n");
+        goto out;
+    }
+    wcscpy_s(p, MAX_PATH, shortp);
+    paths_expand_short_fast(p, MAX_PATH, 10000, relevant_no);
+    CHECK(wcscmp(p, shortp) == 0); /* not relevant: left as opened */
+    wcscpy_s(p, MAX_PATH, shortp);
+    paths_expand_short_fast(p, MAX_PATH, 10000, relevant_yes);
+    CHECK(_wcsicmp(p, file) == 0);
+
+    /* A fresh second: folder is cached, every file name costs one lookup. */
+    skipped = paths_short_skipped();
+    for (i = 0; i < PATHS_SHORT_BUDGET + 100; i++) {
+        wcscpy_s(p, MAX_PATH, shortp);
+        paths_expand_short_fast(p, MAX_PATH, 20000, relevant_yes);
+        unchanged += wcscmp(p, shortp) == 0;
+    }
+    CHECK(unchanged >= 100 && unchanged <= 102);
+    CHECK(paths_short_skipped() - skipped == unchanged);
+    wcscpy_s(p, MAX_PATH, shortp);
+    paths_expand_short_fast(p, MAX_PATH, 21000, relevant_yes); /* next second: budget back */
+    CHECK(_wcsicmp(p, file) == 0);
+out:
+    DeleteFileW(file);
+    RemoveDirectoryW(sub);
+}
+
 int main(void)
 {
     test_alias_names();
+    test_expand_short_fast();
     test_untrusted_rights();
     test_display();
     test_global_system32_depth();

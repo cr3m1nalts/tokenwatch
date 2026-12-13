@@ -31,6 +31,16 @@ void paths_strip_streams(wchar_t *nt);
    contains '~' and the file exists. FALSE only if a long path would not fit. */
 BOOL paths_expand_short(wchar_t *path, size_t cch);
 
+/* ETW thread only (not thread-safe). Like paths_expand_short, but cheap under a flood of
+   '~' names: the folder part comes from a 2 s cache, the file name is expanded only when
+   relevant(long folder) says a protected file could be there, and at most
+   PATHS_SHORT_BUDGET file system lookups run per second. Otherwise path stays as opened. */
+#define PATHS_SHORT_BUDGET 1000
+void paths_expand_short_fast(wchar_t *path, size_t cch, ULONG64 now_ms,
+                             BOOL (*relevant)(const wchar_t *dir));
+/* Any thread. Expansions skipped so far because the budget was spent. */
+LONG paths_short_skipped(void);
+
 /* Forward slashes to backslashes, trailing backslashes removed (except "C:\"). In place. */
 void paths_normalize(wchar_t *path);
 

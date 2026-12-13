@@ -670,6 +670,19 @@ const rule *rules_match_dir(const wchar_t *dir, int max_below)
     return found;
 }
 
+BOOL rules_dir_relevant(const wchar_t *dir)
+{
+    int i;
+    BOOL found = FALSE;
+    AcquireSRWLockShared(&g_lock);
+    for (i = 0; i < g_decoy_count && !found; i++)
+        found = paths_under_dir(g_decoys[i], dir);
+    for (i = 0; i < g_rule_count && !found; i++)
+        found = paths_under_dir(g_rules[i].prefix, dir) || paths_under_dir(dir, g_rules[i].prefix);
+    ReleaseSRWLockShared(&g_lock);
+    return found;
+}
+
 const rule *rules_match_shadow(const wchar_t *rest)
 {
     int i;

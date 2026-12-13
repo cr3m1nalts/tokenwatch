@@ -58,21 +58,26 @@ int wmain(int argc, wchar_t **argv)
     wchar_t path[MAX_PATH];
     BOOL ok;
 
-    if (argc != 4 && !(argc == 5 && wcscmp(argv[4], L"~") == 0)) {
-        fwprintf(stderr, L"usage: flood_probe <seconds> <threads 0-64> <decoy file> [~]\n");
+    /* "~": file names with '~'. Without a folder the files go into %TEMP%\flood_probe_<pid>. */
+    if (argc < 4 || argc > 6 || (argc >= 5 && wcscmp(argv[4], L"~") != 0)) {
+        fwprintf(stderr, L"usage: flood_probe <seconds> <threads 0-64> <decoy file> [~ [base folder]]\n");
         return 2;
     }
-    if (argc == 5)
+    if (argc >= 5)
         g_fmt = L"%ls\\f~%u.tmp";
     secs = wcstoul(argv[1], NULL, 10);
     nthreads = wcstoul(argv[2], NULL, 10);
     if (secs == 0 || nthreads > 64)
         return 2;
 
-    GetTempPathW(MAX_PATH, g_dir);
-    swprintf_s(path, MAX_PATH, L"%lsflood_probe_%lu", g_dir, GetCurrentProcessId());
-    wcscpy_s(g_dir, MAX_PATH, path);
-    CreateDirectoryW(g_dir, NULL);
+    if (argc == 6) {
+        wcscpy_s(g_dir, MAX_PATH, argv[5]); /* files go straight into it, f~N.tmp */
+    } else {
+        GetTempPathW(MAX_PATH, g_dir);
+        swprintf_s(path, MAX_PATH, L"%lsflood_probe_%lu", g_dir, GetCurrentProcessId());
+        wcscpy_s(g_dir, MAX_PATH, path);
+        CreateDirectoryW(g_dir, NULL);
+    }
     for (i = 0; i < NFILES; i++) {
         HANDLE h;
         swprintf_s(path, MAX_PATH, g_fmt, g_dir, i);
@@ -99,6 +104,7 @@ int wmain(int argc, wchar_t **argv)
         swprintf_s(path, MAX_PATH, g_fmt, g_dir, i);
         DeleteFileW(path);
     }
-    RemoveDirectoryW(g_dir);
+    if (argc != 6)
+        RemoveDirectoryW(g_dir);
     return ok ? 0 : 1;
 }

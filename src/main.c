@@ -175,9 +175,9 @@ static void on_file_create(PEVENT_RECORD rec, tw_event *ev)
         dispatch(ev);
         return;
     }
-    if (!nt[0] || !paths_nt_to_dos(nt, dos, ARRAYSIZE(dos)) ||
-        !paths_expand_short(dos, ARRAYSIZE(dos)))
+    if (!nt[0] || !paths_nt_to_dos(nt, dos, ARRAYSIZE(dos)))
         dos[0] = L'\0';
+    paths_expand_short_fast(dos, ARRAYSIZE(dos), ev->time_ms, rules_dir_relevant);
     etw_get_fixed(rec, L"CreateOptions", &options);
     ev->is_directory = (options & TW_FILE_DIRECTORY_FILE) != 0;
     ev->not_directory = (options & TW_FILE_NON_DIRECTORY_FILE) != 0;
@@ -267,10 +267,11 @@ static void emit_loss(const wchar_t *why)
 static void check_lost(void)
 {
     static ULONG last_events, last_buffers;
-    static LONG last_dropped, last_evicted;
+    static LONG last_dropped, last_evicted, last_short;
     wchar_t why[DECISION_WHY_CCH];
     ULONG events, buffers;
     LONG dropped = dllguard_dropped(), evicted = detect_evicted();
+    LONG short_skip = paths_short_skipped();
     if (dropped > last_dropped &&
         paths_format(why, ARRAYSIZE(why), L"DLL denetim kuyruğu doldu: %ld yükleme denetlenmedi",
                      dropped - last_dropped))
@@ -282,6 +283,12 @@ static void check_lost(void)
                      evicted - last_evicted))
         emit_loss(why);
     last_evicted = evicted;
+    if (short_skip > last_short &&
+        paths_format(why, ARRAYSIZE(why),
+                     L"kısa ad seli: %ld yol (~) çözülmeden geçti; bu yollardan okumalar görülmemiş olabilir",
+                     short_skip - last_short))
+        emit_loss(why);
+    last_short = short_skip;
     if (!etw_lost(&events, &buffers))
         return;
     if ((events > last_events || buffers > last_buffers) &&

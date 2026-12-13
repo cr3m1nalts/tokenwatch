@@ -96,6 +96,98 @@ BOOL paths_expand_short(wchar_t *path, size_t cch)
     return paths_copy(path, cch, buf);
 }
 
+/* ---- 8.3 names on the ETW thread (B3) ------------------------------------
+   GetLongPathNameW per event let one thread opening "x~1.tmp" files saturate the ETW
+   thread (measured 2026-12-13). Folders go through a short-lived cache, file names are
+   expanded only where a protected file could be, and lookups are capped per second. */
+#define SHORT_CACHE_MAX 64
+#define SHORT_CACHE_MS 2000 /* short: a renamed folder must not keep its old long name */
+
+typedef struct {
+    wchar_t short_dir[MAX_PATH];
+    wchar_t long_dir[MAX_PATH];
+    ULONG64 time; /* 0 = empty */
+} short_entry;
+
+static short_entry g_short[SHORT_CACHE_MAX];
+static int g_short_next;
+static ULONG64 g_budget_start;
+static int g_budget_used;
+static volatile LONG g_short_skipped;
+
+static BOOL spend(ULONG64 now)
+{
+    if (now - g_budget_start >= 1000) {
+        g_budget_start = now;
+        g_budget_used = 0;
+    }
+    if (g_budget_used >= PATHS_SHORT_BUDGET) {
+        InterlockedIncrement(&g_short_skipped);
+        return FALSE;
+    }
+    g_budget_used++;
+    return TRUE;
+}
+
+/* Long form of dir into out; FALSE if the budget is spent. */
+static BOOL long_dir(const wchar_t *dir, wchar_t *out, size_t cch, ULONG64 now)
+{
+    short_entry *e;
+    int i;
+    for (i = 0; i < SHORT_CACHE_MAX; i++)
+        if (g_short[i].time && now - g_short[i].time < SHORT_CACHE_MS &&
+            _wcsicmp(g_short[i].short_dir, dir) == 0)
+            return paths_copy(out, cch, g_short[i].long_dir);
+    if (!spend(now) || !paths_copy(out, cch, dir) || !paths_expand_short(out, cch))
+        return FALSE;
+    e = &g_short[g_short_next];
+    e->time = 0;
+    if (paths_copy(e->short_dir, MAX_PATH, dir) && paths_copy(e->long_dir, MAX_PATH, out)) {
+        e->time = now ? now : 1;
+        g_short_next = (g_short_next + 1) % SHORT_CACHE_MAX;
+    }
+    return TRUE;
+}
+
+void paths_expand_short_fast(wchar_t *path, size_t cch, ULONG64 now_ms,
+                             BOOL (*relevant)(const wchar_t *dir))
+{
+    wchar_t dir[2048], full[2048];
+    const wchar_t *slash, *leaf;
+    size_t n;
+
+    if (!wcschr(path, L'~') || !(slash = wcsrchr(path, L'\\')))
+        return;
+    leaf = slash + 1;
+    n = (size_t)(slash - path);
+    if (n == 2 && path[1] == L':')
+        n++; /* keep "C:\" */
+    if (n >= ARRAYSIZE(dir))
+        return;
+    wmemcpy(dir, path, n);
+    dir[n] = L'\0';
+    if (wcschr(dir, L'~')) {
+        if (!long_dir(dir, full, ARRAYSIZE(full), now_ms))
+            return;
+    } else if (!paths_copy(full, ARRAYSIZE(full), dir)) {
+        return;
+    }
+    if (!relevant(full))
+        return; /* nothing in this folder can be protected: keep the name as opened */
+    n = wcslen(full);
+    if (!paths_format(full + n, ARRAYSIZE(full) - n, L"%ls%ls",
+                      n && full[n - 1] == L'\\' ? L"" : L"\\", leaf))
+        return;
+    if (wcschr(leaf, L'~') && (!spend(now_ms) || !paths_expand_short(full, ARRAYSIZE(full))))
+        return;
+    paths_copy(path, cch, full);
+}
+
+LONG paths_short_skipped(void)
+{
+    return g_short_skipped;
+}
+
 BOOL paths_own_by_admins(const wchar_t *path)
 {
     BYTE sid[SECURITY_MAX_SID_SIZE];

@@ -71,6 +71,10 @@ const rule *rules_match(const wchar_t *path);
    Moving such a folder hides the files from rules_match. dir: normalized DOS path. */
 const rule *rules_match_dir(const wchar_t *dir, int max_below);
 
+/* TRUE if a protected file, or a folder near one, could lie in dir: dir is above or under a
+   rule's folder (any depth, disabled rules too) or above a decoy. dir: normalized DOS path. */
+BOOL rules_dir_relevant(const wchar_t *dir);
+
 /* Rule for a path inside a shadow copy, given without the volume ("\Users\..."). */
 const rule *rules_match_shadow(const wchar_t *rest);
 

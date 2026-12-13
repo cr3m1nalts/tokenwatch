@@ -665,8 +665,25 @@ static void test_proc_access_system(void)
     rules_set_signature_check(NULL);
 }
 
+/* B3: only folders on the way to (or inside) a rule folder or decoy need 8.3 expansion. */
+static void test_dir_relevant(void)
+{
+    setup(FALSE);
+    rules_add_decoy(L"C:\\U\\Opera Stable\\Login Data");
+    CHECK(rules_dir_relevant(L"C:\\"));
+    CHECK(rules_dir_relevant(L"C:\\U"));
+    CHECK(rules_dir_relevant(L"C:\\U\\Edge\\User Data"));
+    CHECK(rules_dir_relevant(L"C:\\U\\Edge\\User Data\\Default\\Network"));
+    CHECK(rules_dir_relevant(L"C:\\U\\Opera Stable"));
+    CHECK(!rules_dir_relevant(L"C:\\Temp"));
+    CHECK(!rules_dir_relevant(L"C:\\U\\Edgex"));
+    CHECK(!rules_dir_relevant(L"C:\\U\\Opera Stable\\sub"));
+    DeleteFileW(g_ini);
+}
+
 int main(void)
 {
+    test_dir_relevant();
     test_valid_sha256();
     test_allow_dll_roundtrip();
     test_allow_dll_rejects();
