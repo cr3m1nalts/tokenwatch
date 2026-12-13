@@ -11,6 +11,10 @@ typedef struct {
     const rule *rule;
     ULONG64 last_seen;
     wchar_t path[MAX_PATH];
+    /* Diagnostics for reads by another process (Spotify FP, 2026-12-13): who opened it. */
+    DWORD opener_pid;
+    ULONG64 opened;
+    wchar_t opener[64]; /* exe file name, cut to fit */
 } tracked_file;
 
 typedef struct {
@@ -97,6 +101,13 @@ static void track(const tw_event *ev, const rule *r)
     f->file_object = ev->file_object;
     f->rule = r;
     f->last_seen = ev->time_ms;
+    f->opener_pid = ev->pid;
+    f->opened = ev->time_ms;
+    {
+        const wchar_t *name = ev->exe ? wcsrchr(ev->exe, L'\\') : NULL;
+        name = name ? name + 1 : (ev->exe ? ev->exe : L"?");
+        wcsncpy_s(f->opener, ARRAYSIZE(f->opener), name, _TRUNCATE);
+    }
     if (!paths_copy(f->path, MAX_PATH, ev->path))
         f->path[0] = L'\0';
 }
@@ -220,7 +231,16 @@ decision detect_event(const tw_event *ev)
         r = g_files[i].rule;
         if (rules_allowed(r, ev->pid, ev->exe))
             return none;
-        return make(ev, r, SEV_YUKSEK, L"okudu", g_files[i].path);
+        {
+            static wchar_t why[DECISION_WHY_CCH]; /* ETW thread only; alert_emit copies it */
+            const tracked_file *f = &g_files[i];
+            decision d = make(ev, r, SEV_YUKSEK, L"okudu", f->path);
+            if (d.sev != SEV_NONE && f->opener_pid != ev->pid &&
+                paths_format(why, ARRAYSIZE(why), L"açan başka süreç: %ls pid %lu, %llu ms önce; okuma bayrakları 0x%lX",
+                             f->opener, f->opener_pid, ev->time_ms - f->opened, ev->io_flags))
+                d.why = why;
+            return d;
+        }
 
     case EV_LINK:
         /* A hard link or a move gives the file (or its folder) a name no rule knows, and

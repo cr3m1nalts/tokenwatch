@@ -127,7 +127,35 @@ static void test_duplicated_handle_read(void)
 {
     setup();
     CHECK(send(EV_CREATE, 10, CHROME, 0xC, COOKIES, 1000) == SEV_NONE);
-    CHECK(send(EV_READ, 20, STEALER, 0xC, NULL, 1001) == SEV_YUKSEK);
+    {
+        /* The alert names who opened the file and how the read came (diagnostics). */
+        tw_event ev;
+        decision d;
+        ZeroMemory(&ev, sizeof(ev));
+        ev.type = EV_READ;
+        ev.pid = 20;
+        ev.exe = STEALER;
+        ev.file_object = 0xC;
+        ev.io_flags = 0x43;
+        ev.time_ms = 1250;
+        d = detect_event(&ev);
+        CHECK(d.sev == SEV_YUKSEK);
+        CHECK(d.why && wcsstr(d.why, L"chrome.exe pid 10, 250 ms") && wcsstr(d.why, L"0x43"));
+    }
+    setup();
+    send(EV_CREATE, 20, STEALER, 0xD, COOKIES, 1000);
+    {
+        tw_event ev;
+        decision d;
+        ZeroMemory(&ev, sizeof(ev));
+        ev.type = EV_READ;
+        ev.pid = 20;
+        ev.exe = STEALER;
+        ev.file_object = 0xD;
+        ev.time_ms = 1001;
+        d = detect_event(&ev);
+        CHECK(d.sev == SEV_YUKSEK && !d.why); /* its own open: nothing to explain */
+    }
 }
 
 static void test_close_forgets(void)

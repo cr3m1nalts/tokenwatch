@@ -214,8 +214,12 @@ static void on_file_event(PEVENT_RECORD rec)
         if (!detect_tracks(ev.file_object))
             return;
         ev.type = id == KF_EVENT_READ ? EV_READ : EV_CLOSE;
-        if (ev.type == EV_READ)
+        if (ev.type == EV_READ) {
+            ULONG64 flags = 0;
             ev.exe = proc_lookup(ev.pid);
+            etw_get_fixed(rec, L"IOFlags", &flags);
+            ev.io_flags = (DWORD)flags;
+        }
         dispatch(&ev);
     } else if (id == KF_EVENT_RENAME_PATH || id == KF_EVENT_SETLINK_PATH) {
         if (!detect_tracks(ev.file_object))
