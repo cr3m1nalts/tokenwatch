@@ -177,6 +177,46 @@ BOOL decoy_write_file(const wchar_t *path, const FILETIME *created, const FILETI
     return ok;
 }
 
+BOOL decoy_backdate_dirs(const wchar_t *dir, const wchar_t *base, const FILETIME *file_created)
+{
+    wchar_t d[MAX_PATH];
+    FILETIME now_ft;
+    ULONGLONG now, child = ((ULONGLONG)file_created->dwHighDateTime << 32) |
+                           file_created->dwLowDateTime;
+    GetSystemTimeAsFileTime(&now_ft);
+    now = ((ULONGLONG)now_ft.dwHighDateTime << 32) | now_ft.dwLowDateTime;
+    if (!paths_copy(d, MAX_PATH, dir))
+        return FALSE;
+    /* Deepest first: a folder's write time is when its child entry appeared, and setting a
+       parent last keeps nothing from bumping it afterwards. */
+    while (wcslen(d) > wcslen(base) && paths_under_dir(d, base)) {
+        ULONGLONG back, a;
+        FILETIME c, w, acc;
+        wchar_t *slash;
+        HANDLE h;
+        BOOL ok;
+        if (!rand_below(7 * FT_DAY, &back) || !rand_below(now - child + 1, &a))
+            return FALSE;
+        c = to_ft(child - back);
+        w = to_ft(child);
+        acc = to_ft(child + a);
+        h = CreateFileW(d, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                        NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+        if (h == INVALID_HANDLE_VALUE)
+            return FALSE;
+        ok = SetFileTime(h, &c, &acc, &w);
+        CloseHandle(h);
+        if (!ok)
+            return FALSE;
+        child -= back;
+        slash = wcsrchr(d, L'\\');
+        if (!slash)
+            return FALSE;
+        *slash = L'\0';
+    }
+    return TRUE;
+}
+
 /* geth names a keystore after its creation time (UTC) and address. */
 static void eth_name(wchar_t *out, size_t cch, const FILETIME *created)
 {
@@ -274,6 +314,8 @@ int decoy_install(void)
             fwprintf(stderr, L"  hata: dosya yazılamadı (%lu): %ls\n", GetLastError(), file);
             continue;
         }
+        /* Every folder from root down is ours: install skips the app when root exists. */
+        decoy_backdate_dirs(dir, base, &ct);
         put_line(f, file);
         fflush(f);
         wprintf(L"  oluşturuldu: %ls\n", file);

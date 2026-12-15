@@ -58,6 +58,52 @@ static void check_file_times(void)
     RemoveDirectoryW(dir);
 }
 
+static void dir_times(const wchar_t *path, WIN32_FILE_ATTRIBUTE_DATA *d)
+{
+    ZeroMemory(d, sizeof(*d));
+    CHECK(GetFileAttributesExW(path, GetFileExInfoStandard, d));
+}
+
+/* Folders install made get past times ordered against the file; the pre-existing base not. */
+static void check_dir_times(void)
+{
+    wchar_t base[MAX_PATH], mid[MAX_PATH], leafdir[MAX_PATH], file[MAX_PATH];
+    WIN32_FILE_ATTRIBUTE_DATA b0, b1, m, l, f;
+    FILETIME c, w, a, now_ft;
+
+    CHECK(GetTempPathW(MAX_PATH, base) > 0);
+    swprintf(base + wcslen(base), MAX_PATH - wcslen(base), L"tw_test_decoydir_%lu", GetCurrentProcessId());
+    swprintf(mid, MAX_PATH, L"%ls\\App", base);
+    swprintf(leafdir, MAX_PATH, L"%ls\\wallets", mid);
+    swprintf(file, MAX_PATH, L"%ls\\wallet.dat", leafdir);
+    CHECK(CreateDirectoryW(base, NULL));
+    CHECK(CreateDirectoryW(mid, NULL) && CreateDirectoryW(leafdir, NULL));
+    CHECK(decoy_random_times(&c, &w, &a) && decoy_write_file(file, &c, &w, &a));
+    dir_times(base, &b0); /* after mid was added to it */
+    CHECK(decoy_backdate_dirs(leafdir, base, &c));
+    dir_times(base, &b1);
+    dir_times(mid, &m);
+    dir_times(leafdir, &l);
+    dir_times(file, &f);
+    GetSystemTimeAsFileTime(&now_ft);
+
+    CHECK(u64(b1.ftCreationTime) == u64(b0.ftCreationTime));
+    CHECK(u64(b1.ftLastWriteTime) == u64(b0.ftLastWriteTime));
+    CHECK(u64(f.ftCreationTime) == u64(c));
+    CHECK(u64(f.ftLastWriteTime) == u64(w)); /* untouched by the folder pass */
+    CHECK(u64(l.ftCreationTime) <= u64(c) && u64(l.ftLastWriteTime) == u64(c));
+    CHECK(u64(m.ftCreationTime) <= u64(l.ftCreationTime));
+    CHECK(u64(m.ftLastWriteTime) == u64(l.ftCreationTime));
+    CHECK(u64(l.ftLastAccessTime) >= u64(l.ftLastWriteTime) && u64(l.ftLastAccessTime) <= u64(now_ft));
+    CHECK(u64(m.ftLastAccessTime) >= u64(m.ftLastWriteTime) && u64(m.ftLastAccessTime) <= u64(now_ft));
+    CHECK(u64(m.ftCreationTime) < u64(now_ft) - 29 * 864000000000ULL);
+
+    DeleteFileW(file);
+    RemoveDirectoryW(leafdir);
+    RemoveDirectoryW(mid);
+    RemoveDirectoryW(base);
+}
+
 /* A keystore name the way decoy_install builds it, from a fresh random creation time. */
 static void check_random_eth_name(void)
 {
@@ -110,6 +156,7 @@ int main(void)
     CHECK(!decoy_is_known_path(L"C:\\Users\\b\\AppData\\Roaming\\Exodus\\exodus.wallet\\seed.seco", AD, LAD));
 
     check_file_times();
+    check_dir_times();
 
     if (g_failed) {
         printf("%d check(s) failed\n", g_failed);

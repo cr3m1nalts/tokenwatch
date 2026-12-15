@@ -26,4 +26,9 @@ BOOL decoy_random_times(FILETIME *created, FILETIME *written, FILETIME *accessed
 BOOL decoy_write_file(const wchar_t *path, const FILETIME *created, const FILETIME *written,
                       const FILETIME *accessed);
 
+/* Gives dir and its parents up to (not including) base random past times consistent with a
+   file created at file_created inside dir: each folder created before its child, written when
+   the child appeared. Only for folders install created itself. */
+BOOL decoy_backdate_dirs(const wchar_t *dir, const wchar_t *base, const FILETIME *file_created);
+
 #endif
