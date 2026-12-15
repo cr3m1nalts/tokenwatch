@@ -50,7 +50,7 @@ TokenWatch, bilgi çalan programları (stealer) fark etmeniz için yapılmış k
 
 ## Kurulum
 
-1. [Releases](https://github.com/OWNER/tokenwatch/releases/latest) sayfasından `tokenwatch.exe` ve `SHA256SUMS.txt` dosyalarını indirin.
+1. [Releases](https://github.com/OWNER/tokenwatch/releases/latest) sayfasından `tokenwatch.exe` ve `SHA256SUMS` dosyalarını indirin.
 2. Dosyanın değişmediğini doğrulayın. İndirdiğiniz klasörde PowerShell açıp şunu çalıştırın:
 
    ```powershell
@@ -63,7 +63,7 @@ TokenWatch, bilgi çalan programları (stealer) fark etmeniz için yapılmış k
    certutil -hashfile tokenwatch.exe SHA256
    ```
 
-   Çıkan değer `SHA256SUMS.txt` içindeki değerle aynı olmalıdır (büyük/küçük harf fark etmez). Aynı değilse dosyayı çalıştırmayın.
+   Çıkan değer `SHA256SUMS` içindeki değerle aynı olmalıdır (büyük/küçük harf fark etmez). Aynı değilse dosyayı çalıştırmayın.
 3. `tokenwatch.exe` dosyasını yalnızca yöneticilerin yazabildiği bir klasöre taşıyın, örneğin `C:\Program Files\TokenWatch\`. Program yönetici yetkisiyle çalışır. İndirilenler gibi herkesin yazabildiği bir klasörde başka bir program onu değiştirebilir.
 4. Çalıştırın. Windows yönetici izni sorar; bu beklenen bir durumdur. TokenWatch, dosya ve süreç erişimini Windows'un çekirdek olaylarından (ETW) okur ve bu olaylar yalnızca yöneticiye açıktır.
 

@@ -50,7 +50,7 @@ TokenWatch is a small Windows tool that helps you notice information stealers.
 
 ## Install
 
-1. Download `tokenwatch.exe` and `SHA256SUMS.txt` from the [Releases](https://github.com/OWNER/tokenwatch/releases/latest) page.
+1. Download `tokenwatch.exe` and `SHA256SUMS` from the [Releases](https://github.com/OWNER/tokenwatch/releases/latest) page.
 2. Check that the file was not changed. Open PowerShell in the download folder and run:
 
    ```powershell
@@ -63,7 +63,7 @@ TokenWatch is a small Windows tool that helps you notice information stealers.
    certutil -hashfile tokenwatch.exe SHA256
    ```
 
-   The value must match the one in `SHA256SUMS.txt` (upper or lower case does not matter). If it does not match, do not run the file.
+   The value must match the one in `SHA256SUMS` (upper or lower case does not matter). If it does not match, do not run the file.
 3. Move `tokenwatch.exe` to a folder only administrators can write to, for example `C:\Program Files\TokenWatch\`. The program runs as administrator. In a folder anyone can write to, such as Downloads, another program could replace it.
 4. Run it. Windows asks for administrator permission; this is expected. TokenWatch reads file and process access from Windows kernel events (ETW), and only administrators can read them.
 
