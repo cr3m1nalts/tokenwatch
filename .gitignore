@@ -5,3 +5,5 @@ out/
 build-*/
 .claude/
 graphify-out/
+# Local secrets written by `elevenlabs onboard`
+/.env
