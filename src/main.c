@@ -688,8 +688,10 @@ static int run(void)
 }
 
 /* A window app has no console: unless the caller captures stderr (test scripts do), both
-   streams go to the log the About page shows. Its folder is made private first. */
-static void open_log(void)
+   streams go to the log the About page shows. Its folder is made private first. rotate: this
+   start would monitor; the log is rotated only if no TokenWatch runs, else that one would
+   keep writing into the renamed .old file. */
+static void open_log(BOOL rotate)
 {
     wchar_t dir[MAX_PATH], path[MAX_PATH], old[MAX_PATH];
     WIN32_FILE_ATTRIBUTE_DATA fa;
@@ -702,7 +704,13 @@ static void open_log(void)
         !paths_format(path, MAX_PATH, L"%ls\\%ls", dir, TW_LOG_NAME) ||
         !paths_format(old, MAX_PATH, L"%ls.old", path))
         return;
-    if (GetFileAttributesExW(path, GetFileExInfoStandard, &fa) &&
+    if (rotate) {
+        HANDLE running = OpenEventW(SYNCHRONIZE | READ_CONTROL, FALSE, STOP_EVENT_NAME);
+        rotate = !running || !admin_owned(running);
+        if (running)
+            CloseHandle(running);
+    }
+    if (rotate && GetFileAttributesExW(path, GetFileExInfoStandard, &fa) &&
         (fa.nFileSizeHigh || fa.nFileSizeLow > TW_LOG_MAX))
         MoveFileExW(path, old, MOVEFILE_REPLACE_EXISTING);
     /* Shared for reading (the About page shows it while we append). A window app starts
@@ -742,7 +750,7 @@ int wmain(int argc, wchar_t **argv)
         _setmode(_fileno(stdout), _O_U16TEXT);
         _setmode(_fileno(stderr), _O_U16TEXT);
     } else {
-        open_log();
+        open_log(argc == 1 || (argc == 2 && wcscmp(argv[1], L"--no-audit") == 0));
     }
 
     if (argc == 2 && wcscmp(argv[1], L"--version") == 0) {
