@@ -830,7 +830,8 @@ static int allowed_locked(const rule *r, DWORD pid, const wchar_t *exe)
 }
 
 /* Next RDN of a DN at s: leading spaces skipped, ends at a ',' outside double quotes. */
-static const wchar_t *rdn_next(const wchar_t *s, size_t *len)
+/* *next: the comma after the RDN, or the end. Spaces around the RDN are not part of it. */
+static const wchar_t *rdn_next(const wchar_t *s, size_t *len, const wchar_t **next)
 {
     const wchar_t *e;
     BOOL quoted = FALSE;
@@ -839,6 +840,9 @@ static const wchar_t *rdn_next(const wchar_t *s, size_t *len)
     for (e = s; *e && (quoted || *e != L','); e++)
         if (*e == L'"')
             quoted = !quoted;
+    *next = e;
+    while (e > s && e[-1] == L' ')
+        e--;
     *len = (size_t)(e - s);
     return s;
 }
@@ -848,10 +852,9 @@ static BOOL dn_has_rdn(const wchar_t *dn, const wchar_t *rdn, size_t len)
     const wchar_t *s;
     size_t n;
     while (*dn) {
-        s = rdn_next(dn, &n);
+        s = rdn_next(dn, &n, &dn);
         if (n == len && wcsncmp(s, rdn, len) == 0)
             return TRUE;
-        dn = s + n;
         if (*dn)
             dn++;
     }
@@ -865,13 +868,12 @@ static BOOL pin_matches(const wchar_t *pin, const wchar_t *dn)
     size_t n;
     int found = 0;
     while (*pin) {
-        s = rdn_next(pin, &n);
+        s = rdn_next(pin, &n, &pin);
         if (n) {
             if (!dn_has_rdn(dn, s, n))
                 return FALSE;
             found++;
         }
-        pin = s + n;
         if (*pin)
             pin++;
     }

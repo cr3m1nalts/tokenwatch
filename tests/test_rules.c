@@ -700,6 +700,25 @@ static void test_signer_pin_empty(void)
     DeleteFileW(g_ini);
 }
 
+/* Spaces around a pin's parts are not part of them. */
+static void test_signer_pin_spaces(void)
+{
+    setup(TRUE);
+    write_ini(L"[allow discord]\npin=CN=Discord Inc. , O=Discord Inc.\n\n"
+              L"[allow edge]\npin=CN=Discord Inc.,O=Discord Inc.\n");
+    rules_load_ini(g_ini);
+    rules_set_signature_check(sig_stub);
+    g_sig_result = TRUE;
+    g_sig_dn = DISCORD_DN;
+    CHECK(rules_allowed(find(L"discord"), 10, DISCORD_EXE));
+    CHECK(rules_allowed(find(L"edge"), 10, L"C:\\PF\\Edge\\msedge.exe"));
+    g_sig_dn = L"O=Discord Inc., CN=Discord Inc. Ltd";
+    CHECK(!rules_allowed(find(L"discord"), 10, DISCORD_EXE));
+    rules_set_signature_check(NULL);
+    g_sig_dn = NULL;
+    DeleteFileW(g_ini);
+}
+
 static const wchar_t NV_EXE[] = L"C:\\PF\\NVIDIA Corporation\\NvContainer\\nvcontainer.exe";
 static const wchar_t NV_DN[] = L"C=US, S=California, L=Santa Clara, O=NVIDIA Corporation, "
                                L"OU=2008B9F, CN=NVIDIA Corporation";
@@ -837,6 +856,7 @@ int main(void)
     test_allow_signer();
     test_signer_pin();
     test_signer_pin_empty();
+    test_signer_pin_spaces();
     test_pinned_exe();
     test_proc_access_system();
     if (g_failed) {
