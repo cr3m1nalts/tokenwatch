@@ -80,7 +80,7 @@ int proc_sig_cache_size(void)
     return n;
 }
 
-#define MAX_PROCS 4096
+#define MAX_PROCS PROC_TABLE_MAX
 
 typedef struct {
     DWORD pid;
@@ -102,6 +102,7 @@ typedef struct {
 static proc_entry g_procs[MAX_PROCS];
 static int g_count;
 static ULONGLONG g_seq;
+static volatile LONG g_procs_lost; /* starts not recorded: the table was full */
 
 /* Drops entries whose grace period after the stop event is over. */
 static void purge_stopped(void)
@@ -131,6 +132,22 @@ static proc_entry *find(DWORD pid)
     return NULL;
 }
 
+/* FALSE only when no process has pid (a protected or inaccessible one still exists). */
+static BOOL pid_exists(DWORD pid)
+{
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (h) {
+        CloseHandle(h);
+        return TRUE;
+    }
+    return GetLastError() != ERROR_INVALID_PARAMETER;
+}
+
+LONG proc_table_lost(void)
+{
+    return g_procs_lost;
+}
+
 void proc_add(DWORD pid, const wchar_t *exe, DWORD creator)
 {
     proc_entry *e, *c = creator ? find(creator) : NULL;
@@ -148,8 +165,20 @@ void proc_add(DWORD pid, const wchar_t *exe, DWORD creator)
         return; /* never store a truncated path: it could match an allow prefix */
     e = find(pid);
     if (!e) {
+        /* Lost stop events leave entries behind: drop every pid that no longer exists, in
+           one pass, so a table full of live ones is the only case left to count. */
         if (g_count >= MAX_PROCS)
+            purge_stopped();
+        if (g_count >= MAX_PROCS)
+            for (i = 0; i < g_count;)
+                if (!pid_exists(g_procs[i].pid))
+                    g_procs[i] = g_procs[--g_count];
+                else
+                    i++;
+        if (g_count >= MAX_PROCS) {
+            InterlockedIncrement(&g_procs_lost);
             return;
+        }
         e = &g_procs[g_count++];
         e->pid = pid;
     }
@@ -245,9 +274,10 @@ LONG proc_hash_skipped(void)
 #define IMAGE_NO_ROOM 3   /* signer table full: unsigned, do not remember */
 
 /* Signer subjects seen, interned so rules.c may keep the pointers: never freed. */
-#define MAX_DNS 128
+#define MAX_DNS PROC_DN_TABLE_MAX
 static wchar_t g_dns[MAX_DNS][DLLGUARD_SIGNER_CCH];
 static int g_dn_count;
+static volatile LONG g_dns_lost; /* signed processes counted unsigned: the table was full */
 
 static int dn_intern(const wchar_t *dn)
 {
@@ -255,9 +285,18 @@ static int dn_intern(const wchar_t *dn)
     for (i = 0; i < g_dn_count; i++)
         if (wcscmp(g_dns[i], dn) == 0)
             return i;
-    if (g_dn_count >= MAX_DNS || !paths_copy(g_dns[g_dn_count], DLLGUARD_SIGNER_CCH, dn))
+    if (g_dn_count >= MAX_DNS) {
+        InterlockedIncrement(&g_dns_lost);
+        return -1;
+    }
+    if (!paths_copy(g_dns[g_dn_count], DLLGUARD_SIGNER_CCH, dn))
         return -1;
     return g_dn_count++;
+}
+
+LONG proc_signer_table_lost(void)
+{
+    return g_dns_lost;
 }
 
 /* The file at exe, held so it cannot change, must be the one the process started from:

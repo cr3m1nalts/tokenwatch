@@ -202,6 +202,23 @@ static void test_long_cmdline(void)
     CloseHandle(pi.hProcess);
 }
 
+/* R4: lost stop events must not fill the table for good. Fake pids (no such process) fill
+   it; the next start drops them instead of being refused. */
+static void test_table_full_evicts_dead(void)
+{
+    const DWORD fake = 0x40000000; /* far above any real pid */
+    DWORD i;
+    const wchar_t *exe;
+    for (i = 0; i < PROC_TABLE_MAX; i++)
+        proc_add(fake + i * 4, L"C:\\gone\\old.exe", 0);
+    proc_add(GetCurrentProcessId(), L"C:\\tw\\me.exe", 0);
+    exe = proc_lookup(GetCurrentProcessId());
+    CHECK(exe && wcscmp(exe, L"C:\\tw\\me.exe") == 0);
+    CHECK(proc_lookup(fake) == NULL); /* dropped: no process has it */
+    CHECK(proc_table_lost() == 0);
+    proc_remove(GetCurrentProcessId());
+}
+
 /* B3: uncached hashing draws on a refilling bucket; a refused take costs nothing. */
 static void test_hash_budget(void)
 {
@@ -238,6 +255,7 @@ int main(void)
     }
     test_catalog_signed(win);
     test_long_cmdline();
+    test_table_full_evicts_dead();
     test_hash_budget(); /* after the real checks: it leaves the bucket empty */
 
     for (i = 0; i < THREADS; i++)

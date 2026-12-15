@@ -353,6 +353,21 @@ static void check_lost(void)
                      hash_skip - last_hash))
         emit_loss(why);
     last_hash = hash_skip;
+    {
+        static LONG last_procs, last_dns;
+        LONG procs = proc_table_lost(), dns = proc_signer_table_lost();
+        if (procs > last_procs &&
+            paths_format(why, ARRAYSIZE(why),
+                         L"süreç tablosu doldu: %ld süreç kaydedilmedi; bunlar bilinmeyen sayıldı, DLL denetimleri atlandı",
+                         procs - last_procs))
+            emit_loss(why);
+        last_procs = procs;
+        if (dns > last_dns &&
+            paths_format(why, ARRAYSIZE(why),
+                         L"imzacı tablosu doldu: %ld imzalı süreç imzasız sayıldı", dns - last_dns))
+            emit_loss(why);
+        last_dns = dns;
+    }
     if (!etw_lost(&events, &buffers))
         return;
     if ((events > last_events || buffers > last_buffers) &&

@@ -10,6 +10,11 @@
    the pid that started it (ETW header pid, not the spoofable ParentProcessID), 0 if unknown. */
 void proc_add(DWORD pid, const wchar_t *exe, DWORD creator);
 
+#define PROC_TABLE_MAX 4096
+/* Any thread. Starts not recorded because the table stayed full after dropping stopped and
+   vanished pids: those processes count as unknown (not allowed, no DLL check). */
+LONG proc_table_lost(void);
+
 /* TRUE if ancestor started pid, or started its starter..., up to PROC_MAX_ANCESTORS
    levels, and is still the same process (not a reused pid). */
 #define PROC_MAX_ANCESTORS 4
@@ -53,6 +58,12 @@ BOOL proc_process_signed(DWORD pid, const wchar_t *exe, BOOL any_folder, const w
 BOOL proc_hash_budget_take(ULONG64 bytes, ULONG64 now_ms);
 /* Any thread. Signature checks refused for lack of budget so far. */
 LONG proc_hash_skipped(void);
+
+/* Distinct signer subjects kept (never freed: callers keep the pointers). Past that a
+   signed process in a user-writable folder counts as unsigned; any thread may read the
+   count of such verdicts. */
+#define PROC_DN_TABLE_MAX 512
+LONG proc_signer_table_lost(void);
 
 /* Test hook: entries in the signature cache (at most PROC_SIG_CACHE_MAX). */
 #define PROC_SIG_CACHE_MAX 256
