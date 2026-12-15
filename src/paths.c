@@ -122,7 +122,11 @@ BOOL paths_untrusted_rights(const wchar_t *path, DWORD *granted)
         *granted = ~0u;
     else
         for (i = 0; i < dacl->AceCount; i++) {
-            if (!GetAce(dacl, i, (void **)&ace) || (ace->AceFlags & INHERIT_ONLY_ACE))
+            if (!GetAce(dacl, i, (void **)&ace)) {
+                *granted = ~0u; /* unreadable ACE: assume the worst */
+                break;
+            }
+            if (ace->AceFlags & INHERIT_ONLY_ACE)
                 continue;
             /* Callback ACEs share the layout and can grant just the same. */
             if ((ace->AceType == ACCESS_ALLOWED_ACE_TYPE ||
