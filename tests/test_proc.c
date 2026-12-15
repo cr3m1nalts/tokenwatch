@@ -19,7 +19,7 @@ static int g_failed;
 #define ROUNDS 3
 #define SIGNED_MAX 4
 
-/* Embedded-signed system files (catalog-only files like notepad.exe do not count). */
+/* Embedded-signed system files. */
 static const wchar_t *const SIGNED_REL[SIGNED_MAX] = { L"\\System32\\ntdll.dll",
                                                        L"\\System32\\drivers\\ntfs.sys",
                                                        L"\\explorer.exe",
@@ -143,6 +143,24 @@ static void test_process_signed(const wchar_t *signed_src)
     RemoveDirectoryW(root);
 }
 
+/* Catalog-only exes count as signed; fake_reader.exe (built next to this test) does not. */
+static void test_catalog_signed(const wchar_t *win)
+{
+    wchar_t p[MAX_PATH], *slash;
+    swprintf_s(p, MAX_PATH, L"%ls\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", win);
+    CHECK(proc_signature_ok(p));
+    swprintf_s(p, MAX_PATH, L"%ls\\System32\\where.exe", win);
+    CHECK(proc_signature_ok(p));
+    GetModuleFileNameW(NULL, p, MAX_PATH);
+    slash = wcsrchr(p, L'\\');
+    CHECK(slash != NULL);
+    if (!slash)
+        return;
+    *slash = 0;
+    wcscat_s(p, MAX_PATH, L"\\fake_reader.exe");
+    CHECK(!proc_signature_ok(p));
+}
+
 /* B3: uncached hashing draws on a refilling bucket; a refused take costs nothing. */
 static void test_hash_budget(void)
 {
@@ -177,6 +195,7 @@ int main(void)
         swprintf_s(explorer, MAX_PATH, L"%ls\\explorer.exe", win);
         test_process_signed(explorer);
     }
+    test_catalog_signed(win);
     test_hash_budget(); /* after the real checks: it leaves the bucket empty */
 
     for (i = 0; i < THREADS; i++)

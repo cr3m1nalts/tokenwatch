@@ -1,10 +1,6 @@
 #include "proc.h"
 
-#include "trustroot.h" /* brings wincrypt.h, which softpub.h needs */
-
-#include <softpub.h>
 #include <wchar.h>
-#include <wintrust.h>
 
 #include "dllcheck.h"
 #include "paths.h"
@@ -21,35 +17,14 @@ static SRWLOCK g_sig_lock = SRWLOCK_INIT;
 static sig_entry g_sigs[MAX_SIGS];
 static int g_sig_count, g_sig_next;
 
+/* dllcheck's check: the embedded signature, then the system catalogs (powershell.exe and
+   most System32 exes are catalog-only). */
 static BOOL verify(const wchar_t *exe)
 {
-    GUID action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
-    WINTRUST_FILE_INFO fi;
-    WINTRUST_DATA wd;
-    CRYPT_PROVIDER_DATA *pd;
-    CRYPT_PROVIDER_SGNR *sg;
-    BOOL ok;
-
-    ZeroMemory(&fi, sizeof(fi));
-    fi.cbStruct = sizeof(fi);
-    fi.pcwszFilePath = exe;
-
-    ZeroMemory(&wd, sizeof(wd));
-    wd.cbStruct = sizeof(wd);
-    wd.dwUIChoice = WTD_UI_NONE;
-    wd.fdwRevocationChecks = WTD_REVOKE_WHOLECHAIN;
-    wd.dwUnionChoice = WTD_CHOICE_FILE;
-    wd.pFile = &fi;
-    wd.dwStateAction = WTD_STATEACTION_VERIFY;
-    wd.dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_REVOCATION_CHECK_CHAIN;
-
-    ok = dllcheck_trust_passes(WinVerifyTrust((HWND)INVALID_HANDLE_VALUE, &action, &wd));
-    pd = ok ? WTHelperProvDataFromStateData(wd.hWVTStateData) : NULL;
-    sg = pd ? WTHelperGetProvSignerFromChain(pd, 0, FALSE, 0) : NULL;
-    ok = sg && trustroot_machine(sg->pChainContext);
-    wd.dwStateAction = WTD_STATEACTION_CLOSE;
-    WinVerifyTrust((HWND)INVALID_HANDLE_VALUE, &action, &wd);
-    return ok;
+    wchar_t signer[DLLGUARD_SIGNER_CCH];
+    BOOL is_signed = FALSE, microsoft;
+    return dllcheck_signer(exe, NULL, &is_signed, &microsoft, signer, ARRAYSIZE(signer)) &&
+           is_signed;
 }
 
 /* Index of exe in the cache, or -1. Caller holds g_sig_lock (shared is enough). */
@@ -77,7 +52,7 @@ BOOL proc_signature_ok(const wchar_t *exe)
     if (i >= 0)
         return ok;
 
-    /* WinVerifyTrust hashes the whole file: never hold the lock across it. An entry is
+    /* Verifying hashes the whole file: never hold the lock across it. An entry is
        only ever published complete (exe and ok together). */
     ok = verify(exe);
     AcquireSRWLockExclusive(&g_sig_lock);
