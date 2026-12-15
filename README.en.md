@@ -134,7 +134,7 @@ Everything is in the `%ProgramData%\TokenWatch\` folder. Only administrators and
 Permissions you give in the window and settings you switch are written to `%ProgramData%\TokenWatch\rules.ini`. You can also edit the file by hand:
 
 - Open Notepad as administrator. Changes take effect when TokenWatch restarts.
-- Paths may use environment variables such as `%LOCALAPPDATA%`. List values are separated by `;`.
+- Paths may use only these variables: `%LOCALAPPDATA%`, `%APPDATA%`, `%USERPROFILE%`, `%ProgramData%`, `%ProgramFiles%`, `%ProgramW6432%`, `%ProgramFiles(x86)%`, `%CommonProgramFiles%`, `%CommonProgramFiles(x86)%`, `%SystemRoot%`, `%windir%`. Their values come from Windows known folders, not from the environment (a non-admin can change environment variables); a path with any other variable is not loaded. List values are separated by `;`.
 - If a path has non-ASCII letters, save the file as "UTF-16 LE". The file TokenWatch creates itself is already in this format.
 - **Security:** a `rules.ini` or `decoys.txt` that a non-administrator can write to is not loaded. The file is moved aside as `rules.ini.guvenilmez` (or `decoys.txt.guvenilmez`) and a warning goes to the diagnostics log.
 

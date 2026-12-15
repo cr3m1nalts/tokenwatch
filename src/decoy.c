@@ -35,14 +35,12 @@ static const decoy_spec DECOYS[] = {
 
 static BOOL manifest_path(wchar_t *out)
 {
-    DWORD n = ExpandEnvironmentStringsW(L"%ProgramData%\\TokenWatch\\decoys.txt", out, MAX_PATH);
-    return n > 0 && n <= MAX_PATH;
+    return paths_expand_vars(L"%ProgramData%\\TokenWatch\\decoys.txt", out, MAX_PATH);
 }
 
 static BOOL env_dir(const wchar_t *var, wchar_t *out)
 {
-    DWORD n = ExpandEnvironmentStringsW(var, out, MAX_PATH);
-    if (n == 0 || n > MAX_PATH || wcschr(out, L'%'))
+    if (!paths_expand_vars(var, out, MAX_PATH))
         return FALSE;
     paths_normalize(out);
     return TRUE;
@@ -264,7 +262,7 @@ int decoy_install(void)
     int created = 0;
 
     if (!base_dirs(appdata, local) || !manifest_path(manifest) ||
-        !ExpandEnvironmentStringsW(L"%ProgramData%\\TokenWatch", twdir, MAX_PATH)) {
+        !paths_expand_vars(L"%ProgramData%\\TokenWatch", twdir, MAX_PATH)) {
         fwprintf(stderr, L"hata: ortam değişkenleri okunamadı\n");
         return 1;
     }

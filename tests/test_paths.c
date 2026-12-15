@@ -1,6 +1,9 @@
 #include <stdio.h>
 #include <wchar.h>
 
+#include <windows.h>
+#include <shlobj.h>
+
 #include "../src/paths.h"
 #include "../src/rules.h"
 
@@ -329,8 +332,45 @@ out:
     RemoveDirectoryW(sub);
 }
 
+/* S1: %VAR% comes from known folders, never from the (user-writable) environment. */
+static void test_expand_vars(void)
+{
+    wchar_t out[MAX_PATH], want[MAX_PATH], win[MAX_PATH], old_pf[MAX_PATH], old_sr[MAX_PATH];
+    PWSTR pf = NULL;
+
+    CHECK(GetEnvironmentVariableW(L"ProgramFiles", old_pf, MAX_PATH) - 1 < MAX_PATH - 1);
+    CHECK(GetEnvironmentVariableW(L"SystemRoot", old_sr, MAX_PATH) - 1 < MAX_PATH - 1);
+
+    CHECK(SUCCEEDED(SHGetKnownFolderPath(&FOLDERID_ProgramFiles, 0, NULL, &pf)));
+    CHECK(pf && paths_format(want, MAX_PATH, L"%ls\\Norton", pf));
+    CoTaskMemFree(pf);
+    CHECK(SetEnvironmentVariableW(L"ProgramFiles", L"C:\\Users\\evil\\pf"));
+    CHECK(SetEnvironmentVariableW(L"SystemRoot", L"C:\\Users\\evil\\w"));
+    CHECK(paths_expand_vars(L"%ProgramFiles%\\Norton", out, MAX_PATH) && wcscmp(out, want) == 0);
+    CHECK(paths_expand_vars(L"%programfiles%\\Norton", out, MAX_PATH) && wcscmp(out, want) == 0);
+    CHECK(GetSystemWindowsDirectoryW(win, MAX_PATH) > 0);
+    CHECK(paths_expand_vars(L"%SystemRoot%", out, MAX_PATH) && wcscmp(out, win) == 0);
+    CHECK(paths_expand_vars(L"%windir%", out, MAX_PATH) && wcscmp(out, win) == 0);
+    CHECK(paths_expand_vars(L"%LOCALAPPDATA%\\x", out, MAX_PATH) && out[1] == L':');
+    CHECK(paths_expand_vars(L"C:\\plain", out, MAX_PATH) && wcscmp(out, L"C:\\plain") == 0);
+    CHECK(paths_expand_vars(L"", out, MAX_PATH) && out[0] == 0);
+    /* Unknown, unclosed or empty names fail closed. */
+    CHECK(!paths_expand_vars(L"%TEMP%\\x", out, MAX_PATH));
+    CHECK(!paths_expand_vars(L"%ProgramFiles\\x", out, MAX_PATH));
+    CHECK(!paths_expand_vars(L"%%\\x", out, MAX_PATH));
+    CHECK(!paths_expand_vars(L"C:\\a%", out, MAX_PATH));
+    /* Too small: FALSE, never truncated. */
+    CHECK(!paths_expand_vars(L"%SystemRoot%", out, 4));
+    CHECK(!paths_expand_vars(L"abcd", out, 4));
+    CHECK(paths_expand_vars(L"abc", out, 4) && wcscmp(out, L"abc") == 0);
+    CHECK(!paths_expand_vars(L"a", out, 0));
+    SetEnvironmentVariableW(L"ProgramFiles", old_pf); /* later tests expand %SystemRoot% */
+    SetEnvironmentVariableW(L"SystemRoot", old_sr);
+}
+
 int main(void)
 {
+    test_expand_vars();
     test_alias_names();
     test_expand_short_fast();
     test_untrusted_rights();

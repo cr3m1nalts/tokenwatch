@@ -2,6 +2,7 @@
 
 #include <aclapi.h>
 #include <sddl.h>
+#include <shlobj.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <wchar.h>
@@ -16,6 +17,69 @@ BOOL paths_format(wchar_t *out, size_t cch, const wchar_t *fmt, ...)
     n = _vsnwprintf_s(out, cch, _TRUNCATE, fmt, ap);
     va_end(ap);
     return n >= 0;
+}
+
+/* One %name% (n chars) from a fixed table. The elevated process inherits the user's
+   environment (HKCU\Environment is user-writable), so no folder comes from it. */
+static BOOL known_var(const wchar_t *name, size_t n, wchar_t *out, size_t cch)
+{
+    static const struct {
+        const wchar_t *name;
+        const KNOWNFOLDERID *id; /* NULL: the Windows folder */
+    } VARS[] = {
+        { L"ProgramData", &FOLDERID_ProgramData },
+        { L"ProgramFiles", &FOLDERID_ProgramFiles },
+        { L"ProgramW6432", &FOLDERID_ProgramFiles },
+        { L"ProgramFiles(x86)", &FOLDERID_ProgramFilesX86 },
+        { L"CommonProgramFiles", &FOLDERID_ProgramFilesCommon },
+        { L"CommonProgramFiles(x86)", &FOLDERID_ProgramFilesCommonX86 },
+        { L"APPDATA", &FOLDERID_RoamingAppData },
+        { L"LOCALAPPDATA", &FOLDERID_LocalAppData },
+        { L"USERPROFILE", &FOLDERID_Profile },
+        { L"SystemRoot", NULL },
+        { L"windir", NULL },
+    };
+    size_t i;
+    for (i = 0; i < ARRAYSIZE(VARS); i++) {
+        PWSTR p = NULL;
+        BOOL ok;
+        UINT len;
+        if (wcslen(VARS[i].name) != n || _wcsnicmp(VARS[i].name, name, n) != 0)
+            continue;
+        if (!VARS[i].id) {
+            len = GetSystemWindowsDirectoryW(out, (UINT)min(cch, MAXDWORD));
+            return len != 0 && len < cch;
+        }
+        if (FAILED(SHGetKnownFolderPath(VARS[i].id, KF_FLAG_DONT_VERIFY, NULL, &p)))
+            return FALSE;
+        ok = paths_copy(out, cch, p);
+        CoTaskMemFree(p);
+        return ok;
+    }
+    return FALSE; /* unknown variable: fail closed */
+}
+
+BOOL paths_expand_vars(const wchar_t *tmpl, wchar_t *out, size_t cch)
+{
+    size_t len = 0;
+    if (cch == 0)
+        return FALSE;
+    while (*tmpl) {
+        const wchar_t *end;
+        if (*tmpl != L'%') {
+            if (len + 1 >= cch)
+                return FALSE;
+            out[len++] = *tmpl++;
+            continue;
+        }
+        end = wcschr(tmpl + 1, L'%');
+        if (!end || !known_var(tmpl + 1, (size_t)(end - tmpl - 1), out + len, cch - len))
+            return FALSE;
+        len += wcslen(out + len);
+        tmpl = end + 1;
+    }
+    out[len] = L'\0';
+    return TRUE;
 }
 
 /* Protected (no inheritance from %ProgramData%): SYSTEM and Administrators only. Users get

@@ -218,9 +218,38 @@ static void test_raw_disk_toggle(void)
     DeleteFileW(g_ini);
 }
 
+static const wchar_t *t7_exe(void)
+{
+    static wchar_t exe[MAX_PATH];
+    if (!exe[0] && !paths_expand_vars(L"%windir%\\x.exe", exe, MAX_PATH))
+        exe[0] = L'\0';
+    return exe;
+}
+
 static void test_unallow_expands_env(void)
 {
     rules_user_allow ua[8];
+    FILE *f;
+
+    setup(FALSE);
+    t7_exe(); /* %windir%: only known-folder variables expand (S1) */
+    CHECK(_wfopen_s(&f, g_ini, L"w") == 0 && f);
+    if (!f)
+        return;
+    fwprintf(f, L"[allow edge]\nallow=%%windir%%\\x.exe\n");
+    fclose(f);
+    reload(FALSE);
+    CHECK(rules_allowed(find(L"edge"), 100, t7_exe()));
+    CHECK(rules_unallow(L"edge", t7_exe()) == ERROR_SUCCESS);
+    CHECK(!rules_allowed(find(L"edge"), 100, t7_exe()));
+    CHECK(rules_user_allows(ua, 8) == 0);
+    DeleteFileW(g_ini);
+}
+
+/* S1: a variable outside the known-folder table (here from the environment) is refused. */
+static void test_unknown_var_refused(void)
+{
+    wchar_t tmp[MAX_PATH];
     FILE *f;
 
     setup(FALSE);
@@ -228,13 +257,12 @@ static void test_unallow_expands_env(void)
     CHECK(_wfopen_s(&f, g_ini, L"w") == 0 && f);
     if (!f)
         return;
-    fwprintf(f, L"[allow edge]\nallow=%%TW_T7_DIR%%\\x.exe\n");
+    fwprintf(f, L"[allow edge]\nallow=%%TW_T7_DIR%%\\x.exe;%%TEMP%%\\y.exe\n");
     fclose(f);
     reload(FALSE);
-    CHECK(rules_allowed(find(L"edge"), 100, L"C:\\Tools\\x.exe"));
-    CHECK(rules_unallow(L"edge", L"C:\\Tools\\x.exe") == ERROR_SUCCESS);
     CHECK(!rules_allowed(find(L"edge"), 100, L"C:\\Tools\\x.exe"));
-    CHECK(rules_user_allows(ua, 8) == 0);
+    CHECK(GetTempPathW(MAX_PATH, tmp) && wcscat_s(tmp, MAX_PATH, L"y.exe") == 0);
+    CHECK(!rules_allowed(find(L"edge"), 100, tmp));
     DeleteFileW(g_ini);
 }
 
@@ -244,16 +272,16 @@ static void test_unallow_raw_env_form(void)
     FILE *f;
 
     setup(FALSE);
-    _wputenv_s(L"TW_T7_DIR", L"C:\\Tools");
+    t7_exe(); /* %windir%: only known-folder variables expand (S1) */
     CHECK(_wfopen_s(&f, g_ini, L"w") == 0 && f);
     if (!f)
         return;
-    fwprintf(f, L"[allow edge]\nallow=%%TW_T7_DIR%%\\x.exe\n");
+    fwprintf(f, L"[allow edge]\nallow=%%windir%%\\x.exe\n");
     fclose(f);
     reload(FALSE);
     CHECK(rules_user_allows(ua, 8) == 1 && wcschr(ua[0].path, L'%'));
     CHECK(rules_unallow(L"edge", ua[0].path) == ERROR_SUCCESS);
-    CHECK(!rules_allowed(find(L"edge"), 100, L"C:\\Tools\\x.exe"));
+    CHECK(!rules_allowed(find(L"edge"), 100, t7_exe()));
     CHECK(rules_user_allows(ua, 8) == 0);
     DeleteFileW(g_ini);
 }
@@ -398,8 +426,8 @@ static void test_utf16_file_edits_reach_disk(void)
     wchar_t raw[1024];
 
     setup(FALSE);
-    _wputenv_s(L"TW_T7_DIR", L"C:\\Tools");
-    write_ini_utf16(L"[allow edge]\r\nallow=%TW_T7_DIR%\\x.exe\r\n");
+    t7_exe(); /* %windir%: only known-folder variables expand (S1) */
+    write_ini_utf16(L"[allow edge]\r\nallow=%windir%\\x.exe\r\n");
     reload(FALSE);
     CHECK(rules_user_allows(ua, 8) == 1);
     CHECK(rules_unallow(L"edge", ua[0].path) == ERROR_SUCCESS);
@@ -856,6 +884,7 @@ int main(void)
     test_disable_rule();
     test_raw_disk_toggle();
     test_unallow_expands_env();
+    test_unknown_var_refused();
     test_unallow_raw_env_form();
     test_allow_builtin_dir_then_unallow();
     test_unallow_keeps_builtin_dir();

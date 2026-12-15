@@ -184,8 +184,7 @@ static SRWLOCK g_lock = SRWLOCK_INIT;
 
 static BOOL expand(const wchar_t *tmpl, wchar_t *out)
 {
-    DWORD n = ExpandEnvironmentStringsW(tmpl, out, MAX_PATH);
-    if (n == 0 || n > MAX_PATH || wcschr(out, L'%'))
+    if (!paths_expand_vars(tmpl, out, MAX_PATH))
         return FALSE;
     paths_normalize(out);
     return TRUE;

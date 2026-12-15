@@ -31,7 +31,7 @@ add_library(twcore STATIC
   src/status.c
   src/dllguard.c
 )
-target_link_libraries(twcore PUBLIC advapi32 shell32 user32)
+target_link_libraries(twcore PUBLIC advapi32 shell32 user32 ole32)
 
 add_executable(tokenwatch
   src/main.c

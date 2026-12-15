@@ -132,7 +132,7 @@ Her şey `%ProgramData%\TokenWatch\` klasöründedir. Bu klasörü yalnızca yö
 Pencereden verdiğiniz izinler ve açıp kapattığınız ayarlar `%ProgramData%\TokenWatch\rules.ini` dosyasına yazılır. Dosyayı elle de düzenleyebilirsiniz:
 
 - Not Defteri'ni yönetici olarak açın. Değişiklikler TokenWatch yeniden başlayınca geçerli olur.
-- Yollarda `%LOCALAPPDATA%` gibi ortam değişkenleri kullanılabilir. Liste değerleri `;` ile ayrılır.
+- Yollarda yalnızca şu değişkenler kullanılabilir: `%LOCALAPPDATA%`, `%APPDATA%`, `%USERPROFILE%`, `%ProgramData%`, `%ProgramFiles%`, `%ProgramW6432%`, `%ProgramFiles(x86)%`, `%CommonProgramFiles%`, `%CommonProgramFiles(x86)%`, `%SystemRoot%`, `%windir%`. Değerleri ortamdan değil Windows'un bilinen klasörlerinden okunur (ortam değişkenlerini yönetici olmayan biri de değiştirebilir); başka bir değişken içeren yol yüklenmez. Liste değerleri `;` ile ayrılır.
 - Yollarda Türkçe harf varsa dosyayı "UTF-16 LE" olarak kaydedin. TokenWatch'ın kendi oluşturduğu dosya zaten bu biçimdedir.
 - **Güvenlik:** yönetici olmayan bir kullanıcının yazabildiği `rules.ini` ya da `decoys.txt` yüklenmez. Dosya `rules.ini.guvenilmez` (veya `decoys.txt.guvenilmez`) adıyla kenara alınır ve tanılama kaydına uyarı yazılır.
 

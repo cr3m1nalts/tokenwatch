@@ -302,7 +302,7 @@ static void print_rules(void)
     wchar_t profile[MAX_PATH];
     int i;
 
-    if (GetEnvironmentVariableW(L"USERPROFILE", profile, MAX_PATH))
+    if (paths_expand_vars(L"%USERPROFILE%", profile, MAX_PATH))
         wprintf(L"izlenen profil: %ls\n", profile);
     for (i = 0; i < rules_count(); i++)
         wprintf(L"  kural %-9ls %ls\n", rules_get(i)->name, rules_get(i)->prefix);
@@ -545,7 +545,7 @@ static int run(void)
                  GetLastError());
     paths_init();
     /* Before rules_init: config_trusted relies on the folder being admin-only. */
-    if (!ExpandEnvironmentStringsW(L"%ProgramData%\\TokenWatch", twdir, MAX_PATH) ||
+    if (!paths_expand_vars(L"%ProgramData%\\TokenWatch", twdir, MAX_PATH) ||
         !paths_ensure_private_dir(twdir)) {
         fwprintf(stderr, L"hata: %%ProgramData%%\\TokenWatch hazırlanamadı (%lu)\n", GetLastError());
         return 1;
@@ -619,7 +619,7 @@ static void open_log(void)
     FILE *f;
     int fd;
 
-    if (!is_elevated() || !ExpandEnvironmentStringsW(L"%ProgramData%\\TokenWatch", dir, MAX_PATH) ||
+    if (!is_elevated() || !paths_expand_vars(L"%ProgramData%\\TokenWatch", dir, MAX_PATH) ||
         !paths_ensure_private_dir(dir) ||
         !paths_format(path, MAX_PATH, L"%ls\\%ls", dir, TW_LOG_NAME) ||
         !paths_format(old, MAX_PATH, L"%ls.old", path))

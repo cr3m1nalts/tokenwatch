@@ -474,7 +474,7 @@ BOOL alert_init_for_test(const wchar_t *dir)
 
 BOOL alert_init(void)
 {
-    if (!ExpandEnvironmentStringsW(L"%ProgramData%\\TokenWatch", g_dir, MAX_PATH))
+    if (!paths_expand_vars(L"%ProgramData%\\TokenWatch", g_dir, MAX_PATH))
         return FALSE;
     if (!paths_ensure_private_dir(g_dir))
         return FALSE;

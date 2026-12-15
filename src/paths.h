@@ -59,6 +59,13 @@ BOOL paths_copy(wchar_t *dst, size_t cch, const wchar_t *src);
    handler (which terminates the process). */
 BOOL paths_format(wchar_t *out, size_t cch, const wchar_t *fmt, ...);
 
+/* Expands %VAR% in tmpl from known folders (SHGetKnownFolderPath, GetSystemWindowsDirectory),
+   never from the environment: ProgramData, ProgramFiles, ProgramW6432, ProgramFiles(x86),
+   CommonProgramFiles, CommonProgramFiles(x86), APPDATA, LOCALAPPDATA, USERPROFILE,
+   SystemRoot, windir (case-insensitive). FALSE for any other variable, an unclosed '%' or
+   a result that does not fit cch. */
+BOOL paths_expand_vars(const wchar_t *tmpl, wchar_t *out, size_t cch);
+
 /* Creates (or re-secures) dir with a protected DACL: SYSTEM and Administrators full
    control, nothing for Users. Stops non-admin malware from planting decoys.txt or rules.ini. */
 BOOL paths_ensure_private_dir(const wchar_t *dir);

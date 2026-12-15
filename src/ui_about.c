@@ -49,7 +49,7 @@ static void load_log_tail(HWND edit)
     int n, i, k = 0;
 
     text[0] = L'\0';
-    if (ExpandEnvironmentStringsW(L"%ProgramData%\\TokenWatch\\" TW_LOG_NAME, path, MAX_PATH) &&
+    if (paths_expand_vars(L"%ProgramData%\\TokenWatch\\" TW_LOG_NAME, path, MAX_PATH) &&
         (h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                          NULL, OPEN_EXISTING, 0, NULL)) != INVALID_HANDLE_VALUE) {
         if (GetFileSizeEx(h, &size)) {
