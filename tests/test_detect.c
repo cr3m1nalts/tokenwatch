@@ -381,6 +381,13 @@ static void test_process_access(void)
     /* ...but injection from it is still high. */
     CHECK(send_proc(EV_PROC_OPEN, 30, L"C:\\U\\Local\\Discord\\Discord.exe", CHROME,
                     PROCESS_VM_WRITE, NULL) == SEV_YUKSEK);
+    /* ...and generic or MAXIMUM_ALLOWED requests from it, which may get write rights, are told. */
+    CHECK(send_proc(EV_PROC_OPEN, 30, L"C:\\U\\Local\\Discord\\Discord.exe", CHROME,
+                    MAXIMUM_ALLOWED, NULL) == SEV_ORTA);
+    CHECK(send_proc(EV_PROC_OPEN, 31, L"C:\\U\\Local\\Discord\\Update.exe", CHROME, /* not suppressed */
+                    GENERIC_ALL | PROCESS_VM_READ, NULL) == SEV_ORTA);
+    CHECK(send_proc(EV_PROC_OPEN, 32, L"C:\\U\\Local\\Discord\\Discord.exe", CHROME,
+                    PROCESS_QUERY_LIMITED_INFORMATION, NULL) == SEV_NONE);
     setup();
     CHECK(send_proc(EV_PROC_OPEN, 20, STEALER, CHROME, PROCESS_QUERY_LIMITED_INFORMATION, NULL) ==
           SEV_NONE);

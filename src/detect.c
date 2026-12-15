@@ -310,12 +310,17 @@ decision detect_event(const tw_event *ev)
             return make(ev, r, ev->from_descendant && r->descendant_dup_ok ? SEV_ORTA : SEV_YUKSEK,
                         L"tanıtıcı kopyalama", ev->path);
         /* Decrypted cookies and tokens sit in the target's memory: reading it is theft. */
-        if (((ev->access & PROCESS_VM_READ) ||
-             (access & (DETECT_INJECT_ACCESS | PROCESS_DUP_HANDLE | PROCESS_VM_READ))) &&
-            !rules_trusted_reader(ev->pid, ev->exe))
+        if (!(ev->access & PROCESS_VM_READ) &&
+            !(access & (DETECT_INJECT_ACCESS | PROCESS_DUP_HANDLE | PROCESS_VM_READ)))
+            return none;
+        if (!rules_trusted_reader(ev->pid, ev->exe))
             return make(ev, r, SEV_YUKSEK,
                         ev->access & PROCESS_VM_READ ? L"bellek okuma" : L"tam erişim isteği",
                         ev->path);
+        /* A trusted reader may read by name; a generic or MAXIMUM_ALLOWED request may also be
+           granted write, thread and dup rights, so it is told (ORTA), not passed silently. */
+        if (access & (DETECT_INJECT_ACCESS | PROCESS_DUP_HANDLE | PROCESS_VM_READ))
+            return make(ev, r, SEV_ORTA, L"tam erişim isteği", ev->path);
         return none;
 
     case EV_PROC_START:
