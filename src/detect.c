@@ -1,5 +1,6 @@
 #include "detect.h"
 
+#include <shellapi.h>
 #include <stdio.h>
 
 #include "paths.h"
@@ -145,21 +146,31 @@ static BOOL suppressed(const tw_event *ev, const rule *r, severity sev)
     return FALSE;
 }
 
-/* Chromium accepts any case and "-", "--" or "/" before a switch. The prefix must start an
-   argument: the same text inside a URL ("?q=remote-debugging-port", "#--type=") is no switch. */
-static BOOL has_switch(const wchar_t *cmdline, const wchar_t *name)
+/* Chromium and Firefox accept any case and "-", "--" or "/" before a switch. argv comes from
+   CommandLineToArgvW, as the apps split it, so quotes inside a switch ("--remote-"debugging"-port")
+   are gone. The same text inside a URL ("?q=remote-debugging-port", "#--type=") is no switch. */
+static BOOL has_switch(wchar_t **argv, int argc, const wchar_t *name)
 {
     size_t n = wcslen(name);
-    const wchar_t *p, *q;
-    for (p = cmdline; *p; p++) {
-        if ((*p != L'-' && *p != L'/') || (p > cmdline && p[-1] != L' ' && p[-1] != L'\t' &&
-                                            p[-1] != L'"'))
+    const wchar_t *q;
+    int i;
+    for (i = 0; i < argc; i++) {
+        q = argv[i];
+        if (*q != L'-' && *q != L'/')
             continue;
-        q = *p == L'/' ? p + 1 : p + (p[1] == L'-' ? 2 : 1);
+        q = *q == L'/' ? q + 1 : q + (q[1] == L'-' ? 2 : 1);
         if (_wcsnicmp(q, name, n) == 0)
             return TRUE;
     }
     return FALSE;
+}
+
+/* Switches that open a remote debugging or automation port (Chromium, Firefox). */
+static BOOL has_debug_switch(wchar_t **argv, int argc)
+{
+    return has_switch(argv, argc, L"remote-debugging-port") ||
+           has_switch(argv, argc, L"remote-debugging-pipe") ||
+           has_switch(argv, argc, L"start-debugger-server") || has_switch(argv, argc, L"marionette");
 }
 
 /* Specific process rights a request ends up with: generic rights map through the process
@@ -324,18 +335,29 @@ decision detect_event(const tw_event *ev)
             return make(ev, r, SEV_ORTA, L"tam erişim isteği", ev->path);
         return none;
 
-    case EV_PROC_START:
+    case EV_PROC_START: {
+        wchar_t **argv;
+        int argc = 0;
+        BOOL debug, child;
         r = rules_owner(ev->path);
-        if (!r || !ev->cmdline ||
-            (!has_switch(ev->cmdline, L"remote-debugging-port") &&
-             !has_switch(ev->cmdline, L"remote-debugging-pipe")))
+        if (!r)
+            return none;
+        /* Unread (gone, padded, access refused): a debug port cannot be ruled out. */
+        argv = ev->cmdline ? CommandLineToArgvW(ev->cmdline, &argc) : NULL;
+        if (!argv)
+            return make(ev, r, SEV_ORTA, L"başlattı (komut satırı okunamadı)", ev->path);
+        debug = has_debug_switch(argv, argc);
+        child = has_switch(argv, argc, L"type=");
+        LocalFree(argv);
+        if (!debug)
             return none;
         /* Chromium passes the flag on to its children (--type=renderer, gpu-process...);
            the browser process itself already alerted. Only the browser starts those, so a
            "--type=" from anyone else (even hidden in a URL) does not count. */
-        if (has_switch(ev->cmdline, L"type=") && rules_allowed(r, ev->pid, ev->exe))
+        if (child && rules_allowed(r, ev->pid, ev->exe))
             return none;
         return make(ev, r, SEV_YUKSEK, L"hata ayıklama portuyla başlattı", ev->path);
+    }
     }
     return none;
 }

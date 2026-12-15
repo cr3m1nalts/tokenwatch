@@ -450,6 +450,28 @@ static void test_debug_port_start(void)
     setup();
     CHECK(send_proc(EV_PROC_START, 20, STEALER, CHROME, 0,
                     L"chrome.exe -remote-debugging-pipe") == SEV_YUKSEK);
+    /* Quotes inside a switch are dropped when the browser splits its command line. */
+    setup();
+    CHECK(send_proc(EV_PROC_START, 20, STEALER, CHROME, 0,
+                    L"chrome.exe --\"remote-debugging-port=9222\"") == SEV_YUKSEK);
+    setup();
+    CHECK(send_proc(EV_PROC_START, 20, STEALER, CHROME, 0,
+                    L"chrome.exe --remote-\"debugging\"-port=9222") == SEV_YUKSEK);
+    /* Firefox's debugger server and Marionette, in both spellings. */
+    setup();
+    CHECK(send_proc(EV_PROC_START, 20, STEALER, CHROME, 0, L"firefox.exe -start-debugger-server 6000") ==
+          SEV_YUKSEK);
+    setup();
+    CHECK(send_proc(EV_PROC_START, 20, STEALER, CHROME, 0, L"firefox.exe --start-debugger-server=6000") ==
+          SEV_YUKSEK);
+    setup();
+    CHECK(send_proc(EV_PROC_START, 20, STEALER, CHROME, 0, L"firefox.exe -marionette") == SEV_YUKSEK);
+    setup();
+    CHECK(send_proc(EV_PROC_START, 20, STEALER, CHROME, 0, L"firefox.exe --marionette") == SEV_YUKSEK);
+    /* A command line that could not be read may hide a port: told, not passed. */
+    setup();
+    CHECK(send_proc(EV_PROC_START, 20, STEALER, CHROME, 0, NULL) == SEV_ORTA);
+    CHECK(send_proc(EV_PROC_START, 20, STEALER, L"C:\\tools\\other.exe", 0, NULL) == SEV_NONE);
     /* A bundled Chromium outside the rule's install path is not covered. */
     CHECK(send_proc(EV_PROC_START, 20, STEALER, L"C:\\tools\\chromium\\chrome.exe", 0,
                     L"chrome.exe --remote-debugging-port=9222") == SEV_NONE);

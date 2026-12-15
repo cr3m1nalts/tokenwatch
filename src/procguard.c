@@ -3,7 +3,9 @@
 #include <winternl.h>
 
 #define TW_PROCESS_COMMAND_LINE_INFORMATION 60 /* PROCESSINFOCLASS, Windows 8.1+ */
-#define CMDLINE_BUF_BYTES (64 * 1024)
+/* Header + the longest string (UNICODE_STRING.Length is a USHORT) + our NUL: a 32767-char
+   command line must fit, or padding alone would hide a switch. */
+#define CMDLINE_BUF_BYTES (sizeof(UNICODE_STRING) + 0x10000 + sizeof(ULONG64))
 
 typedef NTSTATUS(NTAPI *query_info_fn)(HANDLE, ULONG, PVOID, ULONG, PULONG);
 
@@ -30,8 +32,11 @@ const wchar_t *procguard_cmdline(DWORD pid)
     CloseHandle(h);
     if (st < 0 || !us->Buffer)
         return NULL;
-    /* Buffer points inside buf; terminate it in place. */
+    /* Buffer must point inside buf, after the header, with room for the NUL. */
     chars = us->Length / sizeof(wchar_t);
+    if ((BYTE *)us->Buffer < (BYTE *)(us + 1) ||
+        (BYTE *)(us->Buffer + chars + 1) > (BYTE *)buf + sizeof(buf))
+        return NULL;
     us->Buffer[chars] = L'\0';
     return us->Buffer;
 }

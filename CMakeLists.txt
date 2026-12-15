@@ -75,7 +75,7 @@ foreach(t test_paths test_detect test_alert test_decoy test_rules test_history t
 endforeach()
 
 # proc.c needs WinVerifyTrust (and trustroot.c the certificate store API), so it is not part of twcore.
-add_executable(test_proc tests/test_proc.c src/proc.c src/trustroot.c src/dllcheck.c)
+add_executable(test_proc tests/test_proc.c src/proc.c src/procguard.c src/trustroot.c src/dllcheck.c)
 target_link_libraries(test_proc PRIVATE twcore wintrust crypt32 bcrypt)
 add_dependencies(test_proc fake_reader) # test_proc runs a copy of it
 add_test(NAME test_proc COMMAND test_proc)

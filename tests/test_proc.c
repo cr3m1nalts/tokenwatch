@@ -3,6 +3,7 @@
 #include <wchar.h>
 
 #include "../src/proc.h"
+#include "../src/procguard.h"
 
 static int g_failed;
 
@@ -165,6 +166,42 @@ static void test_catalog_signed(const wchar_t *win)
     CHECK(!proc_signature_ok(p));
 }
 
+/* The longest command line Windows allows (32767 chars with the NUL) is read whole: padding
+   must not push a switch out of reach. fake_reader.exe never runs (suspended). */
+static void test_long_cmdline(void)
+{
+    static wchar_t cmd[32767];
+    wchar_t exe[MAX_PATH], *slash;
+    STARTUPINFOW si = { sizeof si };
+    PROCESS_INFORMATION pi;
+    const wchar_t *got;
+    size_t n;
+
+    GetModuleFileNameW(NULL, exe, MAX_PATH);
+    slash = wcsrchr(exe, L'\\');
+    CHECK(slash != NULL);
+    if (!slash)
+        return;
+    *slash = 0;
+    wcscat_s(exe, MAX_PATH, L"\\fake_reader.exe");
+    swprintf_s(cmd, ARRAYSIZE(cmd), L"\"%ls\" ", exe);
+    for (n = wcslen(cmd); n < ARRAYSIZE(cmd) - 1; n++)
+        cmd[n] = L' ';
+    cmd[n] = 0;
+    wmemcpy(cmd + n - 9, L"--x=9222", 8);
+    CHECK(!procguard_cmdline(0xFFFFFFF0)); /* no such process */
+    if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, NULL, &si, &pi)) {
+        CHECK(!"CreateProcessW");
+        return;
+    }
+    got = procguard_cmdline(pi.dwProcessId);
+    CHECK(got && wcslen(got) == ARRAYSIZE(cmd) - 1 && wcsstr(got, L"--x=9222 "));
+    TerminateProcess(pi.hProcess, 0);
+    WaitForSingleObject(pi.hProcess, 5000);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+}
+
 /* B3: uncached hashing draws on a refilling bucket; a refused take costs nothing. */
 static void test_hash_budget(void)
 {
@@ -200,6 +237,7 @@ int main(void)
         test_process_signed(explorer);
     }
     test_catalog_signed(win);
+    test_long_cmdline();
     test_hash_budget(); /* after the real checks: it leaves the bucket empty */
 
     for (i = 0; i < THREADS; i++)
