@@ -12,6 +12,7 @@
 #define WM_TRAY (WM_APP + 1)
 #define WM_TW_DRAIN (WM_APP + 2) /* posted by alert_emit: modal loops dispatch it too */
 #define TRAY_ID 1
+#define NOTICE_BALLOON_MS 60000 /* at most one ORTA monitoring-gap balloon a minute */
 
 /* Queue: filled by the ETW thread, drained by the main thread. */
 static CRITICAL_SECTION g_lock;
@@ -264,6 +265,15 @@ static void show_balloon(const alert_rec *a)
     wchar_t name[MAX_PATH];
     if (!g_tray)
         return;
+    if (a->rule == rules_etw_lost()) { /* TokenWatch's own notice: no process, no file */
+        g_nid.uFlags = NIF_INFO;
+        g_nid.dwInfoFlags = NIIF_WARNING;
+        wcscpy_s(g_nid.szInfoTitle, ARRAYSIZE(g_nid.szInfoTitle), L"TokenWatch — izleme uyarısı");
+        paths_format(g_nid.szInfo, ARRAYSIZE(g_nid.szInfo), L"%ls. Ayrıntılar Güvenlik Geçmişi'nde.",
+                     a->why[0] ? a->why : a->action);
+        Shell_NotifyIconW(NIM_MODIFY, &g_nid);
+        return;
+    }
     /* Attacker-chosen file name; capped at 40 chars so a long one cannot push the rule and
        the action out of the 256-char balloon. */
     paths_display(name, 41, base_name(a->exe));
@@ -291,8 +301,17 @@ static void drain_once(void)
             g_has_logged = TRUE;
         }
         logged = TRUE;
-        if (a.sev != SEV_YUKSEK)
+        if (a.sev != SEV_YUKSEK) {
+            /* A monitoring gap (loss, eviction, budgets) stays ORTA but must be seen: an
+               attacker floods first, then reads. Throttled, the history keeps every one. */
+            static ULONG64 last_notice;
+            ULONG64 now = GetTickCount64();
+            if (a.rule == rules_etw_lost() && (!last_notice || now - last_notice >= NOTICE_BALLOON_MS)) {
+                last_notice = now;
+                show_balloon(&a);
+            }
             continue;
+        }
         if (g_high_count == HIGH_HISTORY) {
             MoveMemory(g_high, g_high + 1, sizeof(g_high[0]) * (HIGH_HISTORY - 1));
             g_high_count--;
