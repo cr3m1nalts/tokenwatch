@@ -358,6 +358,10 @@ static void test_process_access(void)
     }
     setup();
     CHECK(send_proc(EV_PROC_OPEN, 20, STEALER, CHROME, PROCESS_VM_READ, NULL) == SEV_YUKSEK);
+    /* Forking the target (it becomes the parent of a copy) gives its memory: injection class. */
+    setup();
+    CHECK(send_proc(EV_PROC_OPEN, 20, STEALER, CHROME, PROCESS_CREATE_PROCESS, NULL) == SEV_YUKSEK);
+    C_ASSERT(DETECT_WATCHED_ACCESS & PROCESS_CREATE_PROCESS);
     /* Generic and MAXIMUM_ALLOWED requests are granted the specific rights. */
     setup();
     CHECK(send_proc(EV_PROC_OPEN, 20, STEALER, CHROME, MAXIMUM_ALLOWED, NULL) == SEV_YUKSEK);

@@ -22,8 +22,10 @@ typedef enum {
 
 #define DETECT_LINK_RENAME 1
 
-/* Process access rights (winnt.h) that matter for M7a. */
-#define DETECT_INJECT_ACCESS (PROCESS_VM_WRITE | PROCESS_CREATE_THREAD | PROCESS_VM_OPERATION)
+/* Process access rights (winnt.h) that matter for M7a. CREATE_PROCESS lets the caller fork the
+   target (NtCreateProcessEx with it as parent) and read the copy's memory with no further open. */
+#define DETECT_INJECT_ACCESS \
+    (PROCESS_VM_WRITE | PROCESS_CREATE_THREAD | PROCESS_VM_OPERATION | PROCESS_CREATE_PROCESS)
 /* Generic and MAXIMUM_ALLOWED requests carry none of those bits but are granted them. */
 #define DETECT_GENERIC_ACCESS (MAXIMUM_ALLOWED | GENERIC_ALL | GENERIC_WRITE | GENERIC_READ)
 /* Process-open events worth parsing further. */
