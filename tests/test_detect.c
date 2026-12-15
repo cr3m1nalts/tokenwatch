@@ -141,7 +141,7 @@ static void test_duplicated_handle_read(void)
         d = detect_event(&ev);
         CHECK(d.sev == SEV_YUKSEK);
         CHECK(d.why && wcsstr(d.why, L"chrome.exe pid 10, 250 ms") && wcsstr(d.why, L"0x41"));
-        /* Paging I/O charged to another pid: medium, still explained. */
+        /* Paging I/O charged to another pid on an allowed opener's handle: medium, explained. */
         ev.io_flags = 0x60043;
         ev.time_ms = 1251;
         d = detect_event(&ev);
@@ -161,6 +161,14 @@ static void test_duplicated_handle_read(void)
         ev.time_ms = 1001;
         d = detect_event(&ev);
         CHECK(d.sev == SEV_YUKSEK && !d.why); /* its own open: nothing to explain */
+        /* An untrusted opener can pass its handle to a child (inheritance, DuplicateHandle)
+           without touching a protected process: paging reads there stay high. */
+        ev.pid = 21;
+        ev.exe = L"C:\\Users\\a\\Downloads\\child.exe";
+        ev.io_flags = 0x60043;
+        ev.time_ms = 1002;
+        d = detect_event(&ev);
+        CHECK(d.sev == SEV_YUKSEK && d.why && wcsstr(d.why, L"stealer.exe pid 20"));
     }
 }
 

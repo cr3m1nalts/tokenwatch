@@ -16,6 +16,7 @@ typedef struct {
     ULONG64 opened;
     wchar_t opener[64]; /* exe file name, cut to fit */
     BOOL dir_like;      /* kept only as a folder: a move counts, a read does not */
+    BOOL opener_allowed; /* the opener may touch the rule's files */
 } tracked_file;
 
 typedef struct {
@@ -80,7 +81,7 @@ static void expire(ULONG64 now)
     }
 }
 
-static void track(const tw_event *ev, const rule *r, BOOL dir_like)
+static void track(const tw_event *ev, const rule *r, BOOL dir_like, BOOL opener_allowed)
 {
     int i = find_file(ev->file_object);
     tracked_file *f;
@@ -102,6 +103,7 @@ static void track(const tw_event *ev, const rule *r, BOOL dir_like)
     f->file_object = ev->file_object;
     f->rule = r;
     f->dir_like = dir_like;
+    f->opener_allowed = opener_allowed;
     f->last_seen = ev->time_ms;
     f->opener_pid = ev->pid;
     f->opened = ev->time_ms;
@@ -192,7 +194,7 @@ decision detect_event(const tw_event *ev)
     decision none = { SEV_NONE, NULL, NULL, NULL };
     const rule *r;
     DWORD access;
-    BOOL dir_like;
+    BOOL dir_like, allowed;
     int i;
 
     switch (ev->type) {
@@ -211,12 +213,11 @@ decision detect_event(const tw_event *ev)
                 remove_file(i);
             return none;
         }
-        /* Track allowed opens too: a foreign process may read through a duplicated handle. */
-        track(ev, r, dir_like);
         /* Opening a folder is routine; only moving it away counts (EV_LINK). */
-        if (dir_like)
-            return none;
-        if (rules_allowed(r, ev->pid, ev->exe))
+        allowed = !dir_like && rules_allowed(r, ev->pid, ev->exe);
+        /* Track allowed opens too: a foreign process may read through a duplicated handle. */
+        track(ev, r, dir_like, allowed);
+        if (dir_like || allowed)
             return none;
         /* Decoys have no legitimate reader: even an open is high severity. */
         return make(ev, r, r->is_decoy ? SEV_YUKSEK : SEV_ORTA, L"açtı", ev->path);
@@ -240,9 +241,11 @@ decision detect_event(const tw_event *ev)
             static wchar_t why[DECISION_WHY_CCH]; /* ETW thread only; alert_emit copies it */
             const tracked_file *f = &g_files[i];
             /* Paging I/O (IRP_PAGING_IO 0x2) on another pid's open is charged to whatever thread
-               ran it (seen live: Antigravity IDE on brave.exe's Local State). Getting another
-               process's handle needs DUP_HANDLE on it, which alerts on its own. Decoys stay high. */
-            BOOL paged_other = f->opener_pid != ev->pid && (ev->io_flags & 0x2) && !r->is_decoy;
+               ran it (seen live: Antigravity IDE on brave.exe's Local State). Getting an allowed
+               opener's handle needs DUP_HANDLE on it, which alerts on its own; an untrusted opener
+               can hand its handle to a child freely, so that stays high. Decoys stay high. */
+            BOOL paged_other = f->opener_pid != ev->pid && (ev->io_flags & 0x2) && !r->is_decoy &&
+                               f->opener_allowed;
             decision d = make(ev, r, paged_other || rules_orta_reader(r, ev->pid, ev->exe) ? SEV_ORTA : SEV_YUKSEK,
                               L"okudu", f->path);
             if (d.sev != SEV_NONE && f->opener_pid != ev->pid &&
