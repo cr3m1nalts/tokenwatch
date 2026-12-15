@@ -368,8 +368,46 @@ static void test_expand_vars(void)
     SetEnvironmentVariableW(L"SystemRoot", old_sr);
 }
 
+/* S7: a junction or a file where the private folder goes is never opened as that folder. */
+static void test_open_real_dir(void)
+{
+    wchar_t tmp[MAX_PATH], dir[MAX_PATH], link[MAX_PATH], file[MAX_PATH], cmd[3 * MAX_PATH];
+    DWORD granted = 0;
+    HANDLE h;
+
+    if (!GetTempPathW(MAX_PATH, tmp) ||
+        !paths_format(dir, MAX_PATH, L"%lstw-real-%lu", tmp, GetCurrentProcessId()) ||
+        !paths_format(link, MAX_PATH, L"%ls-link", dir) ||
+        !paths_format(file, MAX_PATH, L"%ls-file", dir)) {
+        CHECK(FALSE);
+        return;
+    }
+    CHECK(CreateDirectoryW(dir, NULL));
+    h = paths_open_real_dir(dir, READ_CONTROL);
+    CHECK(h != INVALID_HANDLE_VALUE);
+    if (h != INVALID_HANDLE_VALUE) {
+        /* The user's own temp folder is not admin-only. */
+        CHECK(paths_untrusted_rights_handle(h, &granted) && granted != 0);
+        CloseHandle(h);
+    }
+    CHECK(paths_format(cmd, ARRAYSIZE(cmd), L"mklink /J \"%ls\" \"%ls\" >NUL", link, dir));
+    CHECK(_wsystem(cmd) == 0);
+    CHECK(paths_open_real_dir(link, READ_CONTROL) == INVALID_HANDLE_VALUE &&
+          GetLastError() == ERROR_DIRECTORY);
+    h = CreateFileW(file, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+    CHECK(h != INVALID_HANDLE_VALUE);
+    if (h != INVALID_HANDLE_VALUE)
+        CloseHandle(h);
+    CHECK(paths_open_real_dir(file, READ_CONTROL) == INVALID_HANDLE_VALUE);
+    CHECK(paths_open_real_dir(L"C:\\tw-no-such-dir", READ_CONTROL) == INVALID_HANDLE_VALUE);
+    RemoveDirectoryW(link); /* removes the junction, not its target */
+    DeleteFileW(file);
+    RemoveDirectoryW(dir);
+}
+
 int main(void)
 {
+    test_open_real_dir();
     test_expand_vars();
     test_alias_names();
     test_expand_short_fast();

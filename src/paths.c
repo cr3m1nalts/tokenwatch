@@ -85,7 +85,7 @@ BOOL paths_expand_vars(const wchar_t *tmpl, wchar_t *out, size_t cch)
 /* Protected (no inheritance from %ProgramData%): SYSTEM and Administrators only. Users get
    nothing: decoys.txt would tell malware which files to skip, rules.ini what is allowed and
    events.jsonl whether it was seen. The UI runs elevated, so it needs no Users ACE. */
-#define PRIVATE_DIR_SDDL L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+#define PRIVATE_DIR_SDDL L"O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
 
 /* S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464 (TrustedInstaller). */
 static const struct {
@@ -105,18 +105,11 @@ static BOOL trusted_sid(PSID sid)
 /* Rights that non-trusted SIDs hold on path; everything when the DACL is NULL or the owner
    is not trusted (an owner can always rewrite the DACL). Deny ACEs are ignored: counting
    too much only means checking more. */
-BOOL paths_untrusted_rights(const wchar_t *path, DWORD *granted)
+static void untrusted_rights(PSID owner, PACL dacl, DWORD *granted)
 {
-    PSECURITY_DESCRIPTOR sd = NULL;
-    PSID owner = NULL;
-    PACL dacl = NULL;
     ACE_HEADER *ace;
     DWORD i;
 
-    if (GetNamedSecurityInfoW(path, SE_FILE_OBJECT,
-                              OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner,
-                              NULL, &dacl, NULL, &sd) != ERROR_SUCCESS)
-        return FALSE;
     *granted = 0;
     if (!owner || !dacl || !trusted_sid(owner))
         *granted = ~0u;
@@ -134,8 +127,54 @@ BOOL paths_untrusted_rights(const wchar_t *path, DWORD *granted)
                 !trusted_sid((PSID)&((ACCESS_ALLOWED_ACE *)ace)->SidStart))
                 *granted |= ((ACCESS_ALLOWED_ACE *)ace)->Mask;
         }
+}
+
+BOOL paths_untrusted_rights(const wchar_t *path, DWORD *granted)
+{
+    PSECURITY_DESCRIPTOR sd = NULL;
+    PSID owner = NULL;
+    PACL dacl = NULL;
+
+    if (GetNamedSecurityInfoW(path, SE_FILE_OBJECT,
+                              OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner,
+                              NULL, &dacl, NULL, &sd) != ERROR_SUCCESS)
+        return FALSE;
+    untrusted_rights(owner, dacl, granted);
     LocalFree(sd);
     return TRUE;
+}
+
+BOOL paths_untrusted_rights_handle(HANDLE h, DWORD *granted)
+{
+    PSECURITY_DESCRIPTOR sd = NULL;
+    PSID owner = NULL;
+    PACL dacl = NULL;
+
+    if (GetSecurityInfo(h, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                        &owner, NULL, &dacl, NULL, &sd) != ERROR_SUCCESS)
+        return FALSE;
+    untrusted_rights(owner, dacl, granted);
+    LocalFree(sd);
+    return TRUE;
+}
+
+HANDLE paths_open_real_dir(const wchar_t *path, DWORD access)
+{
+    BY_HANDLE_FILE_INFORMATION fi;
+    /* No FILE_SHARE_DELETE: the folder cannot be renamed away while the handle is open. */
+    HANDLE h = CreateFileW(path, access | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                           NULL, OPEN_EXISTING,
+                           FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (h == INVALID_HANDLE_VALUE)
+        return h;
+    if (!GetFileInformationByHandle(h, &fi) ||
+        (fi.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
+        !(fi.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+        CloseHandle(h);
+        SetLastError(ERROR_DIRECTORY);
+        return INVALID_HANDLE_VALUE;
+    }
+    return h;
 }
 
 void paths_strip_streams(wchar_t *nt)
@@ -265,13 +304,29 @@ BOOL paths_own_by_admins(const wchar_t *path)
                                  NULL, NULL, NULL) == ERROR_SUCCESS;
 }
 
+/* A folder someone else made first (a junction, a file, a folder they own or can write, or
+   one holding their pre-created files) is moved aside, not re-secured in place: its DACL is
+   not enough, as open handles and planted children keep their access. */
+static BOOL move_aside(const wchar_t *dir)
+{
+    wchar_t aside[MAX_PATH];
+    if (!paths_format(aside, MAX_PATH, L"%ls.guvenilmez-%llu", dir, GetTickCount64()) ||
+        !MoveFileExW(dir, aside, 0))
+        return FALSE;
+    fwprintf(stderr, L"uyarı: %ls yönetici olmayan biri tarafından hazırlanmıştı; kenara taşındı: %ls\n",
+             dir, aside);
+    return TRUE;
+}
+
 BOOL paths_ensure_private_dir(const wchar_t *dir)
 {
     PSECURITY_DESCRIPTOR sd = NULL;
     SECURITY_ATTRIBUTES sa;
     PACL dacl = NULL;
+    PSID owner = NULL;
     BOOL present = FALSE, defaulted = FALSE, ok = FALSE;
-    DWORD err;
+    DWORD err, granted;
+    HANDLE h;
 
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(PRIVATE_DIR_SDDL, SDDL_REVISION_1,
                                                               &sd, NULL))
@@ -280,25 +335,34 @@ BOOL paths_ensure_private_dir(const wchar_t *dir)
     sa.lpSecurityDescriptor = sd;
     sa.bInheritHandle = FALSE;
 
-    if (CreateDirectoryW(dir, &sa)) {
-        ok = TRUE;
-    } else if (GetLastError() == ERROR_ALREADY_EXISTS &&
-               GetSecurityDescriptorDacl(sd, &present, &dacl, &defaulted)) {
-        /* Existing folder may predate us or have been planted: reset owner and DACL. */
-        PSID admins = NULL;
-        SID_IDENTIFIER_AUTHORITY nt = SECURITY_NT_AUTHORITY;
-        if (AllocateAndInitializeSid(&nt, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS,
-                                     0, 0, 0, 0, 0, 0, &admins)) {
-            err = SetNamedSecurityInfoW((LPWSTR)dir, SE_FILE_OBJECT,
-                                        OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION |
-                                            PROTECTED_DACL_SECURITY_INFORMATION,
-                                        admins, NULL, dacl, NULL);
-            ok = err == ERROR_SUCCESS;
-            if (!ok)
-                SetLastError(err);
-            FreeSid(admins);
-        }
+    if (!CreateDirectoryW(dir, &sa)) {
+        if (GetLastError() != ERROR_ALREADY_EXISTS)
+            goto out;
+        h = paths_open_real_dir(dir, READ_CONTROL);
+        ok = h != INVALID_HANDLE_VALUE && paths_untrusted_rights_handle(h, &granted) && granted == 0;
+        if (h != INVALID_HANDLE_VALUE)
+            CloseHandle(h);
+        if (!ok && (!move_aside(dir) || !CreateDirectoryW(dir, &sa)))
+            goto out;
+        ok = FALSE;
     }
+    /* By handle, never by name: the name could be a link by now. Our own folder is reset too,
+       in case an admin tool loosened it. */
+    h = paths_open_real_dir(dir, WRITE_DAC | WRITE_OWNER);
+    if (h == INVALID_HANDLE_VALUE)
+        goto out;
+    if (GetSecurityDescriptorDacl(sd, &present, &dacl, &defaulted) &&
+        GetSecurityDescriptorOwner(sd, &owner, &defaulted)) {
+        err = SetSecurityInfo(h, SE_FILE_OBJECT,
+                              OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION |
+                                  PROTECTED_DACL_SECURITY_INFORMATION,
+                              owner, NULL, dacl, NULL);
+        ok = err == ERROR_SUCCESS;
+        if (!ok)
+            SetLastError(err);
+    }
+    CloseHandle(h);
+out:
     LocalFree(sd);
     return ok;
 }

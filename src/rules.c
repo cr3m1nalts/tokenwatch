@@ -534,8 +534,9 @@ static BOOL config_trusted(const wchar_t *path)
     }
     if (!(granted & PATHS_WRITE_MASK))
         return TRUE;
-    if (paths_format(aside, MAX_PATH, L"%ls.guvenilmez", path))
-        MoveFileExW(path, aside, MOVEFILE_REPLACE_EXISTING);
+    if (!paths_format(aside, MAX_PATH, L"%ls.guvenilmez", path) ||
+        !MoveFileExW(path, aside, MOVEFILE_REPLACE_EXISTING))
+        fwprintf(stderr, L"uyarı: %ls kenara taşınamadı (%lu)\n", path, GetLastError());
     fwprintf(stderr, L"uyarı: %ls yönetici olmayan biri tarafından yazılabiliyor, yüklenmedi\n", path);
     return FALSE;
 }
@@ -620,8 +621,11 @@ void rules_init(void)
     {
         wchar_t ini[MAX_PATH];
         if (expand(L"%ProgramData%\\TokenWatch\\rules.ini", ini)) {
-            rules_set_ini_path(ini);
-            if (config_trusted(ini) && rules_load_ini(ini) > 0)
+            BOOL trusted = config_trusted(ini);
+            /* An untrusted file that could not be moved aside is never edited or listed. */
+            if (trusted || GetFileAttributesW(ini) == INVALID_FILE_ATTRIBUTES)
+                rules_set_ini_path(ini);
+            if (trusted && rules_load_ini(ini) > 0)
                 wprintf(L"rules.ini uygulandı: %ls\n", ini);
         }
     }

@@ -67,7 +67,9 @@ BOOL paths_format(wchar_t *out, size_t cch, const wchar_t *fmt, ...);
 BOOL paths_expand_vars(const wchar_t *tmpl, wchar_t *out, size_t cch);
 
 /* Creates (or re-secures) dir with a protected DACL: SYSTEM and Administrators full
-   control, nothing for Users. Stops non-admin malware from planting decoys.txt or rules.ini. */
+   control, nothing for Users, owner Administrators. Stops non-admin malware from planting
+   decoys.txt or rules.ini. An existing dir that is a reparse point, not a directory, or
+   not already admin-only is moved aside (dir.guvenilmez-N) and made anew. */
 BOOL paths_ensure_private_dir(const wchar_t *dir);
 
 /* Rights through which a non-admin could replace or rewrite a file. */
@@ -77,6 +79,14 @@ BOOL paths_ensure_private_dir(const wchar_t *dir);
 /* Rights that SIDs other than SYSTEM, Administrators and TrustedInstaller hold on path;
    all bits when the DACL is NULL or the owner is not one of them. FALSE if unreadable. */
 BOOL paths_untrusted_rights(const wchar_t *path, DWORD *granted);
+
+/* Same, from an open handle (READ_CONTROL). */
+BOOL paths_untrusted_rights_handle(HANDLE h, DWORD *granted);
+
+/* Opens path itself, never a link's target, with access (plus FILE_READ_ATTRIBUTES) and no
+   delete sharing. INVALID_HANDLE_VALUE (ERROR_DIRECTORY) if it is a reparse point or not a
+   directory. */
+HANDLE paths_open_real_dir(const wchar_t *path, DWORD access);
 
 /* Makes BUILTIN\Administrators the owner of path. Under the "object creator" owner policy an
    elevated admin's files belong to the user's own SID, which unelevated malware shares. */
