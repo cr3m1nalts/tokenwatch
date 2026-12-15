@@ -12,6 +12,8 @@
 #define WM_TRAY (WM_APP + 1)
 #define WM_TW_DRAIN (WM_APP + 2) /* posted by alert_emit: modal loops dispatch it too */
 #define TRAY_ID 1
+#define TRAY_RETRY_TIMER 1
+#define TRAY_RETRY_MS 5000
 #define NOTICE_BALLOON_MS 60000 /* at most one ORTA monitoring-gap balloon a minute */
 
 /* Queue: filled by the ETW thread, drained by the main thread. */
@@ -30,6 +32,7 @@ static int g_high_count;
 /* Set before the ETW thread starts, cleared after it stopped: alert_emit reads it there. */
 static HWND g_wnd;
 static UINT g_show_msg; /* ALERT_SHOW_MESSAGE */
+static UINT g_taskbar_msg; /* "TaskbarCreated": Explorer (re)started */
 static NOTIFYICONDATAW g_nid;
 static BOOL g_tray;
 static BOOL g_draining, g_drain_again;
@@ -418,8 +421,30 @@ static void show_tray_menu(HWND hwnd, int x, int y)
         notify(ALERT_TRAY_EXIT);
 }
 
+/* Adds the icon (again); on failure retries on a timer. The balloon is the only channel for
+   YÜKSEK alerts: at logon the taskbar may not exist yet, and Explorer may restart. */
+static void add_tray(void)
+{
+    g_nid.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
+    /* MODIFY: an icon that is still there (a TaskbarCreated we did not need) counts too. */
+    g_tray = Shell_NotifyIconW(NIM_ADD, &g_nid) || Shell_NotifyIconW(NIM_MODIFY, &g_nid);
+    if (!g_tray) {
+        SetTimer(g_wnd, TRAY_RETRY_TIMER, TRAY_RETRY_MS, NULL);
+        return;
+    }
+    KillTimer(g_wnd, TRAY_RETRY_TIMER);
+    g_nid.uVersion = NOTIFYICON_VERSION_4;
+    Shell_NotifyIconW(NIM_SETVERSION, &g_nid);
+    update_tip();
+    apply_tray_icon();
+}
+
 static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
+    if ((msg == g_taskbar_msg && msg) || (msg == WM_TIMER && wp == TRAY_RETRY_TIMER)) {
+        add_tray();
+        return 0;
+    }
     if (msg == WM_TW_DRAIN) {
         alert_drain();
         return 0;
@@ -454,12 +479,16 @@ static void init_tray(void)
     wc.hInstance = GetModuleHandleW(NULL);
     wc.lpszClassName = ALERT_TRAY_CLASS;
     g_show_msg = RegisterWindowMessageW(ALERT_SHOW_MESSAGE);
+    g_taskbar_msg = RegisterWindowMessageW(L"TaskbarCreated");
     if (!RegisterClassW(&wc))
         return;
     g_wnd = CreateWindowExW(0, wc.lpszClassName, L"TokenWatch", 0, 0, 0, 0, 0, NULL, NULL,
                             wc.hInstance, NULL);
     if (!g_wnd)
         return;
+    /* Elevated: UIPI drops Explorer's broadcast unless this one message is let through. */
+    if (g_taskbar_msg)
+        ChangeWindowMessageFilterEx(g_wnd, g_taskbar_msg, MSGFLT_ALLOW, NULL);
 
     ZeroMemory(&g_nid, sizeof(g_nid));
     g_nid.cbSize = sizeof(g_nid);
@@ -469,11 +498,7 @@ static void init_tray(void)
     g_nid.uCallbackMessage = WM_TRAY;
     g_nid.hIcon = LoadIconW(NULL, IDI_APPLICATION);
     wcscpy_s(g_nid.szTip, ARRAYSIZE(g_nid.szTip), L"TokenWatch izliyor");
-    if (!Shell_NotifyIconW(NIM_ADD, &g_nid))
-        return;
-    g_nid.uVersion = NOTIFYICON_VERSION_4;
-    Shell_NotifyIconW(NIM_SETVERSION, &g_nid);
-    g_tray = TRUE;
+    add_tray();
 }
 
 /* Queue and log path only: no private-directory reset (needs admin), no tray. */
@@ -501,7 +526,7 @@ BOOL alert_init(void)
         return FALSE;
     init_tray();
     if (!g_tray)
-        fwprintf(stderr, L"uyarı: tepsi simgesi eklenemedi; balon gösterilmeyecek\n");
+        fwprintf(stderr, L"uyarı: tepsi simgesi eklenemedi; görev çubuğu hazır olunca yeniden denenecek\n");
     return TRUE;
 }
 
