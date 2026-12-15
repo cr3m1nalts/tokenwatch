@@ -256,8 +256,18 @@ static void test_aging(void)
 {
     setup();
     send(EV_CREATE, 10, CHROME, 0x8, COOKIES, 1000);
-    CHECK(send(EV_READ, 20, STEALER, 0x8, NULL, 1000 + DETECT_AGE_MS + 1) == SEV_NONE);
-    CHECK(!detect_tracks(0x8));
+    /* A handle idle past the age limit is still read through: judged, not dropped. */
+    CHECK(send(EV_READ, 20, STEALER, 0x8, NULL, 1000 + DETECT_AGE_MS + 1) == SEV_YUKSEK);
+    CHECK(detect_tracks(0x8));
+    /* Age only clears entries when the table is full (lost Close events). */
+    {
+        ULONG64 j;
+        for (j = 1; j < DETECT_TABLE_MAX; j++)
+            send(EV_CREATE, 10, CHROME, 0x30000 + j, COOKIES, 1000 + 2 * DETECT_AGE_MS + 2);
+        send(EV_CREATE, 10, CHROME, 0x40000, COOKIES, 1000 + 2 * DETECT_AGE_MS + 3);
+        CHECK(!detect_tracks(0x8));
+        CHECK(detect_evicted() == 0);
+    }
 }
 
 /* child: 1 = the target started the opener, 2 = the target shares the opener's starter. */

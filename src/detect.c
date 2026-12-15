@@ -226,10 +226,8 @@ decision detect_event(const tw_event *ev)
         i = find_file(ev->file_object);
         if (i < 0)
             return none;
-        if (ev->time_ms - g_files[i].last_seen > DETECT_AGE_MS) {
-            remove_file(i);
-            return none;
-        }
+        /* No age check: a read proves the handle is alive (a reused FileObject comes through
+           a Create first), and an open left idle must not make a later read silent. */
         g_files[i].last_seen = ev->time_ms;
         r = g_files[i].rule;
         /* Not a protected file: a read here was seen on Edge "User Data\PKIMetadata" (brave.exe). */
