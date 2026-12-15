@@ -136,11 +136,17 @@ static void test_duplicated_handle_read(void)
         ev.pid = 20;
         ev.exe = STEALER;
         ev.file_object = 0xC;
-        ev.io_flags = 0x43;
+        ev.io_flags = 0x41;
         ev.time_ms = 1250;
         d = detect_event(&ev);
         CHECK(d.sev == SEV_YUKSEK);
-        CHECK(d.why && wcsstr(d.why, L"chrome.exe pid 10, 250 ms") && wcsstr(d.why, L"0x43"));
+        CHECK(d.why && wcsstr(d.why, L"chrome.exe pid 10, 250 ms") && wcsstr(d.why, L"0x41"));
+        /* Paging I/O charged to another pid: medium, still explained. */
+        ev.io_flags = 0x60043;
+        ev.time_ms = 1251;
+        d = detect_event(&ev);
+        CHECK(d.sev == SEV_ORTA);
+        CHECK(d.why && wcsstr(d.why, L"0x60043"));
     }
     setup();
     send(EV_CREATE, 20, STEALER, 0xD, COOKIES, 1000);

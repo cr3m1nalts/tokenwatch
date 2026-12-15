@@ -239,7 +239,11 @@ decision detect_event(const tw_event *ev)
         {
             static wchar_t why[DECISION_WHY_CCH]; /* ETW thread only; alert_emit copies it */
             const tracked_file *f = &g_files[i];
-            decision d = make(ev, r, rules_orta_reader(r, ev->pid, ev->exe) ? SEV_ORTA : SEV_YUKSEK,
+            /* Paging I/O (IRP_PAGING_IO 0x2) on another pid's open is charged to whatever thread
+               ran it (seen live: Antigravity IDE on brave.exe's Local State). Getting another
+               process's handle needs DUP_HANDLE on it, which alerts on its own. Decoys stay high. */
+            BOOL paged_other = f->opener_pid != ev->pid && (ev->io_flags & 0x2) && !r->is_decoy;
+            decision d = make(ev, r, paged_other || rules_orta_reader(r, ev->pid, ev->exe) ? SEV_ORTA : SEV_YUKSEK,
                               L"okudu", f->path);
             if (d.sev != SEV_NONE && f->opener_pid != ev->pid &&
                 paths_format(why, ARRAYSIZE(why), L"açan başka süreç: %ls pid %lu, %llu ms önce; okuma bayrakları 0x%lX",
