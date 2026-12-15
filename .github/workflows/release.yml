@@ -1,0 +1,49 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions: {}
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Configure
+        run: cmake -S . -B build
+
+      - name: Build
+        run: cmake --build build --config Release
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: No network imports
+        shell: pwsh
+        run: ./tools/check_imports.ps1 -Exe build/Release/tokenwatch.exe
+
+      - name: SHA256SUMS
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item build/Release/tokenwatch.exe dist/
+          $h = (Get-FileHash dist/tokenwatch.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          # sha256sum format: hash, two spaces, name, LF; `sha256sum -c SHA256SUMS` checks it.
+          [IO.File]::WriteAllText("$PWD/dist/SHA256SUMS", "$h  tokenwatch.exe`n")
+          Get-Content dist/SHA256SUMS
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create $env:TAG dist/tokenwatch.exe dist/SHA256SUMS --verify-tag --title $env:TAG --generate-notes

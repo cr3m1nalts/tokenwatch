@@ -2,3 +2,6 @@ build/
 out/
 .vs/
 *.user
+build-*/
+.claude/
+graphify-out/
