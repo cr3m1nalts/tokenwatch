@@ -9,7 +9,9 @@
 
 #include "paths.h"
 
-#define ETH_PREFIX L"UTC--2021-03-14T09-12-45.000000000Z--"
+/* geth's keystore name; '#' is a digit. */
+#define ETH_PATTERN L"UTC--####-##-##T##-##-##.#########Z--"
+#define FT_DAY 864000000000ULL /* FILETIME ticks (100 ns) per day */
 
 typedef struct {
     BOOL local;          /* under %LOCALAPPDATA%, not %APPDATA% */
@@ -56,6 +58,26 @@ static BOOL base_dirs(wchar_t *appdata, wchar_t *local)
     return env_dir(L"%APPDATA%", appdata) && env_dir(L"%LOCALAPPDATA%", local);
 }
 
+static BOOL eth_name_valid(const wchar_t *leaf)
+{
+    size_t n = wcslen(ETH_PATTERN), i;
+    SYSTEMTIME st = { 0 };
+    FILETIME ft;
+    if (wcslen(leaf) != n + 40 || wcsspn(leaf + n, L"0123456789abcdef") != 40)
+        return FALSE;
+    for (i = 0; i < n; i++) {
+        if (ETH_PATTERN[i] == L'#' ? leaf[i] < L'0' || leaf[i] > L'9' : leaf[i] != ETH_PATTERN[i])
+            return FALSE;
+    }
+    st.wYear = (WORD)_wtoi(leaf + 5);
+    st.wMonth = (WORD)_wtoi(leaf + 10);
+    st.wDay = (WORD)_wtoi(leaf + 13);
+    st.wHour = (WORD)_wtoi(leaf + 16);
+    st.wMinute = (WORD)_wtoi(leaf + 19);
+    st.wSecond = (WORD)_wtoi(leaf + 22);
+    return SystemTimeToFileTime(&st, &ft); /* rejects month 13, Feb 30, hour 24... */
+}
+
 BOOL decoy_is_known_path(const wchar_t *path, const wchar_t *appdata, const wchar_t *local)
 {
     size_t i;
@@ -72,9 +94,7 @@ BOOL decoy_is_known_path(const wchar_t *path, const wchar_t *appdata, const wcha
         if (DECOYS[i].leaf) {
             if (join(full, dir, DECOYS[i].leaf) && paths_equal(path, full))
                 return TRUE;
-        } else if (wcslen(leaf) == wcslen(ETH_PREFIX) + 40 &&
-                   wcsncmp(leaf, ETH_PREFIX, wcslen(ETH_PREFIX)) == 0 &&
-                   wcsspn(leaf + wcslen(ETH_PREFIX), L"0123456789abcdef") == 40) {
+        } else if (eth_name_valid(leaf)) {
             return TRUE;
         }
     }
@@ -93,7 +113,48 @@ static BOOL random_bytes(BYTE *buf, size_t n)
     return TRUE;
 }
 
-static BOOL write_new_file(const wchar_t *path)
+/* Uniform in [0, n); n > 0. The modulo bias of 64 random bits is negligible here. */
+static BOOL rand_below(ULONGLONG n, ULONGLONG *out)
+{
+    unsigned int a, b;
+    if (rand_s(&a) || rand_s(&b))
+        return FALSE;
+    *out = (((ULONGLONG)a << 32) | b) % n;
+    return TRUE;
+}
+
+static FILETIME to_ft(ULONGLONG v)
+{
+    FILETIME ft;
+    ft.dwLowDateTime = (DWORD)v;
+    ft.dwHighDateTime = (DWORD)(v >> 32);
+    return ft;
+}
+
+/* Random past times, separate per decoy, so an install does not stamp every decoy with the
+   same "just now" a stealer could look for. rand_s is RtlGenRandom (a CSPRNG); a public,
+   deterministic derivation could be recomputed by the attacker. */
+BOOL decoy_random_times(FILETIME *created, FILETIME *written, FILETIME *accessed)
+{
+    FILETIME now_ft;
+    ULONGLONG now, c, w, a;
+    GetSystemTimeAsFileTime(&now_ft);
+    now = ((ULONGLONG)now_ft.dwHighDateTime << 32) | now_ft.dwLowDateTime;
+    if (!rand_below(3 * 365 * FT_DAY - 30 * FT_DAY, &c))
+        return FALSE;
+    c = now - 30 * FT_DAY - c; /* 30 days to ~3 years ago */
+    if (!rand_below(now - c, &w) || !rand_below(now - (c + w), &a))
+        return FALSE;
+    w += c;
+    a += w;
+    *created = to_ft(c);
+    *written = to_ft(w);
+    *accessed = to_ft(a);
+    return TRUE;
+}
+
+BOOL decoy_write_file(const wchar_t *path, const FILETIME *created, const FILETIME *written_at,
+                      const FILETIME *accessed)
 {
     BYTE buf[2048];
     unsigned int len;
@@ -108,27 +169,34 @@ static BOOL write_new_file(const wchar_t *path)
     h = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE)
         return FALSE;
-    ok = WriteFile(h, buf, len, &written, NULL) && written == len;
+    ok = WriteFile(h, buf, len, &written, NULL) && written == len &&
+         SetFileTime(h, created, accessed, written_at);
     CloseHandle(h);
     if (!ok)
         DeleteFileW(path);
     return ok;
 }
 
-static void eth_name(wchar_t *out, size_t cch)
+/* geth names a keystore after its creation time (UTC) and address. */
+static void eth_name(wchar_t *out, size_t cch, const FILETIME *created)
 {
     static const wchar_t HEX[] = L"0123456789abcdef";
     BYTE b[20];
     wchar_t hex[41];
+    SYSTEMTIME st;
     int i;
-    if (!random_bytes(b, sizeof(b)))
-        ZeroMemory(b, sizeof(b));
+    out[0] = L'\0';
+    if (!random_bytes(b, sizeof(b)) || !FileTimeToSystemTime(created, &st))
+        return;
     for (i = 0; i < 20; i++) {
         hex[i * 2] = HEX[b[i] >> 4];
         hex[i * 2 + 1] = HEX[b[i] & 15];
     }
     hex[40] = L'\0';
-    if (!paths_format(out, cch, L"%ls%ls", ETH_PREFIX, hex))
+    if (!paths_format(out, cch, L"UTC--%04u-%02u-%02uT%02u-%02u-%02u.%09luZ--%ls", st.wYear,
+                      st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond,
+                      (unsigned long)((((ULONGLONG)created->dwHighDateTime << 32) |
+                                       created->dwLowDateTime) % 10000000 * 100), hex))
         out[0] = L'\0';
 }
 
@@ -179,6 +247,7 @@ int decoy_install(void)
         const decoy_spec *s = &DECOYS[i];
         wchar_t root[MAX_PATH], dir[MAX_PATH], file[MAX_PATH], leaf[96];
         const wchar_t *base = s->local ? local : appdata;
+        FILETIME ct, wt, at;
         int rc;
 
         if (!join(root, base, s->root) || !join(dir, base, s->dir))
@@ -187,10 +256,12 @@ int decoy_install(void)
             wprintf(L"  atlandı (uygulama kurulu): %ls\n", root);
             continue;
         }
+        if (!decoy_random_times(&ct, &wt, &at))
+            continue;
         if (s->leaf)
             wcscpy_s(leaf, ARRAYSIZE(leaf), s->leaf);
         else
-            eth_name(leaf, ARRAYSIZE(leaf));
+            eth_name(leaf, ARRAYSIZE(leaf), &ct);
         if (!leaf[0] || !join(file, dir, leaf))
             continue;
 
@@ -199,7 +270,7 @@ int decoy_install(void)
             fwprintf(stderr, L"  hata: klasör oluşturulamadı (%d): %ls\n", rc, dir);
             continue;
         }
-        if (!write_new_file(file)) {
+        if (!decoy_write_file(file, &ct, &wt, &at)) {
             fwprintf(stderr, L"  hata: dosya yazılamadı (%lu): %ls\n", GetLastError(), file);
             continue;
         }

@@ -15,13 +15,72 @@ static int g_failed;
 
 #define AD L"C:\\Users\\a\\AppData\\Roaming"
 #define LAD L"C:\\Users\\a\\AppData\\Local"
-#define ETH AD L"\\Ethereum\\keystore\\UTC--2021-03-14T09-12-45.000000000Z--"
+#define KS AD L"\\Ethereum\\keystore\\"
+#define ETH KS L"UTC--2021-03-14T09-12-45.000000000Z--"
+#define HEX40 L"0123456789abcdef0123456789abcdef01234567"
+
+static ULONGLONG u64(FILETIME ft)
+{
+    return ((ULONGLONG)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
+}
+
+/* Writes decoys into a scratch folder under %TEMP% and checks the times that landed on disk. */
+static void check_file_times(void)
+{
+    wchar_t dir[MAX_PATH], file[MAX_PATH];
+    ULONGLONG prev_c = 0, now;
+    FILETIME now_ft;
+    int i;
+
+    CHECK(GetTempPathW(MAX_PATH, dir) > 0);
+    swprintf(dir + wcslen(dir), MAX_PATH - wcslen(dir), L"tw_test_decoy_%lu", GetCurrentProcessId());
+    CHECK(CreateDirectoryW(dir, NULL));
+    for (i = 0; i < 4; i++) {
+        FILETIME c, w, a;
+        WIN32_FILE_ATTRIBUTE_DATA d;
+        swprintf(file, MAX_PATH, L"%ls\\d%d", dir, i);
+        CHECK(decoy_random_times(&c, &w, &a));
+        CHECK(decoy_write_file(file, &c, &w, &a));
+        CHECK(!decoy_write_file(file, &c, &w, &a)); /* never overwrites */
+        CHECK(GetFileAttributesExW(file, GetFileExInfoStandard, &d));
+        GetSystemTimeAsFileTime(&now_ft);
+        now = u64(now_ft);
+        CHECK(u64(d.ftCreationTime) == u64(c));
+        CHECK(u64(d.ftLastWriteTime) == u64(w));
+        CHECK(u64(d.ftLastAccessTime) == u64(a));
+        CHECK(u64(c) <= now - 30 * 864000000000ULL);
+        CHECK(u64(c) >= now - 3 * 366 * 864000000000ULL);
+        CHECK(u64(c) <= u64(w) && u64(w) <= u64(a) && u64(a) <= now);
+        CHECK(u64(c) != prev_c);
+        prev_c = u64(c);
+        DeleteFileW(file);
+    }
+    RemoveDirectoryW(dir);
+}
+
+/* A keystore name the way decoy_install builds it, from a fresh random creation time. */
+static void check_random_eth_name(void)
+{
+    FILETIME c, w, a;
+    SYSTEMTIME st;
+    wchar_t path[MAX_PATH];
+    if (!decoy_random_times(&c, &w, &a) || !FileTimeToSystemTime(&c, &st)) {
+        CHECK(!"random times");
+        return;
+    }
+    swprintf(path, MAX_PATH, KS L"UTC--%04u-%02u-%02uT%02u-%02u-%02u.%09luZ--" HEX40, st.wYear,
+             st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond,
+             (unsigned long)(u64(c) % 10000000 * 100));
+    CHECK(decoy_is_known_path(path, AD, LAD));
+}
 
 int main(void)
 {
     CHECK(decoy_is_known_path(AD L"\\Exodus\\exodus.wallet\\seed.seco", AD, LAD));
     CHECK(decoy_is_known_path(AD L"\\opera software\\opera stable\\login data", AD, LAD));
-    CHECK(decoy_is_known_path(ETH L"0123456789abcdef0123456789abcdef01234567", AD, LAD));
+    CHECK(decoy_is_known_path(ETH HEX40, AD, LAD)); /* name from older installs */
+    CHECK(decoy_is_known_path(KS L"UTC--2024-02-29T23-59-58.123456700Z--" HEX40, AD, LAD));
+    check_random_eth_name();
     CHECK(decoy_is_known_path(AD L"\\FileZilla\\recentservers.xml", AD, LAD));
     CHECK(decoy_is_known_path(LAD L"\\EpicGamesLauncher\\Saved\\Config\\Windows\\GameUserSettings.ini", AD, LAD));
     /* Each decoy only under its own base. */
@@ -36,7 +95,21 @@ int main(void)
     CHECK(!decoy_is_known_path(ETH L"0123", AD, LAD));
     CHECK(!decoy_is_known_path(ETH L"0123456789abcdef0123456789abcdef0123456\\", AD, LAD));
     CHECK(!decoy_is_known_path(ETH L"0123456789ABCDEF0123456789abcdef01234567", AD, LAD));
+    CHECK(!decoy_is_known_path(KS L"UTC--2021-13-14T09-12-45.000000000Z--" HEX40, AD, LAD));
+    CHECK(!decoy_is_known_path(KS L"UTC--2023-02-29T09-12-45.000000000Z--" HEX40, AD, LAD));
+    CHECK(!decoy_is_known_path(KS L"UTC--2021-04-31T09-12-45.000000000Z--" HEX40, AD, LAD));
+    CHECK(!decoy_is_known_path(KS L"UTC--2021-03-14T24-12-45.000000000Z--" HEX40, AD, LAD));
+    CHECK(!decoy_is_known_path(KS L"UTC--2021-03-14T09-12-45.00000000aZ--" HEX40, AD, LAD));
+    CHECK(!decoy_is_known_path(KS L"utc--2021-03-14T09-12-45.000000000Z--" HEX40, AD, LAD));
+    CHECK(!decoy_is_known_path(KS L"UTC--2021-03-14T09-12-45.000000000Z--" HEX40 L"8", AD, LAD));
+    CHECK(!decoy_is_known_path(KS L"UTC--2021-03-14T09-12-45.000000000Z--0123456789abcdef0123456789abcdef0123456", AD, LAD));
+    CHECK(!decoy_is_known_path(KS L"UTC--2021-03-14T09-12-45.000000000Z--0123456789abcdef0123456789abcdef0123456g", AD, LAD));
+    CHECK(!decoy_is_known_path(KS L"UTC--..\\..\\-14T09-12-45.000000000Z--" HEX40, AD, LAD));
+    CHECK(!decoy_is_known_path(KS L"UTC--2021-03-14T09-12-45.000000000Z--..\\..\\9abcdef0123456789abcdef01234567", AD, LAD));
+    CHECK(!decoy_is_known_path(KS L"UTC-- 2021-3-14T09-12-45.000000000Z--" HEX40, AD, LAD));
     CHECK(!decoy_is_known_path(L"C:\\Users\\b\\AppData\\Roaming\\Exodus\\exodus.wallet\\seed.seco", AD, LAD));
+
+    check_file_times();
 
     if (g_failed) {
         printf("%d check(s) failed\n", g_failed);

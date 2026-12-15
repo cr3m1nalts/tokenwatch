@@ -18,4 +18,12 @@ int decoy_remove(void);
    are the expanded %APPDATA% and %LOCALAPPDATA%. */
 BOOL decoy_is_known_path(const wchar_t *path, const wchar_t *appdata, const wchar_t *local);
 
+/* Random, independent past times for one decoy: created 30 days to ~3 years ago,
+   created <= written <= accessed <= now. FALSE if the CSPRNG fails. */
+BOOL decoy_random_times(FILETIME *created, FILETIME *written, FILETIME *accessed);
+
+/* Creates path (never overwrites) with random content and the given times (testable). */
+BOOL decoy_write_file(const wchar_t *path, const FILETIME *created, const FILETIME *written,
+                      const FILETIME *accessed);
+
 #endif
