@@ -139,9 +139,10 @@ static decision check(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64
     /* Unreadable or not provably the loaded file (access denied, renamed past MAX_PATH,
        renamed, locked or changed since the load): the
        event path proves nothing about the mapped file, unless only admins can write it
-       (then it is outside the threat model whatever is mapped). */
+       (then it is outside the threat model whatever is mapped). A scan path is the
+       process's own loader list, which code in it can point at a System32 file. */
     if (map != DLLGUARD_MAP_OK) {
-        if (path_out[0] && g_os.writable && g_os.writable(path_out, &writable) && !writable)
+        if (!scan && path_out[0] && g_os.writable && g_os.writable(path_out, &writable) && !writable)
             return none;
         /* A program that unpacks DLLs to a temp folder and deletes them on exit (PyInstaller)
            looks like load-then-delete. Still alerts, as ORTA, only when the process is gone,

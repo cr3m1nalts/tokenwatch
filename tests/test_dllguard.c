@@ -802,6 +802,15 @@ static void test_scan_gone_never_uses_path(void)
     CHECK(dllguard_post_load_wait(9, EXE, DLL_B, 0x20000, 0x3000, LOADED));
     dllguard_flush();
     CHECK(g_alerts == 1 && n_hold == 1); /* alerted, path never held */
+    /* An admin-only path is quiet only when the kernel gave it, not the loader list. */
+    g_alerts = 0;
+    g_map_result = DLLGUARD_MAP_FAIL;
+    CHECK(dllguard_post_load(10, EXE, DLL_ADMIN, 0x30000, 0x3000, LOADED));
+    dllguard_flush();
+    CHECK(g_alerts == 0);
+    CHECK(dllguard_post_load_wait(11, EXE, DLL_ADMIN, 0x30000, 0x3000, LOADED)); /* new pid: unsuppressed */
+    dllguard_flush();
+    CHECK(g_alerts == 1);
     dllguard_stop();
 }
 
