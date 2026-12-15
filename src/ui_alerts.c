@@ -439,7 +439,7 @@ static BOOL dll_signer_dn(const wchar_t *path, wchar_t *dn, size_t cch)
 {
     BOOL is_signed = FALSE, microsoft = FALSE;
     return dllcheck_signer(path, NULL, &is_signed, &microsoft, dn, cch) && is_signed &&
-           !microsoft && dn[0] && !wcschr(dn, L';');
+           !microsoft && dn[0] && !wcspbrk(dn, L";\r\n"); /* rules_allow_signer refuses them */
 }
 
 /* Approving one DLL approves every unread suspect DLL of the same program and rule

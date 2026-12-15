@@ -1081,6 +1081,16 @@ static BOOL same_entry(const wchar_t *a, const wchar_t *b)
     return paths_equal(na, nb);
 }
 
+/* No ';' (list separator) and no control character: a line break would start new keys or
+   sections in rules.ini (a signer DN is the certificate's, not ours). */
+static BOOL ini_safe(const wchar_t *s)
+{
+    for (; *s; s++)
+        if (*s == L';' || *s < 0x20)
+            return FALSE;
+    return TRUE;
+}
+
 /* Adds item to / removes every copy of it from the ';' list section/key in rules.ini.
    Caller holds the exclusive lock. Nothing is written when the list would not change;
    *changed (optional) tells whether it did. A list too long to be read back whole is never
@@ -1096,6 +1106,8 @@ static DWORD list_edit(const wchar_t *section, const wchar_t *key, const wchar_t
 
     if (changed)
         *changed = FALSE;
+    if (!ini_safe(item) || !ini_safe(section))
+        return ERROR_INVALID_PARAMETER;
     if (!add && (!g_ini[0] || GetFileAttributesW(g_ini) == INVALID_FILE_ATTRIBUTES))
         return ERROR_SUCCESS;
     e = ini_prepare(section, item);
@@ -1214,7 +1226,7 @@ DWORD rules_allow_signer(const wchar_t *rule_name, const wchar_t *dn)
     int i;
     DWORD e;
 
-    if (!rule_name || !dn || !dn[0] || wcschr(dn, L';') ||
+    if (!rule_name || !dn || !dn[0] || !ini_safe(dn) ||
         wcslen(dn) >= ARRAYSIZE(g_rules[0].signers[0]) ||
         !paths_format(section, ARRAYSIZE(section), L"allow %ls", rule_name))
         return ERROR_INVALID_PARAMETER;

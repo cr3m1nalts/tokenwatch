@@ -648,6 +648,9 @@ static void test_allow_signer(void)
     CHECK(rules_signer_trusted(find(L"edge"), DN));
     CHECK(find(L"edge")->signer_count == 1);
     CHECK(rules_allow_signer(L"edge", L"CN=a;CN=b") == ERROR_INVALID_PARAMETER);
+    /* M5: a DN with a line break would write new sections into rules.ini. */
+    CHECK(rules_allow_signer(L"edge", L"CN=a\r\n[global]\r\nallow=C:\\") == ERROR_INVALID_PARAMETER);
+    CHECK(rules_allow_signer(L"edge", L"CN=a\nO=b") == ERROR_INVALID_PARAMETER);
     CHECK(rules_allow_signer(L"edge", L"") == ERROR_INVALID_PARAMETER);
     CHECK(rules_allow_signer(L"nosuch", DN) == ERROR_NOT_FOUND);
     DeleteFileW(g_ini);
