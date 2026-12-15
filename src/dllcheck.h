@@ -12,6 +12,8 @@
 #define DLLCHECK_CACHE_MAX 512
 
 BOOL dllcheck_writable(const wchar_t *path, BOOL *out);
+/* Same walk without the run-long folder cache: for a decision made once (autostart). */
+BOOL dllcheck_writable_fresh(const wchar_t *path, BOOL *out);
 BOOL dllcheck_signer(const wchar_t *path, HANDLE file, BOOL *is_signed, BOOL *microsoft,
                      wchar_t *signer, size_t cch);
 BOOL dllcheck_sha256(const wchar_t *path, HANDLE file, wchar_t *hex, size_t cch);

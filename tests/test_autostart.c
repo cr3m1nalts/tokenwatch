@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include <wchar.h>
 
 #include "../src/autostart.h"
@@ -52,6 +53,44 @@ static void test_exe_safe(void)
     CHECK(!autostart_exe_safe(L"relative.exe"));
 }
 
+/* S2: only a path that is already final counts; links, SUBST and 8.3 names resolve first. */
+static void test_final_path(void)
+{
+    wchar_t sys[MAX_PATH], dll[MAX_PATH], out[MAX_PATH], shortp[MAX_PATH], tmp[MAX_PATH];
+    wchar_t link[MAX_PATH], via[MAX_PATH], cmd[3 * MAX_PATH];
+
+    if (!GetSystemDirectoryW(sys, MAX_PATH) || !paths_format(dll, MAX_PATH, L"%ls\\kernel32.dll", sys)) {
+        CHECK(FALSE);
+        return;
+    }
+    CHECK(autostart_final_path(dll, out, MAX_PATH) && paths_equal(out, dll));
+    CHECK(!autostart_final_path(L"C:\\tw_no_such_dir\\x.exe", out, MAX_PATH));
+    /* Task Scheduler would expand it from the user's environment. */
+    CHECK(!autostart_exe_safe(L"C:\\%windir%\\System32\\kernel32.dll"));
+    if (GetShortPathNameW(dll, shortp, MAX_PATH) && !paths_equal(shortp, dll)) {
+        CHECK(autostart_final_path(shortp, out, MAX_PATH) && paths_equal(out, dll));
+        CHECK(!autostart_exe_safe(shortp));
+    }
+    /* A junction to System32: the target is admin-only, the link is the user's. */
+    if (GetTempPathW(MAX_PATH, tmp) &&
+        paths_format(link, MAX_PATH, L"%lstw-as-%lu", tmp, GetCurrentProcessId()) &&
+        paths_format(via, MAX_PATH, L"%ls\\kernel32.dll", link) &&
+        paths_format(cmd, ARRAYSIZE(cmd), L"mklink /J \"%ls\" \"%ls\" >NUL", link, sys)) {
+        CHECK(_wsystem(cmd) == 0);
+        CHECK(autostart_final_path(via, out, MAX_PATH) && paths_equal(out, dll));
+        CHECK(!autostart_exe_safe(via));
+        RemoveDirectoryW(link); /* the junction only */
+    }
+}
+
+/* Read-only: reading the task's own path works whether or not one exists. */
+static void test_check_task(void)
+{
+    BOOL exists = TRUE, safe = FALSE;
+    CHECK(SUCCEEDED(autostart_check_task(&exists, &safe)));
+    CHECK(exists || safe);
+}
+
 /* Read-only: the COM plumbing works and a task for another path does not count. */
 static void test_query(void)
 {
@@ -66,6 +105,8 @@ int main(void)
     test_same_path();
     test_exe_safe();
     test_query();
+    test_final_path();
+    test_check_task();
     if (g_failed) {
         printf("%d check(s) failed\n", g_failed);
         return 1;

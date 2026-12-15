@@ -17,12 +17,12 @@ BOOL autostart_gate(BOOL checked, BOOL writable)
     return checked && !writable;
 }
 
-BOOL autostart_same_path(const wchar_t *action, const wchar_t *exe)
+/* A task action path without its quotes, into p[MAX_PATH]. */
+static BOOL unquote(const wchar_t *action, wchar_t *p)
 {
-    wchar_t p[MAX_PATH];
     size_t n;
 
-    if (!action || !exe)
+    if (!action)
         return FALSE;
     n = wcslen(action);
     if (n >= 2 && action[0] == L'"' && action[n - 1] == L'"') {
@@ -30,27 +30,80 @@ BOOL autostart_same_path(const wchar_t *action, const wchar_t *exe)
             return FALSE;
         wmemcpy(p, action + 1, n - 2);
         p[n - 2] = 0;
-    } else if (!paths_copy(p, MAX_PATH, action)) {
+        return TRUE;
+    }
+    return paths_copy(p, MAX_PATH, action);
+}
+
+BOOL autostart_same_path(const wchar_t *action, const wchar_t *exe)
+{
+    wchar_t p[MAX_PATH];
+    return exe && unquote(action, p) && paths_equal(p, exe);
+}
+
+BOOL autostart_final_path(const wchar_t *path, wchar_t *out, size_t cch)
+{
+    wchar_t buf[MAX_PATH + 8];
+    DWORD n;
+    HANDLE h = CreateFileW(path, FILE_READ_ATTRIBUTES,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                           OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE)
+        return FALSE;
+    n = GetFinalPathNameByHandleW(h, buf, ARRAYSIZE(buf), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+    CloseHandle(h);
+    if (n == 0 || n >= ARRAYSIZE(buf)) {
+        if (n)
+            SetLastError(ERROR_FILENAME_EXCED_RANGE);
         return FALSE;
     }
-    return paths_equal(p, exe);
+    /* A local drive letter only; a share comes back as \\?\UNC\... */
+    if (wcsncmp(buf, L"\\\\?\\", 4) != 0 || !iswalpha(buf[4]) || buf[5] != L':' || buf[6] != L'\\') {
+        SetLastError(ERROR_BAD_PATHNAME);
+        return FALSE;
+    }
+    return paths_copy(out, cch, buf + 4);
 }
 
 BOOL autostart_self(wchar_t *exe, size_t cch)
 {
-    DWORD n = GetModuleFileNameW(NULL, exe, (DWORD)cch);
-    if (n == 0 || n >= cch) {
+    wchar_t mod[MAX_PATH];
+    DWORD n = GetModuleFileNameW(NULL, mod, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) {
         if (n)
             SetLastError(ERROR_INSUFFICIENT_BUFFER);
         return FALSE;
     }
-    return TRUE;
+    /* Started through a junction or SUBST drive: the task gets the real path. */
+    return autostart_final_path(mod, exe, cch);
 }
 
 BOOL autostart_exe_safe(const wchar_t *exe)
 {
-    BOOL writable = TRUE;
-    BOOL checked = dllcheck_writable(exe, &writable); /* before reading writable */
+    wchar_t final[MAX_PATH], p[MAX_PATH], root[4] = L"C:\\", *s;
+    BOOL writable = TRUE, checked;
+    DWORD attr;
+
+    /* Task Scheduler expands %VAR% in the action from the user's environment. A path that
+       is not already final (junction, SUBST, 8.3 name, share) could resolve elsewhere later. */
+    if (!exe || wcschr(exe, L'%') || !autostart_final_path(exe, final, MAX_PATH) ||
+        !paths_equal(final, exe) || !paths_copy(p, MAX_PATH, exe))
+        return FALSE;
+    root[0] = exe[0];
+    if (GetDriveTypeW(root) != DRIVE_FIXED)
+        return FALSE;
+    /* No link anywhere on the way: its owner could retarget it after this check. */
+    for (;;) {
+        attr = GetFileAttributesW(p);
+        if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_REPARSE_POINT))
+            return FALSE;
+        s = wcsrchr(p, L'\\');
+        if (!s || s == p + 2)
+            break; /* the drive root is next: not a link */
+        *s = 0;
+    }
+    /* Uncached: a folder loosened since it was first seen this run must count. */
+    checked = dllcheck_writable_fresh(exe, &writable); /* before reading writable */
     return autostart_gate(checked, writable);
 }
 
@@ -96,7 +149,9 @@ static HRESULT open_root(session *s)
     return hr;
 }
 
-HRESULT autostart_query(const wchar_t *exe, BOOL *on)
+/* Reads \TokenWatch: *exists, *enabled and, when it has exactly one exec action, that
+   action's path (*path, else NULL; caller frees). */
+static HRESULT read_task(BOOL *exists, VARIANT_BOOL *enabled, BSTR *path)
 {
     session s = { 0 };
     IRegisteredTask *task = NULL;
@@ -104,12 +159,13 @@ HRESULT autostart_query(const wchar_t *exe, BOOL *on)
     IActionCollection *acts = NULL;
     IAction *act = NULL;
     IExecAction *ex = NULL;
-    BSTR name = NULL, path = NULL;
-    VARIANT_BOOL enabled = VARIANT_FALSE;
+    BSTR name = NULL;
     LONG count = 0;
     HRESULT hr = open_root(&s);
 
-    *on = FALSE;
+    *exists = FALSE;
+    *enabled = VARIANT_FALSE;
+    *path = NULL;
     if (FAILED(hr))
         return hr;
     name = SysAllocString(TASK_NAME);
@@ -117,7 +173,8 @@ HRESULT autostart_query(const wchar_t *exe, BOOL *on)
     if (hr == E_NO_TASK) {
         hr = S_OK;
     } else if (SUCCEEDED(hr)) {
-        hr = IRegisteredTask_get_Enabled(task, &enabled);
+        *exists = TRUE;
+        hr = IRegisteredTask_get_Enabled(task, enabled);
         if (SUCCEEDED(hr))
             hr = IRegisteredTask_get_Definition(task, &def);
         if (SUCCEEDED(hr))
@@ -129,10 +186,8 @@ HRESULT autostart_query(const wchar_t *exe, BOOL *on)
         if (SUCCEEDED(hr) && act)
             hr = IAction_QueryInterface(act, &IID_IExecAction, (void **)&ex);
         if (SUCCEEDED(hr) && ex)
-            hr = IExecAction_get_Path(ex, &path);
-        *on = SUCCEEDED(hr) && enabled && autostart_same_path(path, exe);
+            hr = IExecAction_get_Path(ex, path);
     }
-    SysFreeString(path);
     SysFreeString(name);
     if (ex)
         IExecAction_Release(ex);
@@ -145,6 +200,33 @@ HRESULT autostart_query(const wchar_t *exe, BOOL *on)
     if (task)
         IRegisteredTask_Release(task);
     close_root(&s);
+    if (FAILED(hr)) {
+        SysFreeString(*path);
+        *path = NULL;
+    }
+    return hr;
+}
+
+HRESULT autostart_query(const wchar_t *exe, BOOL *on)
+{
+    BOOL exists;
+    VARIANT_BOOL enabled;
+    BSTR path;
+    HRESULT hr = read_task(&exists, &enabled, &path);
+    *on = SUCCEEDED(hr) && exists && enabled && autostart_same_path(path, exe);
+    SysFreeString(path);
+    return hr;
+}
+
+HRESULT autostart_check_task(BOOL *exists, BOOL *safe)
+{
+    wchar_t p[MAX_PATH];
+    VARIANT_BOOL enabled;
+    BSTR path;
+    HRESULT hr = read_task(exists, &enabled, &path);
+    /* Enabled or not: whoever can enable it later would run what it names. */
+    *safe = SUCCEEDED(hr) && (!*exists || (unquote(path, p) && autostart_exe_safe(p)));
+    SysFreeString(path);
     return hr;
 }
 

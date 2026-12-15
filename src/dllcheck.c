@@ -84,7 +84,7 @@ static BOOL dir_rights(const wchar_t *dir, DWORD *granted)
     return TRUE;
 }
 
-BOOL dllcheck_writable(const wchar_t *path, BOOL *out)
+static BOOL writable_walk(const wchar_t *path, BOOL *out, BOOL cached)
 {
     wchar_t p[MAX_PATH], *s;
     DWORD granted;
@@ -104,12 +104,22 @@ BOOL dllcheck_writable(const wchar_t *path, BOOL *out)
             s[1] = 0;
         else
             *s = 0;
-        if (!dir_rights(p, &granted))
+        if (!(cached ? dir_rights(p, &granted) : paths_untrusted_rights(p, &granted)))
             return FALSE;
         *out = (granted & (parent ? PARENT_MASK : ANCESTOR_MASK)) != 0;
         parent = FALSE;
     }
     return TRUE;
+}
+
+BOOL dllcheck_writable(const wchar_t *path, BOOL *out)
+{
+    return writable_walk(path, out, TRUE);
+}
+
+BOOL dllcheck_writable_fresh(const wchar_t *path, BOOL *out)
+{
+    return writable_walk(path, out, FALSE);
 }
 
 static BOOL hash_file(HANDLE h, wchar_t *hex)

@@ -17,12 +17,19 @@
     L"örneğin C:\\Program Files\\TokenWatch. Başka bir klasörde herhangi bir program exe'yi "          \
     L"değiştirip bir sonraki oturum açılışında yönetici yetkisi alabilir."
 
-/* Full path of the running exe. FALSE (last error set) if it does not fit. */
+/* Final path of the running exe (autostart_final_path). FALSE (last error set) on failure. */
 BOOL autostart_self(wchar_t *exe, size_t cch);
-/* TRUE if exe and every folder above it are admin-only (dllcheck_writable). */
+/* Final path of an existing file (links, SUBST drives and 8.3 names resolved), without the
+   \\?\ prefix. FALSE unless it is on a drive letter (no share). */
+BOOL autostart_final_path(const wchar_t *path, wchar_t *out, size_t cch);
+/* TRUE if exe is already its own final path, has no '%', sits on a fixed drive, no part of it
+   is a reparse point, and exe and every folder above it are admin-only (uncached walk). */
 BOOL autostart_exe_safe(const wchar_t *exe);
 /* *on: the task exists, is enabled and starts exe. */
 HRESULT autostart_query(const wchar_t *exe, BOOL *on);
+/* *exists: there is a \TokenWatch task; *safe: there is none, or its single exec action
+   passes autostart_exe_safe (whatever exe runs now). */
+HRESULT autostart_check_task(BOOL *exists, BOOL *safe);
 /* Creates or replaces the task for exe; AUTOSTART_E_UNSAFE without touching it. */
 HRESULT autostart_enable(const wchar_t *exe);
 /* Deletes the task; S_OK if there is none. */

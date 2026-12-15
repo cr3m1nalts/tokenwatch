@@ -69,30 +69,29 @@ static int set_autostart(BOOL on)
     return FAILED(hr) ? 1 : 0;
 }
 
-/* The logon task runs this path as admin with no prompt. If the exe or a folder above it
-   became writable by non-admins since it was set up, turn the task off instead of keeping
-   it. This catches an ACL that changed, not an exe already swapped (that one runs its own
-   code). This run goes on: starting by hand from any folder is allowed. */
+/* The logon task runs its path as admin with no prompt. If that exe or a folder above it
+   became writable by non-admins since it was set up (or the path is gone, or now goes
+   through a link), turn the task off instead of keeping it. The task's own path is checked,
+   whichever exe runs now. This catches an ACL that changed, not an exe already swapped (that
+   one runs its own code). This run goes on: starting by hand from any folder is allowed. */
 static void check_autostart(void)
 {
-    wchar_t exe[MAX_PATH];
-    BOOL on = FALSE;
+    BOOL exists = FALSE, safe = TRUE;
     HRESULT hr;
 
-    if (!autostart_self(exe, MAX_PATH) || FAILED(autostart_query(exe, &on)) || !on ||
-        autostart_exe_safe(exe))
+    if (FAILED(autostart_check_task(&exists, &safe)) || safe)
         return;
     hr = autostart_disable();
-    fwprintf(stderr, L"uyarı: exe'nin klasörü yönetici olmayanlarca yazılabiliyor; Windows açılınca başlatma "
+    fwprintf(stderr, L"uyarı: başlatma görevinin exe'si güvenli bir yerde değil; Windows açılınca başlatma "
                      L"%ls (0x%08lX)\n", SUCCEEDED(hr) ? L"kapatıldı" : L"kapatılamadı", (unsigned long)hr);
     ui_notice(AUTOSTART_TITLE,
-              SUCCEEDED(hr) ? L"TokenWatch'ın exe'si ya da üstündeki bir klasör artık yönetici olmayanlarca "
-                              L"yazılabiliyor. Herhangi bir program exe'yi değiştirip bir sonraki oturum "
-                              L"açılışında yönetici yetkisi alabileceği için Windows açılınca başlatma "
-                              L"kapatıldı. Exe'yi C:\\Program Files\\TokenWatch gibi yalnızca yöneticilerin "
-                              L"yazabildiği bir klasöre taşıyıp ayarı yeniden açın."
-                            : L"TokenWatch'ın exe'si ya da üstündeki bir klasör artık yönetici olmayanlarca "
-                              L"yazılabiliyor, ama Windows açılınca başlatma kapatılamadı. Görev "
+              SUCCEEDED(hr) ? L"Windows açılınca başlatma görevinin çalıştırdığı exe ya da üstündeki bir klasör "
+                              L"artık yönetici olmayanlarca yazılabiliyor (ya da exe yerinde değil). Herhangi "
+                              L"bir program exe'yi değiştirip bir sonraki oturum açılışında yönetici yetkisi "
+                              L"alabileceği için Windows açılınca başlatma kapatıldı. Exe'yi C:\\Program Files\\TokenWatch "
+                              L"gibi yalnızca yöneticilerin yazabildiği bir klasöre taşıyıp ayarı yeniden açın."
+                            : L"Windows açılınca başlatma görevinin çalıştırdığı exe ya da üstündeki bir klasör "
+                              L"artık yönetici olmayanlarca yazılabiliyor, ama Windows açılınca başlatma kapatılamadı. Görev "
                               L"Zamanlayıcı'dan TokenWatch görevini silin ya da exe'yi yalnızca yöneticilerin "
                               L"yazabildiği bir klasöre taşıyın.",
               TRUE);
