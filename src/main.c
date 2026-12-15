@@ -407,10 +407,12 @@ static VOID CALLBACK lost_timer(HWND hwnd, UINT msg, UINT_PTR id, DWORD time)
     check_lost();
 }
 
-static void main_loop(void)
+/* TRUE if it ended because the ETW session did, not on a stop request. */
+static BOOL main_loop(void)
 {
     HANDLE waits[3];
     MSG msg;
+    BOOL etw_ended = FALSE;
     /* A thread timer, not the wait's timeout: that one restarted on every wake, so a steady
        alert stream starved the check, and modal loops (dialogs, tray menu) dispatch it too. */
     UINT_PTR timer = SetTimer(NULL, 0, LOST_CHECK_MS, lost_timer);
@@ -431,6 +433,7 @@ static void main_loop(void)
             break;
         if (r == WAIT_OBJECT_0 + 1) {
             fwprintf(stderr, L"uyarı: ETW oturumu beklenmedik şekilde kapandı\n");
+            etw_ended = TRUE;
             break;
         }
         if (r == WAIT_OBJECT_0 + 2) {
@@ -449,6 +452,7 @@ static void main_loop(void)
     }
     if (timer)
         KillTimer(NULL, timer);
+    return etw_ended;
 }
 
 static BOOL is_elevated(void)
@@ -554,7 +558,7 @@ static int run(void)
 {
     DWORD rc;
     HANDLE scan = NULL;
-    BOOL dll_ok, stop_squatted = FALSE;
+    BOOL dll_ok, stop_squatted = FALSE, etw_ended;
     wchar_t twdir[MAX_PATH];
 
     /* Check first, so a non-elevated run creates nothing under %ProgramData%. */
@@ -658,7 +662,7 @@ static int run(void)
     wprintf(L"izleniyor (çıkmak için tepsi > Çıkış ya da tokenwatch --stop)\n");
     fflush(stdout);
 
-    main_loop();
+    etw_ended = main_loop();
     etw_stop();
     /* Stop wakes a scan waiting for queue space; it then ends at its next post. */
     dllguard_stop();
@@ -666,11 +670,21 @@ static int run(void)
         WaitForSingleObject(scan, INFINITE);
         CloseHandle(scan);
     }
+    if (etw_ended) {
+        /* Stopped from outside (another admin tool) or failed: monitoring is off, say so. */
+        decision d = { SEV_YUKSEK, L"izleme durdu", rules_etw_lost(), NULL, NULL, 0,
+                       L"ETW oturumu beklenmedik şekilde kapandı; TokenWatch artık izlemiyor" };
+        alert_emit(&d, 0, NULL);
+    }
     alert_drain();
+    if (etw_ended)
+        ui_notice(L"TokenWatch", L"İzleme oturumu (ETW) beklenmedik şekilde kapandı; TokenWatch artık "
+                                 L"izlemiyor ve kapanacak. Başka bir yönetici aracı oturumu durdurmuş "
+                                 L"olabilir. TokenWatch'ı yeniden başlatın.", TRUE);
     ui_shutdown();
     alert_shutdown();
     wprintf(L"oturum kapatıldı\n");
-    return 0;
+    return etw_ended ? 1 : 0;
 }
 
 /* A window app has no console: unless the caller captures stderr (test scripts do), both
