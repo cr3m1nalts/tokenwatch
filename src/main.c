@@ -1,5 +1,7 @@
 #include <fcntl.h>
 #include <io.h>
+#include <aclapi.h>
+#include <sddl.h>
 #include <stdio.h>
 #include <wchar.h>
 
@@ -26,6 +28,24 @@ static HANDLE g_stop_event;
 /* Global\ and created by an elevated process: only admins can open it to stop the monitor,
    and a second start finds it (the second start would stop the first one's ETW session). */
 #define STOP_EVENT_NAME L"Global\\TokenWatch-stop"
+/* Owner Administrators whatever the owner policy, so a second start can tell a real
+   TokenWatch from a non-admin who made the name first (anyone can create Global events). */
+#define STOP_EVENT_SDDL L"O:BAD:P(A;;GA;;;SY)(A;;GA;;;BA)"
+
+/* TRUE if the object's owner is Administrators or SYSTEM. h needs READ_CONTROL. */
+static BOOL admin_owned(HANDLE h)
+{
+    PSECURITY_DESCRIPTOR sd = NULL;
+    PSID owner = NULL;
+    BOOL ok;
+    if (GetSecurityInfo(h, SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION, &owner, NULL, NULL, NULL,
+                        &sd) != ERROR_SUCCESS)
+        return FALSE;
+    ok = owner && (IsWellKnownSid(owner, WinBuiltinAdministratorsSid) ||
+                   IsWellKnownSid(owner, WinLocalSystemSid));
+    LocalFree(sd);
+    return ok;
+}
 
 static void print_usage(void)
 {
@@ -517,7 +537,7 @@ static int run(void)
 {
     DWORD rc;
     HANDLE scan = NULL;
-    BOOL dll_ok;
+    BOOL dll_ok, stop_squatted = FALSE;
     wchar_t twdir[MAX_PATH];
 
     /* Check first, so a non-elevated run creates nothing under %ProgramData%. */
@@ -525,14 +545,35 @@ static int run(void)
         fwprintf(stderr, L"hata: yönetici yetkisi gerekli. Terminali yönetici olarak açın.\n");
         return 1;
     }
-    g_stop_event = CreateEventW(NULL, TRUE, FALSE, STOP_EVENT_NAME);
-    if (g_stop_event && GetLastError() == ERROR_ALREADY_EXISTS) {
-        /* Already running: show that one instead of starting a second monitor. */
-        HWND tray = FindWindowW(ALERT_TRAY_CLASS, NULL);
-        if (tray)
-            PostMessageW(tray, RegisterWindowMessageW(ALERT_SHOW_MESSAGE), 0, 0);
-        CloseHandle(g_stop_event);
-        return 0;
+    {
+        SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, FALSE };
+        DWORD err;
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(STOP_EVENT_SDDL, SDDL_REVISION_1,
+                                                                  &sa.lpSecurityDescriptor, NULL)) {
+            fwprintf(stderr, L"hata: başlatılamadı (%lu)\n", GetLastError());
+            return 1;
+        }
+        g_stop_event = CreateEventW(&sa, TRUE, FALSE, STOP_EVENT_NAME);
+        err = GetLastError();
+        LocalFree(sa.lpSecurityDescriptor);
+        if (g_stop_event && err == ERROR_ALREADY_EXISTS && admin_owned(g_stop_event)) {
+            /* Already running: show that one instead of starting a second monitor. */
+            HWND tray = FindWindowW(ALERT_TRAY_CLASS, NULL);
+            if (tray)
+                PostMessageW(tray, RegisterWindowMessageW(ALERT_SHOW_MESSAGE), 0, 0);
+            CloseHandle(g_stop_event);
+            return 0;
+        }
+        /* A non-admin made the name first (theirs, or locked us out): monitor anyway with a
+           private event, so tray Çıkış still works; only --stop cannot reach this run. */
+        if ((g_stop_event && err == ERROR_ALREADY_EXISTS) || (!g_stop_event && err == ERROR_ACCESS_DENIED)) {
+            if (g_stop_event)
+                CloseHandle(g_stop_event);
+            g_stop_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+            stop_squatted = TRUE;
+        } else {
+            SetLastError(err);
+        }
     }
     if (!g_stop_event) {
         fwprintf(stderr, L"hata: başlatılamadı (%lu)\n", GetLastError());
@@ -584,6 +625,13 @@ static int run(void)
         ui_set_status(&st);
     }
     check_autostart();
+    if (stop_squatted) {
+        decision d = { SEV_YUKSEK, L"durdurma nesnesi ele geçirilmiş", rules_etw_lost(), NULL, NULL, 0,
+                       L"başka bir program Global\\TokenWatch-stop nesnesini önce oluşturdu; izleme sürüyor "
+                       L"ama tokenwatch --stop bu oturumu durduramaz" };
+        fwprintf(stderr, L"uyarı: %ls\n", d.why);
+        alert_emit(&d, 0, NULL);
+    }
     /* Own thread: main_loop keeps draining alerts while the scan fills the queue. Not
        without a worker: nothing would free space and stop could not wake the scan. */
     if (dll_ok)
