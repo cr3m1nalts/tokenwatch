@@ -712,7 +712,7 @@ static void test_pinned_exe(void)
     setup(FALSE);
     edge = find(L"edge");
     rules_add(L"steam", L"C:\\PF\\Steam\\config", NULL, L"C:\\PF\\Steam");
-    rules_add_pinned(NV_EXE, L"CN=NVIDIA Corporation, O=NVIDIA Corporation");
+    rules_add_pinned(NV_EXE, L"CN=NVIDIA Corporation, O=NVIDIA Corporation", FALSE);
     steam = find(L"steam");
     CHECK(steam && steam->pinned_count == 1);
     CHECK(!rules_allowed(steam, 10, NV_EXE)); /* no checker: the pin cannot hold */
@@ -725,6 +725,12 @@ static void test_pinned_exe(void)
     CHECK(!rules_allowed(steam, 10, L"C:\\Users\\a\\Downloads\\nvcontainer.exe"));
     CHECK(!rules_allowed(edge, 10, NV_EXE));
     CHECK(!rules_proc_access_allowed(steam, 10, NV_EXE)); /* files only */
+    CHECK(!rules_orta_reader(steam, 10, NV_EXE));
+    /* An ORTA entry is never allowed, only lowered. */
+    rules_add(L"brave", L"C:\\U\\Brave\\User Data", NULL, L"C:\\PF\\Brave");
+    rules_add_pinned(NV_EXE, L"CN=NVIDIA Corporation, O=NVIDIA Corporation", TRUE);
+    CHECK(!rules_allowed(find(L"brave"), 10, NV_EXE));
+    CHECK(rules_orta_reader(find(L"brave"), 10, NV_EXE));
     g_sig_dn = L"C=US, O=Evil LLC, CN=NVIDIA Corporation";
     CHECK(!rules_allowed(steam, 10, NV_EXE));
     g_sig_dn = L"O=Nvidia Corporation, CN=Nvidia Corporation"; /* case-sensitive, like pins */
@@ -756,8 +762,12 @@ static void test_proc_access_system(void)
         /* Built-in pinned exes are expanded exact paths (where the rule is installed). */
         for (i = 0; i < rules_count(); i++)
             if (wcscmp(rules_get(i)->name, L"steam") == 0)
-                CHECK(rules_get(i)->pinned_count == 1 &&
+                CHECK(rules_get(i)->pinned_count == 1 && !rules_get(i)->pinned[0].orta &&
                       wcsstr(rules_get(i)->pinned[0].exe, L"\\NvContainer\\nvcontainer.exe") &&
+                      !wcschr(rules_get(i)->pinned[0].exe, L'%'));
+            else if (wcscmp(rules_get(i)->name, L"brave") == 0)
+                CHECK(rules_get(i)->pinned_count == 1 && rules_get(i)->pinned[0].orta &&
+                      wcsstr(rules_get(i)->pinned[0].exe, L"\\ClickToRun\\OfficeC2RClient.exe") &&
                       !wcschr(rules_get(i)->pinned[0].exe, L'%'));
     }
     rules_add(L"steam", L"C:\\PF\\Steam\\config", NULL, L"C:\\PF\\Steam");

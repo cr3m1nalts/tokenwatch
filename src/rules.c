@@ -61,7 +61,7 @@ typedef struct {
     const wchar_t *signers[RULE_MAX_SIGNER]; /* DNs as dllcheck_signer prints them */
     BOOL descendant_dup_ok; /* see rule.descendant_dup_ok; off unless set here */
     const wchar_t *pins[RULE_MAX_SIGNER]; /* see rule.pins */
-    struct { const wchar_t *exe, *pin; } pinned[RULE_MAX_PINNED]; /* see rule_pinned_exe */
+    struct { const wchar_t *exe, *pin; BOOL orta; } pinned[RULE_MAX_PINNED]; /* see rule_pinned_exe */
 } rule_template;
 
 static const rule_template DEFAULT_RULES[] = {
@@ -77,7 +77,12 @@ static const rule_template DEFAULT_RULES[] = {
       /* Google-signed component DLLs (chrome_screen_ai.dll, Widevine) under User Data. */
       { L"OID.1.3.6.1.4.1.311.60.2.1.3=US, OID.1.3.6.1.4.1.311.60.2.1.2=Delaware, "
         L"OID.2.5.4.15=Private Organization, SERIALNUMBER=3582691, C=US, S=California, "
-        L"L=Mountain View, O=Google LLC, CN=Google LLC" } },
+        L"L=Mountain View, O=Google LLC, CN=Google LLC" },
+      FALSE, { NULL },
+      /* Office Click-to-Run read Brave's "Local State" (2026-12 run). Still told, as ORTA:
+         no reason for it to read a browser profile is known. */
+      { { L"%CommonProgramFiles%\\microsoft shared\\ClickToRun\\OfficeC2RClient.exe",
+          L"CN=Microsoft Corporation, O=Microsoft Corporation", TRUE } } },
     { L"firefox", &GUIDE_BROWSER, L"%APPDATA%\\Mozilla\\Firefox\\Profiles", FIREFOX_LEAVES,
       { L"%ProgramFiles%\\Mozilla Firefox" } },
     { L"discord", &GUIDE_DISCORD, L"%APPDATA%\\discord\\Local Storage\\leveldb", NULL,
@@ -479,14 +484,15 @@ void rules_add(const wchar_t *name, const wchar_t *prefix, const wchar_t *const 
     g_rule_count++;
 }
 
-void rules_add_pinned(const wchar_t *exe, const wchar_t *pin)
+void rules_add_pinned(const wchar_t *exe, const wchar_t *pin, BOOL orta)
 {
     rule *r = g_rule_count ? &g_rules[g_rule_count - 1] : NULL;
     if (!r || r->pinned_count >= RULE_MAX_PINNED ||
         !paths_copy(r->pinned[r->pinned_count].exe, MAX_PATH, exe))
         return;
     paths_normalize(r->pinned[r->pinned_count].exe);
-    r->pinned[r->pinned_count++].pin = pin;
+    r->pinned[r->pinned_count].pin = pin;
+    r->pinned[r->pinned_count++].orta = orta;
 }
 
 void rules_add_decoy(const wchar_t *path)
@@ -602,8 +608,10 @@ void rules_init(void)
             if (paths_copy(r->pins[r->pin_count], ARRAYSIZE(r->pins[0]), t->pins[j]))
                 r->pin_count++;
         for (j = 0; j < RULE_MAX_PINNED && t->pinned[j].exe; j++)
-            if (expand(t->pinned[j].exe, r->pinned[r->pinned_count].exe))
-                r->pinned[r->pinned_count++].pin = t->pinned[j].pin;
+            if (expand(t->pinned[j].exe, r->pinned[r->pinned_count].exe)) {
+                r->pinned[r->pinned_count].pin = t->pinned[j].pin;
+                r->pinned[r->pinned_count++].orta = t->pinned[j].orta;
+            }
         g_rule_count++;
     }
     {
@@ -890,12 +898,12 @@ static BOOL signed_ok(const rule *r, DWORD pid, const wchar_t *exe)
     return ok;
 }
 
-/* Pin of r's pinned entry for exactly exe, or NULL. Caller holds g_lock. */
-static const wchar_t *pinned_locked(const rule *r, const wchar_t *exe)
+/* Pin of r's pinned entry (ORTA or not) for exactly exe, or NULL. Caller holds g_lock. */
+static const wchar_t *pinned_locked(const rule *r, const wchar_t *exe, BOOL orta)
 {
     int i;
     for (i = 0; exe && i < r->pinned_count; i++)
-        if (paths_equal(exe, r->pinned[i].exe))
+        if (!r->pinned[i].orta == !orta && paths_equal(exe, r->pinned[i].exe))
             return r->pinned[i].pin;
     return NULL;
 }
@@ -914,7 +922,7 @@ static BOOL allowed(const rule *r, DWORD pid, const wchar_t *exe, BOOL pinned_ok
     AcquireSRWLockShared(&g_lock);
     v = allowed_locked(r, pid, exe);
     if (v == DENIED && pinned_ok)
-        pin = pinned_locked(r, exe);
+        pin = pinned_locked(r, exe, FALSE);
     ReleaseSRWLockShared(&g_lock);
     return v == ALLOWED || (v == ALLOWED_IF_SIGNED && signed_ok(r, pid, exe)) ||
            (pin && pinned_signed(pid, exe, pin));
@@ -923,6 +931,15 @@ static BOOL allowed(const rule *r, DWORD pid, const wchar_t *exe, BOOL pinned_ok
 BOOL rules_allowed(const rule *r, DWORD pid, const wchar_t *exe)
 {
     return allowed(r, pid, exe, TRUE);
+}
+
+BOOL rules_orta_reader(const rule *r, DWORD pid, const wchar_t *exe)
+{
+    const wchar_t *pin;
+    AcquireSRWLockShared(&g_lock);
+    pin = pinned_locked(r, exe, TRUE);
+    ReleaseSRWLockShared(&g_lock);
+    return pin && pinned_signed(pid, exe, pin);
 }
 
 BOOL rules_proc_access_allowed(const rule *r, DWORD pid, const wchar_t *exe)

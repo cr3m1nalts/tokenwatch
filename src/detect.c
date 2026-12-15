@@ -234,7 +234,8 @@ decision detect_event(const tw_event *ev)
         {
             static wchar_t why[DECISION_WHY_CCH]; /* ETW thread only; alert_emit copies it */
             const tracked_file *f = &g_files[i];
-            decision d = make(ev, r, SEV_YUKSEK, L"okudu", f->path);
+            decision d = make(ev, r, rules_orta_reader(r, ev->pid, ev->exe) ? SEV_ORTA : SEV_YUKSEK,
+                              L"okudu", f->path);
             if (d.sev != SEV_NONE && f->opener_pid != ev->pid &&
                 paths_format(why, ARRAYSIZE(why), L"açan başka süreç: %ls pid %lu, %llu ms önce; okuma bayrakları 0x%lX",
                              f->opener, f->opener_pid, ev->time_ms - f->opened, ev->io_flags))

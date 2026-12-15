@@ -18,6 +18,7 @@
 typedef struct {
     wchar_t exe[MAX_PATH]; /* expanded, normalized */
     const wchar_t *pin;
+    BOOL orta; /* FALSE: may touch the rule's files; TRUE: its reads alert ORTA, not YÜKSEK */
 } rule_pinned_exe;
 
 /* Response steps shown after a high severity alert (window detail pane and console). */
@@ -72,7 +73,7 @@ void rules_add(const wchar_t *name, const wchar_t *prefix, const wchar_t *const 
                const wchar_t *allow);
 void rules_add_decoy(const wchar_t *path);
 /* Adds a pinned exe entry (see rule_pinned_exe) to the last rule added. */
-void rules_add_pinned(const wchar_t *exe, const wchar_t *pin);
+void rules_add_pinned(const wchar_t *exe, const wchar_t *pin, BOOL orta);
 
 int rules_count(void);
 const rule *rules_get(int i);
@@ -109,8 +110,11 @@ BOOL rules_raw_disk_enabled(void);
 
 /* TRUE if the process may touch files of r: global allow list, or r's own allow prefixes
    with a valid signature matching r's pins (when a checker is set), or one of r's pinned
-   exes whose signer matches its pin (never without a checker). exe may be NULL. */
+   exes (not ORTA) whose signer matches its pin (never without a checker). exe may be NULL. */
 BOOL rules_allowed(const rule *r, DWORD pid, const wchar_t *exe);
+
+/* TRUE if exe is one of r's ORTA pinned exes and its signer matches the entry's pin. */
+BOOL rules_orta_reader(const rule *r, DWORD pid, const wchar_t *exe);
 
 /* rules_allowed (without pinned exes: those are for files only) plus System32 processes
    that routinely open others (csrss, lsass, services, svchost, taskmgr). For foreign

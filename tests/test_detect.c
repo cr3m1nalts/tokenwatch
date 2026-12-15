@@ -395,6 +395,54 @@ static void test_debug_port_start(void)
                     L"chrome.exe --remote-debugging-port=9222") == SEV_NONE);
 }
 
+static BOOL g_sig_ok;
+static const wchar_t *g_sig_dn;
+static BOOL sig_stub(DWORD pid, const wchar_t *exe, BOOL any_folder, const wchar_t **dn)
+{
+    (void)pid;
+    (void)exe;
+    *dn = any_folder ? g_sig_dn : NULL; /* admin-only folder */
+    return g_sig_ok;
+}
+
+/* Office Click-to-Run reading a Brave profile file: ORTA, only for that exact path with a
+   Microsoft signer. */
+static void test_orta_reader(void)
+{
+    static const wchar_t C2R[] =
+        L"C:\\PF\\Common Files\\microsoft shared\\ClickToRun\\OfficeC2RClient.exe";
+    static const wchar_t MS_DN[] = L"C=US, S=Washington, L=Redmond, O=Microsoft Corporation, "
+                                   L"CN=Microsoft Corporation";
+    static const wchar_t ELSEWHERE[] = L"C:\\Users\\a\\Downloads\\OfficeC2RClient.exe";
+    rules_set_signature_check(sig_stub);
+    g_sig_ok = TRUE;
+    g_sig_dn = MS_DN;
+    setup();
+    rules_add_pinned(C2R, L"CN=Microsoft Corporation, O=Microsoft Corporation", TRUE);
+    CHECK(send(EV_CREATE, 30, C2R, 0x61, COOKIES, 1000) == SEV_ORTA); /* still not allowed */
+    CHECK(send(EV_CREATE, 10, CHROME, 0x62, COOKIES, 1000) == SEV_NONE);
+    CHECK(send(EV_READ, 30, C2R, 0x62, NULL, 1001) == SEV_NONE); /* ORTA, as the open above */
+    setup();
+    rules_add_pinned(C2R, L"CN=Microsoft Corporation, O=Microsoft Corporation", TRUE);
+    CHECK(send(EV_CREATE, 10, CHROME, 0x63, COOKIES, 1000) == SEV_NONE);
+    CHECK(send(EV_READ, 30, C2R, 0x63, NULL, 1001) == SEV_ORTA);
+    CHECK(send(EV_READ, 31, ELSEWHERE, 0x63, NULL, 1002) == SEV_YUKSEK);
+    setup();
+    rules_add_pinned(C2R, L"CN=Microsoft Corporation, O=Microsoft Corporation", TRUE);
+    g_sig_dn = L"C=US, O=Evil LLC, CN=Microsoft Corporation";
+    CHECK(send(EV_CREATE, 10, CHROME, 0x64, COOKIES, 1000) == SEV_NONE);
+    CHECK(send(EV_READ, 30, C2R, 0x64, NULL, 1001) == SEV_YUKSEK);
+    setup();
+    rules_add_pinned(C2R, L"CN=Microsoft Corporation, O=Microsoft Corporation", TRUE);
+    g_sig_dn = MS_DN;
+    g_sig_ok = FALSE; /* unsigned (Chrome too, so it alerts on open: not under test) */
+    send(EV_CREATE, 10, CHROME, 0x65, COOKIES, 1000);
+    CHECK(send(EV_READ, 30, C2R, 0x65, NULL, 1001) == SEV_YUKSEK);
+    rules_set_signature_check(NULL);
+    g_sig_ok = FALSE;
+    g_sig_dn = NULL;
+}
+
 static void test_shadow_and_raw(void)
 {
     setup();
@@ -415,6 +463,7 @@ int main(void)
     test_process_access();
     test_debug_port_start();
     test_shadow_and_raw();
+    test_orta_reader();
     test_allowed_silent();
     test_open_then_read();
     test_duplicated_handle_read();
