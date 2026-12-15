@@ -848,6 +848,23 @@ static void test_notepad_catalog(void)
     CHECK(sg);
 }
 
+/* A catalog vouches for content, not place: the same catalog-only exe copied into a folder
+   the user can write (as into a user-writable Steam folder) counts as unsigned. */
+static void test_catalog_copy_unsigned(void)
+{
+    wchar_t dir[MAX_PATH], src[MAX_PATH], f[MAX_PATH], s[DLLGUARD_SIGNER_CCH] = L"x";
+    BOOL sg = TRUE, ms = TRUE, w = FALSE;
+    CHECK(temp_dir(dir));
+    CHECK(paths_format(src, MAX_PATH, L"%ls\\notepad.exe", g_sys));
+    CHECK(paths_format(f, MAX_PATH, L"%ls\\tw_np.exe", dir));
+    CHECK(CopyFileW(src, f, TRUE));
+    CHECK(dllcheck_writable(f, &w) && w);
+    CHECK(dllcheck_signer(f, NULL, &sg, &ms, s, ARRAYSIZE(s)));
+    CHECK(!sg && !ms && !s[0]);
+    DeleteFileW(f);
+    RemoveDirectoryW(dir);
+}
+
 /* C5: revocation comes from the cache only, so "unknown" must pass; only revoked fails. */
 static void test_trust_passes(void)
 {
@@ -1064,6 +1081,7 @@ int main(void)
     test_kernel32_microsoft();
     test_microsoft_application_root();
     test_notepad_catalog();
+    test_catalog_copy_unsigned();
     test_third_party_signer();
     test_trust_passes();
     test_temp_unsigned();

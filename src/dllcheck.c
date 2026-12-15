@@ -40,6 +40,7 @@ typedef struct {
     ULONG64 index;
     USN usn;
     BOOL is_signed, microsoft;
+    BOOL catalog; /* signed through a system catalog only, no embedded signature */
     wchar_t signer[DLLGUARD_SIGNER_CCH];
     wchar_t hex[HASH_HEX];
 } file_entry;
@@ -287,7 +288,7 @@ static void check_signature(HANDLE h, const wchar_t *path, file_entry *e)
             ZeroMemory(&wd, sizeof(wd));
             wd.dwUnionChoice = WTD_CHOICE_CATALOG;
             wd.pCatalog = &ci;
-            e->is_signed = trust(&wd, e);
+            e->is_signed = e->catalog = trust(&wd, e);
             if (!e->is_signed) {
                 e->signer[0] = 0;
                 e->microsoft = FALSE;
@@ -440,8 +441,15 @@ BOOL dllcheck_signer(const wchar_t *path, HANDLE file, BOOL *is_signed, BOOL *mi
                      wchar_t *signer, size_t cch)
 {
     file_entry e;
+    BOOL writable = TRUE;
     if (!inspect(path, file, &e) || !paths_copy(signer, cch, e.signer))
         return FALSE;
+    /* A catalog vouches for content, not place: a copied OS binary (powershell.exe) in a
+       folder the user can write runs whatever the user chose. Unreadable ACL: writable. */
+    if (e.catalog && (!dllcheck_writable(path, &writable) || writable)) {
+        e.is_signed = e.microsoft = FALSE;
+        signer[0] = L'\0';
+    }
     *is_signed = e.is_signed;
     *microsoft = e.microsoft;
     return TRUE;
