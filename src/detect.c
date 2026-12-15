@@ -15,6 +15,7 @@ typedef struct {
     DWORD opener_pid;
     ULONG64 opened;
     wchar_t opener[64]; /* exe file name, cut to fit */
+    BOOL dir_like;      /* kept only as a folder: a move counts, a read does not */
 } tracked_file;
 
 typedef struct {
@@ -79,7 +80,7 @@ static void expire(ULONG64 now)
     }
 }
 
-static void track(const tw_event *ev, const rule *r)
+static void track(const tw_event *ev, const rule *r, BOOL dir_like)
 {
     int i = find_file(ev->file_object);
     tracked_file *f;
@@ -100,6 +101,7 @@ static void track(const tw_event *ev, const rule *r)
     f = &g_files[i];
     f->file_object = ev->file_object;
     f->rule = r;
+    f->dir_like = dir_like;
     f->last_seen = ev->time_ms;
     f->opener_pid = ev->pid;
     f->opened = ev->time_ms;
@@ -210,7 +212,7 @@ decision detect_event(const tw_event *ev)
             return none;
         }
         /* Track allowed opens too: a foreign process may read through a duplicated handle. */
-        track(ev, r);
+        track(ev, r, dir_like);
         /* Opening a folder is routine; only moving it away counts (EV_LINK). */
         if (dir_like)
             return none;
@@ -229,6 +231,9 @@ decision detect_event(const tw_event *ev)
         }
         g_files[i].last_seen = ev->time_ms;
         r = g_files[i].rule;
+        /* Not a protected file: a read here was seen on Edge "User Data\PKIMetadata" (brave.exe). */
+        if (g_files[i].dir_like)
+            return none;
         if (rules_allowed(r, ev->pid, ev->exe))
             return none;
         {

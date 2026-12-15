@@ -14,7 +14,7 @@ static int g_failed;
         }                                                               \
     } while (0)
 
-static const wchar_t *const LEAVES[] = { L"Cookies", NULL };
+static const wchar_t *const LEAVES[] = { L"Cookies", L"Local State", L"Login Data", NULL };
 
 #define COOKIES L"C:\\U\\Chrome\\User Data\\Default\\Network\\Cookies"
 #define DECOY   L"C:\\U\\Opera Stable\\Login Data"
@@ -211,6 +211,31 @@ static void test_directory_ignored(void)
     CHECK(detect_event(&ev).sev == SEV_NONE);
     /* Kept only so that moving the folder can be seen (EV_LINK); a read never comes. */
     CHECK(detect_tracks(0x7));
+}
+
+/* An open with neither directory flag near a prefix is kept as a possible folder. */
+static void test_folder_like_read(void)
+{
+    setup();
+    CHECK(send(EV_CREATE, 20, STEALER, 0x61, L"C:\\U\\Chrome\\User Data\\PKIMetadata", 1000) == SEV_NONE);
+    CHECK(detect_tracks(0x61));
+    CHECK(send(EV_READ, 20, STEALER, 0x61, NULL, 1001) == SEV_NONE);
+    CHECK(send_link(20, STEALER, 0x61, DETECT_LINK_RENAME) == SEV_YUKSEK);
+    setup();
+    CHECK(send(EV_CREATE, 20, STEALER, 0x62, L"C:\\U\\Opera Stable", 1000) == SEV_NONE);
+    CHECK(send(EV_READ, 20, STEALER, 0x62, NULL, 1001) == SEV_NONE);
+    /* Protected files opened the same way are files, one or two levels into the prefix. */
+    setup();
+    CHECK(send(EV_CREATE, 20, STEALER, 0x63, L"C:\\U\\Chrome\\User Data\\Local State", 1000) ==
+          SEV_ORTA);
+    CHECK(send(EV_READ, 20, STEALER, 0x63, NULL, 1001) == SEV_YUKSEK);
+    setup();
+    CHECK(send(EV_CREATE, 10, CHROME, 0x64, L"C:\\U\\Chrome\\User Data\\Default\\Login Data", 1000) ==
+          SEV_NONE);
+    CHECK(send(EV_READ, 20, STEALER, 0x64, NULL, 1001) == SEV_YUKSEK);
+    setup();
+    CHECK(send(EV_CREATE, 10, CHROME, 0x65, DECOY, 1000) == SEV_YUKSEK);
+    CHECK(send(EV_READ, 20, STEALER, 0x65, NULL, 1001) == SEV_YUKSEK);
 }
 
 static void test_aging(void)
@@ -472,6 +497,7 @@ int main(void)
     test_suppression();
     test_decoy_open_is_high();
     test_directory_ignored();
+    test_folder_like_read();
     test_aging();
     test_table_full_counts();
     test_console_host();
