@@ -61,6 +61,7 @@ typedef struct {
     const wchar_t *signers[RULE_MAX_SIGNER]; /* DNs as dllcheck_signer prints them */
     BOOL descendant_dup_ok; /* see rule.descendant_dup_ok; off unless set here */
     const wchar_t *pins[RULE_MAX_SIGNER]; /* see rule.pins */
+    struct { const wchar_t *exe, *pin; } pinned[RULE_MAX_PINNED]; /* see rule_pinned_exe */
 } rule_template;
 
 static const rule_template DEFAULT_RULES[] = {
@@ -97,7 +98,11 @@ static const rule_template DEFAULT_RULES[] = {
         L"C=US, S=California, L=Santa Clara, O=Nvidia Corporation, OU=IT-MIS, CN=Nvidia Corporation" },
       /* Steam starts its own games (steam.exe -> launcher -> game), and every game takes
          steam.exe handles. Browsers and chat apps open downloaded files: never set there. */
-      TRUE },
+      TRUE, { NULL },
+      /* NVIDIA's container service read config.vdf (2026-12 run). Signer measured on the exe:
+         NVIDIA in capitals, unlike the GfnRuntimeSdk.dll signer above. */
+      { { L"%ProgramFiles%\\NVIDIA Corporation\\NvContainer\\nvcontainer.exe",
+          L"CN=NVIDIA Corporation, O=NVIDIA Corporation" } } },
 };
 
 /* Global allow list: (directory, exe names). Directories are admin-writable only. */
@@ -474,6 +479,16 @@ void rules_add(const wchar_t *name, const wchar_t *prefix, const wchar_t *const 
     g_rule_count++;
 }
 
+void rules_add_pinned(const wchar_t *exe, const wchar_t *pin)
+{
+    rule *r = g_rule_count ? &g_rules[g_rule_count - 1] : NULL;
+    if (!r || r->pinned_count >= RULE_MAX_PINNED ||
+        !paths_copy(r->pinned[r->pinned_count].exe, MAX_PATH, exe))
+        return;
+    paths_normalize(r->pinned[r->pinned_count].exe);
+    r->pinned[r->pinned_count++].pin = pin;
+}
+
 void rules_add_decoy(const wchar_t *path)
 {
     if (g_decoy_count >= MAX_DECOYS || !paths_copy(g_decoys[g_decoy_count], MAX_PATH, path))
@@ -586,6 +601,9 @@ void rules_init(void)
         for (j = 0; j < RULE_MAX_SIGNER && t->pins[j]; j++)
             if (paths_copy(r->pins[r->pin_count], ARRAYSIZE(r->pins[0]), t->pins[j]))
                 r->pin_count++;
+        for (j = 0; j < RULE_MAX_PINNED && t->pinned[j].exe; j++)
+            if (expand(t->pinned[j].exe, r->pinned[r->pinned_count].exe))
+                r->pinned[r->pinned_count++].pin = t->pinned[j].pin;
         g_rule_count++;
     }
     {
@@ -860,7 +878,7 @@ static BOOL signed_ok(const rule *r, DWORD pid, const wchar_t *exe)
     int i;
     if (!g_sig_check)
         return TRUE;
-    if (!g_sig_check(pid, exe, &dn))
+    if (!g_sig_check(pid, exe, FALSE, &dn))
         return FALSE;
     if (!r || !dn)
         return TRUE;
@@ -872,19 +890,45 @@ static BOOL signed_ok(const rule *r, DWORD pid, const wchar_t *exe)
     return ok;
 }
 
-BOOL rules_allowed(const rule *r, DWORD pid, const wchar_t *exe)
+/* Pin of r's pinned entry for exactly exe, or NULL. Caller holds g_lock. */
+static const wchar_t *pinned_locked(const rule *r, const wchar_t *exe)
 {
+    int i;
+    for (i = 0; exe && i < r->pinned_count; i++)
+        if (paths_equal(exe, r->pinned[i].exe))
+            return r->pinned[i].pin;
+    return NULL;
+}
+
+/* Unlike signed_ok, fails without a checker or a DN: the pin is the whole point. */
+static BOOL pinned_signed(DWORD pid, const wchar_t *exe, const wchar_t *pin)
+{
+    const wchar_t *dn = NULL;
+    return g_sig_check && g_sig_check(pid, exe, TRUE, &dn) && dn && pin_matches(pin, dn);
+}
+
+static BOOL allowed(const rule *r, DWORD pid, const wchar_t *exe, BOOL pinned_ok)
+{
+    const wchar_t *pin = NULL;
     int v;
     AcquireSRWLockShared(&g_lock);
     v = allowed_locked(r, pid, exe);
+    if (v == DENIED && pinned_ok)
+        pin = pinned_locked(r, exe);
     ReleaseSRWLockShared(&g_lock);
-    return v == ALLOWED || (v == ALLOWED_IF_SIGNED && signed_ok(r, pid, exe));
+    return v == ALLOWED || (v == ALLOWED_IF_SIGNED && signed_ok(r, pid, exe)) ||
+           (pin && pinned_signed(pid, exe, pin));
+}
+
+BOOL rules_allowed(const rule *r, DWORD pid, const wchar_t *exe)
+{
+    return allowed(r, pid, exe, TRUE);
 }
 
 BOOL rules_proc_access_allowed(const rule *r, DWORD pid, const wchar_t *exe)
 {
     size_t i;
-    if (rules_allowed(r, pid, exe))
+    if (allowed(r, pid, exe, FALSE))
         return TRUE;
     for (i = 0; exe && i < ARRAYSIZE(g_proc_access); i++)
         if (g_proc_access[i][0] && paths_equal(exe, g_proc_access[i]))

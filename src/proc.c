@@ -307,7 +307,20 @@ static int image_signed(DWORD pid, const wchar_t *exe, int *dn)
     return IMAGE_SIGNED;
 }
 
-BOOL proc_process_signed(DWORD pid, const wchar_t *exe, const wchar_t **dn)
+/* Signer of the file at exe, from dllcheck's cache once seen. */
+static BOOL path_signer(const wchar_t *exe, const wchar_t **dn)
+{
+    wchar_t signer[DLLGUARD_SIGNER_CCH];
+    BOOL is_signed = FALSE, microsoft;
+    int i;
+    if (!dllcheck_signer(exe, NULL, &is_signed, &microsoft, signer, ARRAYSIZE(signer)) ||
+        !is_signed || (i = dn_intern(signer)) < 0)
+        return FALSE;
+    *dn = g_dns[i];
+    return TRUE;
+}
+
+BOOL proc_process_signed(DWORD pid, const wchar_t *exe, BOOL any_folder, const wchar_t **dn)
 {
     proc_entry *e;
     BOOL writable = TRUE;
@@ -319,7 +332,7 @@ BOOL proc_process_signed(DWORD pid, const wchar_t *exe, const wchar_t **dn)
     /* Admin-only folders: only an admin could swap the file, the path cache is enough.
        An unreadable ACL counts as writable. */
     if (dllcheck_writable(exe, &writable) && !writable)
-        return proc_signature_ok(exe);
+        return any_folder ? path_signer(exe, dn) : proc_signature_ok(exe);
     e = find(pid);
     if (e && e->sig && paths_equal(e->exe, exe)) {
         if (e->sig == 1)

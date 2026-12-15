@@ -105,10 +105,14 @@ static void test_process_signed(const wchar_t *signed_src)
     CHECK(p1 != 0);
     if (p1) {
         proc_add(p1, good, 0);
-        CHECK(proc_process_signed(p1, good, &dn));
+        CHECK(proc_process_signed(p1, good, FALSE, &dn));
         /* User-writable folder: the signer comes back for the rule's pins. */
         CHECK(dn && wcsstr(dn, L"O=Microsoft Corporation") != NULL);
-        CHECK(proc_process_signed(p1, good, &dn)); /* cached for the pid */
+        CHECK(proc_process_signed(p1, good, FALSE, &dn)); /* cached for the pid */
+        CHECK(dn && wcsstr(dn, L"O=Microsoft Corporation") != NULL);
+        /* Admin-only folder: no DN unless a pinned exe entry asks for it. */
+        CHECK(proc_process_signed(p1, signed_src, FALSE, &dn) && dn == NULL);
+        CHECK(proc_process_signed(p1, signed_src, TRUE, &dn));
         CHECK(dn && wcsstr(dn, L"O=Microsoft Corporation") != NULL);
     }
     /* Unsigned process; its file is renamed away and a signed copy takes its name. */
@@ -119,10 +123,10 @@ static void test_process_signed(const wchar_t *signed_src)
         CHECK(MoveFileW(bad, moved));
         CHECK(CopyFileW(signed_src, bad, FALSE));
         CHECK(proc_signature_ok(bad));        /* the path alone is fooled */
-        CHECK(!proc_process_signed(p2, bad, &dn)); /* the process check is not */
+        CHECK(!proc_process_signed(p2, bad, FALSE, &dn)); /* the process check is not */
         CHECK(dn == NULL);
     }
-    CHECK(!proc_process_signed(0xFFFFFFF0, good, &dn)); /* no such process: fail closed */
+    CHECK(!proc_process_signed(0xFFFFFFF0, good, FALSE, &dn)); /* no such process: fail closed */
     if (h1) {
         TerminateProcess(h1, 0);
         WaitForSingleObject(h1, 5000);

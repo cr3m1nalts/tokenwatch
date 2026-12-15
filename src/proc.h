@@ -38,9 +38,9 @@ BOOL proc_signature_ok(const wchar_t *exe);
    renamed away and a signed copy put at its name), so the file is held and must be
    unchanged since the process was created; the verdict is kept for the life of the pid.
    Elsewhere, and for pid 0, it is proc_signature_ok(exe). ETW callback thread only.
-   *dn: on TRUE in such a folder, the signer subject (dllcheck_signer format), valid for the
-   program's life; otherwise NULL. Fits rules_sig_check. */
-BOOL proc_process_signed(DWORD pid, const wchar_t *exe, const wchar_t **dn);
+   *dn: on TRUE in such a folder (any_folder: in any folder, pid 0 aside), the signer subject
+   (dllcheck_signer format), valid for the program's life; otherwise NULL. Fits rules_sig_check. */
+BOOL proc_process_signed(DWORD pid, const wchar_t *exe, BOOL any_folder, const wchar_t **dn);
 
 /* Hashing for proc_process_signed stops the ETW thread (~1.7 ms per MB), and a fresh hard
    link before each start defeats the cache. So uncached hashing draws on a bucket of

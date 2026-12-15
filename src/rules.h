@@ -10,7 +10,15 @@
 #define RULE_MAX_EXCLUDE 4
 #define RULE_MAX_DLL 32
 #define RULE_MAX_SIGNER 8
+#define RULE_MAX_PINNED 2
 #define RULE_SHA256_CCH 65 /* 64 lowercase hex + NUL */
+
+/* One exact exe path whose signer must match pin (CN and O, as rule.pins) in any folder,
+   admin-only ones too: a name alone could be anyone's. */
+typedef struct {
+    wchar_t exe[MAX_PATH]; /* expanded, normalized */
+    const wchar_t *pin;
+} rule_pinned_exe;
 
 /* Response steps shown after a high severity alert (window detail pane and console). */
 typedef struct {
@@ -36,6 +44,8 @@ typedef struct {
        CN and O only: the full DN changes on certificate renewal. Empty = any valid signature. */
     wchar_t pins[RULE_MAX_SIGNER][256];
     int pin_count;
+    rule_pinned_exe pinned[RULE_MAX_PINNED]; /* built-in only, measured false alarms */
+    int pinned_count;
     /* A process this app started (or its starter...) taking its handles is ORTA, not
        YÜKSEK. Only for apps that start their own programs (a game launcher), never for one
        that opens downloaded or received files (browsers, chat apps). */
@@ -61,6 +71,8 @@ void rules_clear(void);
 void rules_add(const wchar_t *name, const wchar_t *prefix, const wchar_t *const *leaves,
                const wchar_t *allow);
 void rules_add_decoy(const wchar_t *path);
+/* Adds a pinned exe entry (see rule_pinned_exe) to the last rule added. */
+void rules_add_pinned(const wchar_t *exe, const wchar_t *pin);
 
 int rules_count(void);
 const rule *rules_get(int i);
@@ -96,11 +108,13 @@ const rule *rules_etw_lost(void);
 BOOL rules_raw_disk_enabled(void);
 
 /* TRUE if the process may touch files of r: global allow list, or r's own allow prefixes
-   with a valid signature matching r's pins (when a checker is set). exe may be NULL. */
+   with a valid signature matching r's pins (when a checker is set), or one of r's pinned
+   exes whose signer matches its pin (never without a checker). exe may be NULL. */
 BOOL rules_allowed(const rule *r, DWORD pid, const wchar_t *exe);
 
-/* rules_allowed plus System32 processes that routinely open others (csrss, lsass,
-   services, svchost, taskmgr). For foreign access to protected processes only. */
+/* rules_allowed (without pinned exes: those are for files only) plus System32 processes
+   that routinely open others (csrss, lsass, services, svchost, taskmgr). For foreign
+   access to protected processes only. */
 BOOL rules_proc_access_allowed(const rule *r, DWORD pid, const wchar_t *exe);
 
 /* TRUE if exe is %SystemRoot%\System32\conhost.exe (admin-only path). */
@@ -116,8 +130,10 @@ BOOL rules_trusted_reader(DWORD pid, const wchar_t *exe);
 /* pid: the process running exe (0 when only the file is asked about). On TRUE, *dn is the
    signer subject DN (dllcheck_signer format) when exe sits in a user-writable folder, so the
    rule's pins are checked; NULL when the folder is admin-only (only an admin could plant a
-   file there) or for pid 0. The string must stay valid for the program's life. */
-typedef BOOL (*rules_sig_check)(DWORD pid, const wchar_t *exe, const wchar_t **dn);
+   file there) or for pid 0. any_folder: the DN is wanted in an admin-only folder too (a
+   pinned exe entry). The string must stay valid for the program's life. */
+typedef BOOL (*rules_sig_check)(DWORD pid, const wchar_t *exe, BOOL any_folder,
+                                const wchar_t **dn);
 void rules_set_signature_check(rules_sig_check fn);
 
 /* Response guide of r, or NULL (decoy). */

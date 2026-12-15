@@ -627,11 +627,12 @@ static void test_allow_signer(void)
 
 static BOOL g_sig_result;
 static const wchar_t *g_sig_dn;
-static BOOL sig_stub(DWORD pid, const wchar_t *exe, const wchar_t **dn)
+static BOOL g_sig_admin_only; /* like proc_process_signed there: DN only when any_folder */
+static BOOL sig_stub(DWORD pid, const wchar_t *exe, BOOL any_folder, const wchar_t **dn)
 {
     (void)pid;
     (void)exe;
-    *dn = g_sig_dn;
+    *dn = g_sig_admin_only && !any_folder ? NULL : g_sig_dn;
     return g_sig_result;
 }
 
@@ -699,6 +700,47 @@ static void test_signer_pin_empty(void)
     DeleteFileW(g_ini);
 }
 
+static const wchar_t NV_EXE[] = L"C:\\PF\\NVIDIA Corporation\\NvContainer\\nvcontainer.exe";
+static const wchar_t NV_DN[] = L"C=US, S=California, L=Santa Clara, O=NVIDIA Corporation, "
+                               L"OU=2008B9F, CN=NVIDIA Corporation";
+
+/* NVIDIA's nvcontainer may read Steam's config: that exact path, NVIDIA's signer, even in
+   an admin-only folder, and only for the steam rule's files. */
+static void test_pinned_exe(void)
+{
+    const rule *steam, *edge;
+    setup(FALSE);
+    edge = find(L"edge");
+    rules_add(L"steam", L"C:\\PF\\Steam\\config", NULL, L"C:\\PF\\Steam");
+    rules_add_pinned(NV_EXE, L"CN=NVIDIA Corporation, O=NVIDIA Corporation");
+    steam = find(L"steam");
+    CHECK(steam && steam->pinned_count == 1);
+    CHECK(!rules_allowed(steam, 10, NV_EXE)); /* no checker: the pin cannot hold */
+    rules_set_signature_check(sig_stub);
+    g_sig_result = TRUE;
+    g_sig_admin_only = TRUE;
+    g_sig_dn = NV_DN;
+    CHECK(rules_allowed(steam, 10, NV_EXE));
+    CHECK(!rules_allowed(steam, 10, L"C:\\PF\\NVIDIA Corporation\\NvContainer\\x\\nvcontainer.exe"));
+    CHECK(!rules_allowed(steam, 10, L"C:\\Users\\a\\Downloads\\nvcontainer.exe"));
+    CHECK(!rules_allowed(edge, 10, NV_EXE));
+    CHECK(!rules_proc_access_allowed(steam, 10, NV_EXE)); /* files only */
+    g_sig_dn = L"C=US, O=Evil LLC, CN=NVIDIA Corporation";
+    CHECK(!rules_allowed(steam, 10, NV_EXE));
+    g_sig_dn = L"O=Nvidia Corporation, CN=Nvidia Corporation"; /* case-sensitive, like pins */
+    CHECK(!rules_allowed(steam, 10, NV_EXE));
+    g_sig_dn = NULL;
+    CHECK(!rules_allowed(steam, 10, NV_EXE));
+    g_sig_dn = NV_DN;
+    g_sig_result = FALSE;
+    CHECK(!rules_allowed(steam, 10, NV_EXE));
+    rules_set_signature_check(NULL);
+    g_sig_result = FALSE;
+    g_sig_admin_only = FALSE;
+    g_sig_dn = NULL;
+    DeleteFileW(g_ini);
+}
+
 /* Process access: exact System32 paths, and signed exes in installed driver packages. */
 static void test_proc_access_system(void)
 {
@@ -711,6 +753,12 @@ static void test_proc_access_system(void)
         int i;
         for (i = 0; i < rules_count(); i++)
             CHECK(!rules_get(i)->descendant_dup_ok || wcscmp(rules_get(i)->name, L"steam") == 0);
+        /* Built-in pinned exes are expanded exact paths (where the rule is installed). */
+        for (i = 0; i < rules_count(); i++)
+            if (wcscmp(rules_get(i)->name, L"steam") == 0)
+                CHECK(rules_get(i)->pinned_count == 1 &&
+                      wcsstr(rules_get(i)->pinned[0].exe, L"\\NvContainer\\nvcontainer.exe") &&
+                      !wcschr(rules_get(i)->pinned[0].exe, L'%'));
     }
     rules_add(L"steam", L"C:\\PF\\Steam\\config", NULL, L"C:\\PF\\Steam");
     r = find(L"steam");
@@ -779,6 +827,7 @@ int main(void)
     test_allow_signer();
     test_signer_pin();
     test_signer_pin_empty();
+    test_pinned_exe();
     test_proc_access_system();
     if (g_failed) {
         printf("%d check(s) failed\n", g_failed);
