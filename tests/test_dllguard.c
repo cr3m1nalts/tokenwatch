@@ -914,6 +914,20 @@ static void test_post_wait_returns_false_on_stop(void)
     dllguard_stop();
 }
 
+/* Batch approval: only the same bytes from the same signer join, a deleted file never. */
+static void test_same_dll_for_batch(void)
+{
+    CHECK(dllguard_same_dll(H1, H1, L"CN=Firm", L"CN=Firm"));
+    CHECK(dllguard_same_dll(H1, H1, L"", L""));              /* both unsigned */
+    CHECK(!dllguard_same_dll(H1, H2, L"CN=Firm", L"CN=Firm")); /* changed since the alert */
+    CHECK(!dllguard_same_dll(H1, H1, L"CN=Firm", L"CN=Other"));
+    CHECK(!dllguard_same_dll(H1, H1, L"CN=Firm", L""));
+    CHECK(!dllguard_same_dll(H1, H1, L"", L"CN=Firm"));
+    CHECK(!dllguard_same_dll(H1, NULL, L"CN=Firm", L""));    /* deleted: stays unread */
+    CHECK(!dllguard_same_dll(H1, NULL, L"", L""));
+    CHECK(!dllguard_same_dll(L"", L"", L"", L""));           /* no digest proves nothing */
+}
+
 int main(void)
 {
     test_not_protected();
@@ -960,6 +974,7 @@ int main(void)
     test_queue_full_counts();
     test_post_wait_blocks_until_space();
     test_post_wait_returns_false_on_stop();
+    test_same_dll_for_batch();
     DeleteFileW(g_ini);
     CHECK(g_held_total > 0 && g_held_total == g_released_total);
     CHECK(g_bad_file == 0);

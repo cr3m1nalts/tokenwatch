@@ -395,3 +395,9 @@ LONG dllguard_dropped(void)
     ReleaseSRWLockShared(&g_qlock);
     return n;
 }
+
+BOOL dllguard_same_dll(const wchar_t *alert_sha, const wchar_t *now_sha, const wchar_t *dn,
+                       const wchar_t *now_dn)
+{
+    return now_sha && alert_sha[0] && wcscmp(now_sha, alert_sha) == 0 && wcscmp(now_dn, dn) == 0;
+}

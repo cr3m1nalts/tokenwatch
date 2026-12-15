@@ -443,39 +443,58 @@ static BOOL dll_signer_dn(const wchar_t *path, wchar_t *dn, size_t cch)
 }
 
 /* Approving one DLL approves every unread suspect DLL of the same program and rule
-   (a PyInstaller app unpacks several at once), each re-hashed against what was shown. */
+   (a PyInstaller app unpacks several at once) whose file is still the one that alerted
+   and comes from the same signer as the selected one. */
 #define GROUP_MAX RULE_MAX_DLL
 static alert_rec g_group[GROUP_MAX];
 
-static int collect_group(const alert_rec *a)
+static BOOL group_candidate(const alert_rec *a, const alert_rec *k)
+{
+    return k->rule == a->rule && is_dll_alert(k) && wcscmp(k->action, DLLGUARD_SUSPECT) == 0 &&
+           k->sha256[0] && paths_equal(k->exe, a->exe);
+}
+
+/* TRUE if k's file now still hashes to k->sha256 and is signed by dn (L"" = unsigned). */
+static BOOL still_same_dll(const alert_rec *k, const wchar_t *dn)
+{
+    wchar_t hex[RULE_SHA256_CCH], now_dn[DLLGUARD_SIGNER_CCH];
+    BOOL readable = dllcheck_sha256(k->file, NULL, hex, ARRAYSIZE(hex));
+    if (!readable || !dll_signer_dn(k->file, now_dn, ARRAYSIZE(now_dn)))
+        now_dn[0] = L'\0';
+    return dllguard_same_dll(k->sha256, readable ? hex : NULL, dn, now_dn);
+}
+
+/* g_group[0] is a. first_ok: a's file is still what alerted; only then can its signer
+   vouch for the others, so a changed or deleted a is approved alone. */
+static int collect_group(const alert_rec *a, const wchar_t *dn, BOOL *first_ok)
 {
     int i, j, n = alert_unread_count(), ng = 0;
     g_group[ng++] = *a;
-    for (i = 0; i < n && ng < GROUP_MAX; i++) {
+    *first_ok = still_same_dll(a, dn);
+    for (i = 0; i < n && ng < GROUP_MAX && *first_ok; i++) {
         const alert_rec *k = alert_unread_get(i);
         BOOL dup = FALSE;
-        if (k->rule != a->rule || !is_dll_alert(k) || wcscmp(k->action, DLLGUARD_SUSPECT) != 0 ||
-            !k->sha256[0] || !paths_equal(k->exe, a->exe))
+        if (!group_candidate(a, k))
             continue;
         for (j = 0; j < ng && !dup; j++)
             dup = wcscmp(g_group[j].sha256, k->sha256) == 0;
-        if (!dup)
+        if (!dup && still_same_dll(k, dn))
             g_group[ng++] = *k;
     }
     return ng;
 }
 
-/* After an approval: every unread DLL alert of the rule that would now pass is read. */
-static void mark_approved_read(const rule *r, BOOL by_signer, const wchar_t *dn)
+/* After an approval: every unread DLL alert of the rule that would now pass is read. a's
+   group candidates were judged by collect_group already: not hashed again. */
+static void mark_approved_read(const alert_rec *a, BOOL by_signer, const wchar_t *dn)
 {
-    wchar_t got[DLLGUARD_SIGNER_CCH];
     int i;
     for (i = alert_unread_count() - 1; i >= 0; i--) {
         const alert_rec *k = alert_unread_get(i);
-        if (k->rule != r || !is_dll_alert(k) || !k->sha256[0])
+        if (k->rule != a->rule || !is_dll_alert(k) || !k->sha256[0])
             continue;
-        if (rules_dll_allowed(r, k->sha256) ||
-            (by_signer && dll_signer_dn(k->file, got, ARRAYSIZE(got)) && wcscmp(got, dn) == 0))
+        if (rules_dll_allowed(a->rule, k->sha256) ||
+            (by_signer && !group_candidate(a, k) && still_same_dll(k, dn)))
             alert_mark_read(i);
     }
 }
@@ -487,9 +506,13 @@ static void allow_dlls(const alert_rec *a)
     confirm_args c;
     wchar_t signer_text[DLLGUARD_SIGNER_CCH + 16], dn[DLLGUARD_SIGNER_CCH] = L"";
     wchar_t name[DLLGUARD_SIGNER_CCH], hex[RULE_SHA256_CCH], shown[MAX_PATH];
-    int i, ng = collect_group(a), changed = 0;
+    BOOL has_dn = dll_signer_dn(a->file, dn, ARRAYSIZE(dn)), first_ok;
+    int i, ng, changed = 0;
     DWORD err = ERROR_SUCCESS;
 
+    if (!has_dn)
+        dn[0] = L'\0';
+    ng = collect_group(a, dn, &first_ok);
     list[0] = L'\0';
     for (i = 0; i < ng; i++) {
         paths_display(shown, ARRAYSIZE(shown), g_group[i].file); /* attacker-chosen names */
@@ -504,7 +527,8 @@ static void allow_dlls(const alert_rec *a)
     c.sha256 = a->sha256;
     c.signer_text = signer_text;
     c.count = ng;
-    if (dll_signer_dn(a->file, dn, ARRAYSIZE(dn))) {
+    /* A changed file's signer says nothing about the bytes the user was shown. */
+    if (has_dn && first_ok) {
         signer_short_name(dn, name, ARRAYSIZE(name));
         c.signer_name = name;
     }
@@ -514,12 +538,15 @@ static void allow_dlls(const alert_rec *a)
     for (i = 0; i < ng && err == ERROR_SUCCESS; i++) {
         /* Approve only the content the user was shown (the digest taken from the held file
            at the load), never other bytes now at the path. A file already deleted (a
-           PyInstaller app removes its %TEMP%\_MEI folder on exit) leaves only that digest. */
-        if (dllcheck_sha256(g_group[i].file, NULL, hex, ARRAYSIZE(hex))
-                ? wcscmp(hex, g_group[i].sha256) != 0
-                : GetFileAttributesW(g_group[i].file) != INVALID_FILE_ATTRIBUTES ||
-                      (GetLastError() != ERROR_FILE_NOT_FOUND &&
-                       GetLastError() != ERROR_PATH_NOT_FOUND)) {
+           PyInstaller app removes its %TEMP%\_MEI folder on exit) leaves only that digest.
+           Members and a verified a were checked by collect_group; the digest is what is
+           approved, so a change during the dialog cannot approve other bytes. */
+        if (i == 0 && !first_ok &&
+            (dllcheck_sha256(g_group[i].file, NULL, hex, ARRAYSIZE(hex))
+                 ? wcscmp(hex, g_group[i].sha256) != 0
+                 : GetFileAttributesW(g_group[i].file) != INVALID_FILE_ATTRIBUTES ||
+                       (GetLastError() != ERROR_FILE_NOT_FOUND &&
+                        GetLastError() != ERROR_PATH_NOT_FOUND))) {
             changed++;
             continue;
         }
@@ -533,7 +560,7 @@ static void allow_dlls(const alert_rec *a)
         ui_message(g_main, L"Bazılarına izin verilmedi",
                    L"Bir ya da daha fazla dosya uyarıdan sonra değişti ya da okunamadı; onlara "
                    L"izin verilmedi.", TRUE);
-    mark_approved_read(a->rule, err == ERROR_SUCCESS && c.trust_signer, dn);
+    mark_approved_read(a, err == ERROR_SUCCESS && c.trust_signer, dn);
 }
 
 static void on_allow(void)

@@ -88,4 +88,10 @@ void dllguard_post_exit(DWORD pid);          /* queued behind earlier loads of p
 void dllguard_flush(void);                   /* waits until the queue is empty and processed */
 LONG dllguard_dropped(void);
 
+/* Batch approval: TRUE if a DLL alert still names the same file from the same signer.
+   alert_sha: the digest that alerted; now_sha: the file's digest now, NULL when it cannot be
+   read (deleted: nothing proves it is the same file); dn / now_dn: subject DNs, L"" = unsigned. */
+BOOL dllguard_same_dll(const wchar_t *alert_sha, const wchar_t *now_sha, const wchar_t *dn,
+                       const wchar_t *now_dn);
+
 #endif
