@@ -398,16 +398,31 @@ static void check_lost(void)
     last_buffers = buffers;
 }
 
+static VOID CALLBACK lost_timer(HWND hwnd, UINT msg, UINT_PTR id, DWORD time)
+{
+    (void)hwnd;
+    (void)msg;
+    (void)id;
+    (void)time;
+    check_lost();
+}
+
 static void main_loop(void)
 {
     HANDLE waits[3];
     MSG msg;
+    /* A thread timer, not the wait's timeout: that one restarted on every wake, so a steady
+       alert stream starved the check, and modal loops (dialogs, tray menu) dispatch it too. */
+    UINT_PTR timer = SetTimer(NULL, 0, LOST_CHECK_MS, lost_timer);
 
+    if (!timer)
+        fwprintf(stderr, L"uyarı: kayıp denetimi zamanlayıcısı kurulamadı (%lu)\n", GetLastError());
     waits[0] = g_stop_event;
     waits[1] = etw_thread();
     waits[2] = alert_queue_event();
     for (;;) {
-        DWORD r = MsgWaitForMultipleObjects(3, waits, FALSE, LOST_CHECK_MS, QS_ALLINPUT);
+        DWORD r = MsgWaitForMultipleObjectsEx(3, waits, timer ? INFINITE : LOST_CHECK_MS, QS_ALLINPUT,
+                                              MWMO_INPUTAVAILABLE);
         if (r == WAIT_TIMEOUT) {
             check_lost();
             continue;
@@ -418,20 +433,22 @@ static void main_loop(void)
             fwprintf(stderr, L"uyarı: ETW oturumu beklenmedik şekilde kapandı\n");
             break;
         }
-        if (r == WAIT_OBJECT_0 + 2)
+        if (r == WAIT_OBJECT_0 + 2) {
             alert_drain();
-        else if (r == WAIT_OBJECT_0 + 3) {
-            while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
-                if (!ui_is_dialog_message(&msg)) {
-                    TranslateMessage(&msg);
-                    DispatchMessageW(&msg);
-                }
-            }
-        } else {
+        } else if (r != WAIT_OBJECT_0 + 3) {
             fwprintf(stderr, L"hata: bekleme başarısız (%lu)\n", GetLastError());
             break;
         }
+        /* After every wake: a steady alert stream (lowest index wins) must not starve them. */
+        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+            if (!ui_is_dialog_message(&msg)) {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
     }
+    if (timer)
+        KillTimer(NULL, timer);
 }
 
 static BOOL is_elevated(void)
