@@ -71,7 +71,7 @@ static DWORD WINAPI trace_thread(LPVOID arg)
 }
 
 /* Enables provider with an event ID filter: only the listed IDs reach the session. */
-#define MAX_FILTER_IDS 4
+#define MAX_FILTER_IDS 8
 static ULONG enable_filtered(const GUID *provider, ULONGLONG keywords, const USHORT *ids,
                              USHORT count)
 {
@@ -80,6 +80,8 @@ static ULONG enable_filtered(const GUID *provider, ULONGLONG keywords, const USH
     EVENT_FILTER_DESCRIPTOR desc;
     ENABLE_TRACE_PARAMETERS params;
 
+    if (count > MAX_FILTER_IDS)
+        return ERROR_INVALID_PARAMETER;
     ZeroMemory(buf, sizeof(buf));
     f->FilterIn = TRUE;
     f->Count = count;
@@ -104,6 +106,7 @@ static ULONG enable_kernel_file(void)
 {
     static const USHORT ids[] = { KF_EVENT_CREATE, KF_EVENT_CLOSE, KF_EVENT_READ,
                                   KF_EVENT_RENAME_PATH, KF_EVENT_SETLINK_PATH };
+    C_ASSERT(ARRAYSIZE(ids) <= MAX_FILTER_IDS);
     return enable_filtered(&KERNEL_FILE_PROVIDER,
                            KF_KEYWORD_CREATE | KF_KEYWORD_READ | KF_KEYWORD_FILEIO |
                                KF_KEYWORD_RENAME_SETLINK_PATH,
