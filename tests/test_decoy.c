@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include <wchar.h>
 
 #include "../src/decoy.h"
@@ -24,6 +25,43 @@ static ULONGLONG u64(FILETIME ft)
     return ((ULONGLONG)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
 }
 
+/* %TEMP% with long names: decoy writes check the final path, which never has 8.3 names
+   (CI's RUNNER~1). */
+static BOOL long_temp(wchar_t *out)
+{
+    wchar_t t[MAX_PATH];
+    DWORD n = GetTempPathW(MAX_PATH, t);
+    if (n == 0 || n >= MAX_PATH)
+        return FALSE;
+    n = GetLongPathNameW(t, out, MAX_PATH);
+    return n > 0 && n < MAX_PATH;
+}
+
+/* C2/H5: through a junction (a folder the user swapped), nothing is written or dated. */
+static void check_junction_refused(void)
+{
+    wchar_t tmp[MAX_PATH], real[MAX_PATH], link[MAX_PATH], via[MAX_PATH], landed[MAX_PATH];
+    wchar_t cmd[3 * MAX_PATH];
+    FILETIME c, w, a;
+
+    if (!long_temp(tmp) || !decoy_random_times(&c, &w, &a)) {
+        CHECK(!"setup");
+        return;
+    }
+    swprintf(real, MAX_PATH, L"%lstw_decoy_real_%lu", tmp, GetCurrentProcessId());
+    swprintf(link, MAX_PATH, L"%lstw_decoy_link_%lu", tmp, GetCurrentProcessId());
+    swprintf(via, MAX_PATH, L"%ls\\seed.seco", link);
+    swprintf(landed, MAX_PATH, L"%ls\\seed.seco", real);
+    swprintf(cmd, ARRAYSIZE(cmd), L"mklink /J \"%ls\" \"%ls\" >NUL", link, real);
+    CHECK(CreateDirectoryW(real, NULL));
+    CHECK(_wsystem(cmd) == 0);
+    CHECK(!decoy_write_file(via, &c, &w, &a));
+    CHECK(GetFileAttributesW(landed) == INVALID_FILE_ATTRIBUTES);
+    CHECK(!decoy_backdate_dirs(link, tmp, &c));
+    RemoveDirectoryW(link); /* the junction only */
+    RemoveDirectoryW(real);
+}
+
 /* Writes decoys into a scratch folder under %TEMP% and checks the times that landed on disk. */
 static void check_file_times(void)
 {
@@ -32,7 +70,7 @@ static void check_file_times(void)
     FILETIME now_ft;
     int i;
 
-    CHECK(GetTempPathW(MAX_PATH, dir) > 0);
+    CHECK(long_temp(dir));
     swprintf(dir + wcslen(dir), MAX_PATH - wcslen(dir), L"tw_test_decoy_%lu", GetCurrentProcessId());
     CHECK(CreateDirectoryW(dir, NULL));
     for (i = 0; i < 4; i++) {
@@ -71,7 +109,7 @@ static void check_dir_times(void)
     WIN32_FILE_ATTRIBUTE_DATA b0, b1, m, l, f;
     FILETIME c, w, a, now_ft;
 
-    CHECK(GetTempPathW(MAX_PATH, base) > 0);
+    CHECK(long_temp(base));
     swprintf(base + wcslen(base), MAX_PATH - wcslen(base), L"tw_test_decoydir_%lu", GetCurrentProcessId());
     swprintf(mid, MAX_PATH, L"%ls\\App", base);
     swprintf(leafdir, MAX_PATH, L"%ls\\wallets", mid);
@@ -157,6 +195,7 @@ int main(void)
 
     check_file_times();
     check_dir_times();
+    check_junction_refused();
 
     if (g_failed) {
         printf("%d check(s) failed\n", g_failed);

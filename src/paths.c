@@ -158,6 +158,13 @@ BOOL paths_untrusted_rights_handle(HANDLE h, DWORD *granted)
     return TRUE;
 }
 
+BOOL paths_handle_at(HANDLE h, const wchar_t *path)
+{
+    wchar_t buf[MAX_PATH + 8];
+    DWORD n = GetFinalPathNameByHandleW(h, buf, ARRAYSIZE(buf), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+    return n && n < ARRAYSIZE(buf) && wcsncmp(buf, L"\\\\?\\", 4) == 0 && paths_equal(buf + 4, path);
+}
+
 HANDLE paths_open_real_dir(const wchar_t *path, DWORD access)
 {
     BY_HANDLE_FILE_INFORMATION fi;

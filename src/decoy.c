@@ -1,7 +1,6 @@
 #define _CRT_RAND_S
 #include "decoy.h"
 
-#include <shlobj.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -44,6 +43,69 @@ static BOOL env_dir(const wchar_t *var, wchar_t *out)
         return FALSE;
     paths_normalize(out);
     return TRUE;
+}
+
+/* The elevated process works in the user's profile, where the user can swap any folder for
+   a junction (or an object manager link) between two calls. So every file or folder it
+   writes, dates or deletes is opened as itself (never a link) and must be at its own path. */
+static HANDLE open_exact(const wchar_t *path, DWORD access, BOOL dir)
+{
+    BY_HANDLE_FILE_INFORMATION fi;
+    HANDLE h = CreateFileW(path, access | FILE_READ_ATTRIBUTES,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                           FILE_FLAG_OPEN_REPARSE_POINT | (dir ? FILE_FLAG_BACKUP_SEMANTICS : 0), NULL);
+    if (h == INVALID_HANDLE_VALUE)
+        return h;
+    if (!GetFileInformationByHandle(h, &fi) || (fi.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
+        !(fi.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != !dir || !paths_handle_at(h, path)) {
+        CloseHandle(h);
+        SetLastError(ERROR_BAD_PATHNAME);
+        return INVALID_HANDLE_VALUE;
+    }
+    return h;
+}
+
+static BOOL delete_handle(HANDLE h)
+{
+    FILE_DISPOSITION_INFO del = { TRUE };
+    return SetFileInformationByHandle(h, FileDispositionInfo, &del, sizeof(del));
+}
+
+static BOOL delete_exact(const wchar_t *path, BOOL dir)
+{
+    HANDLE h = open_exact(path, DELETE, dir);
+    BOOL ok;
+    if (h == INVALID_HANDLE_VALUE)
+        return FALSE;
+    ok = delete_handle(h);
+    CloseHandle(h);
+    return ok;
+}
+
+/* Creates dir and the folders above it below base, one at a time, each checked. */
+static BOOL make_dirs(const wchar_t *base, const wchar_t *dir)
+{
+    wchar_t d[MAX_PATH], *s;
+    HANDLE h;
+    size_t n = wcslen(base);
+
+    if (wcslen(dir) <= n || !paths_under_dir(dir, base) || !paths_copy(d, MAX_PATH, dir))
+        return FALSE;
+    for (s = d + n + 1;; s++) {
+        wchar_t c = *s;
+        if (c != L'\\' && c != L'\0')
+            continue;
+        *s = L'\0';
+        if (!CreateDirectoryW(d, NULL) && GetLastError() != ERROR_ALREADY_EXISTS)
+            return FALSE;
+        h = open_exact(d, 0, TRUE);
+        if (h == INVALID_HANDLE_VALUE)
+            return FALSE;
+        CloseHandle(h);
+        if (!c)
+            return TRUE;
+        *s = c;
+    }
 }
 
 static BOOL join(wchar_t *out, const wchar_t *a, const wchar_t *b)
@@ -163,15 +225,16 @@ BOOL decoy_write_file(const wchar_t *path, const FILETIME *created, const FILETI
     if (rand_s(&len) || !random_bytes(buf, sizeof(buf)))
         return FALSE;
     len = 512 + len % (sizeof(buf) - 512);
-    /* CREATE_NEW: never overwrite an existing file. */
-    h = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    /* CREATE_NEW: never overwrite an existing file (nor follow a link planted at the name). */
+    h = CreateFileW(path, GENERIC_WRITE | DELETE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE)
         return FALSE;
-    ok = WriteFile(h, buf, len, &written, NULL) && written == len &&
+    /* A folder above swapped for a link: the file landed elsewhere; take it back. */
+    ok = paths_handle_at(h, path) && WriteFile(h, buf, len, &written, NULL) && written == len &&
          SetFileTime(h, created, accessed, written_at);
-    CloseHandle(h);
     if (!ok)
-        DeleteFileW(path);
+        delete_handle(h);
+    CloseHandle(h);
     return ok;
 }
 
@@ -198,8 +261,7 @@ BOOL decoy_backdate_dirs(const wchar_t *dir, const wchar_t *base, const FILETIME
         c = to_ft(child - back);
         w = to_ft(child);
         acc = to_ft(child + a);
-        h = CreateFileW(d, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                        NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+        h = open_exact(d, FILE_WRITE_ATTRIBUTES, TRUE);
         if (h == INVALID_HANDLE_VALUE)
             return FALSE;
         ok = SetFileTime(h, &c, &acc, &w);
@@ -286,7 +348,6 @@ int decoy_install(void)
         wchar_t root[MAX_PATH], dir[MAX_PATH], file[MAX_PATH], leaf[96];
         const wchar_t *base = s->local ? local : appdata;
         FILETIME ct, wt, at;
-        int rc;
 
         if (!join(root, base, s->root) || !join(dir, base, s->dir))
             continue;
@@ -303,9 +364,8 @@ int decoy_install(void)
         if (!leaf[0] || !join(file, dir, leaf))
             continue;
 
-        rc = SHCreateDirectoryExW(NULL, dir, NULL);
-        if (rc != ERROR_SUCCESS) {
-            fwprintf(stderr, L"  hata: klasör oluşturulamadı (%d): %ls\n", rc, dir);
+        if (!make_dirs(base, dir)) {
+            fwprintf(stderr, L"  hata: klasör oluşturulamadı (%lu): %ls\n", GetLastError(), dir);
             continue;
         }
         if (!decoy_write_file(file, &ct, &wt, &at)) {
@@ -331,7 +391,7 @@ static void remove_empty_parents(wchar_t *dir, const wchar_t *appdata)
 {
     while (wcslen(dir) > wcslen(appdata) && paths_under_dir(dir, appdata)) {
         wchar_t *slash;
-        if (!RemoveDirectoryW(dir))
+        if (!delete_exact(dir, TRUE)) /* fails while not empty */
             return;
         slash = wcsrchr(dir, L'\\');
         if (!slash)
@@ -342,13 +402,25 @@ static void remove_empty_parents(wchar_t *dir, const wchar_t *appdata)
 
 int decoy_remove(void)
 {
-    wchar_t appdata[MAX_PATH], local[MAX_PATH], manifest[MAX_PATH];
+    wchar_t appdata[MAX_PATH], local[MAX_PATH], manifest[MAX_PATH], twdir[MAX_PATH];
     char line[MAX_PATH * 4];
     FILE *f;
     int removed = 0, refused = 0;
+    DWORD granted;
 
-    if (!base_dirs(appdata, local) || !manifest_path(manifest)) {
+    if (!base_dirs(appdata, local) || !manifest_path(manifest) ||
+        !paths_expand_vars(L"%ProgramData%\\TokenWatch", twdir, MAX_PATH)) {
         fwprintf(stderr, L"hata: ortam değişkenleri okunamadı\n");
+        return 1;
+    }
+    /* The manifest names what gets deleted as admin: only an admin-only one counts. */
+    if (!paths_ensure_private_dir(twdir)) {
+        fwprintf(stderr, L"hata: %ls hazırlanamadı (%lu)\n", twdir, GetLastError());
+        return 1;
+    }
+    if (GetFileAttributesW(manifest) != INVALID_FILE_ATTRIBUTES &&
+        (!paths_untrusted_rights(manifest, &granted) || (granted & PATHS_WRITE_MASK))) {
+        fwprintf(stderr, L"hata: %ls yönetici olmayan biri tarafından yazılabiliyor; kullanılmadı\n", manifest);
         return 1;
     }
     if (_wfopen_s(&f, manifest, L"rb") || !f) {
@@ -366,7 +438,7 @@ int decoy_remove(void)
             refused++;
             continue;
         }
-        if (DeleteFileW(path) || GetLastError() == ERROR_FILE_NOT_FOUND ||
+        if (delete_exact(path, FALSE) || GetLastError() == ERROR_FILE_NOT_FOUND ||
             GetLastError() == ERROR_PATH_NOT_FOUND) {
             wprintf(L"  silindi: %ls\n", path);
             removed++;

@@ -83,6 +83,9 @@ BOOL paths_untrusted_rights(const wchar_t *path, DWORD *granted);
 /* Same, from an open handle (READ_CONTROL). */
 BOOL paths_untrusted_rights_handle(HANDLE h, DWORD *granted);
 
+/* TRUE if h's final path (links resolved, long names) is path: no link on the way to it. */
+BOOL paths_handle_at(HANDLE h, const wchar_t *path);
+
 /* Opens path itself, never a link's target, with access (plus FILE_READ_ATTRIBUTES) and no
    delete sharing. INVALID_HANDLE_VALUE (ERROR_DIRECTORY) if it is a reparse point or not a
    directory. */
