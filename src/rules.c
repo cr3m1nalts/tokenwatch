@@ -10,6 +10,7 @@
 #define MAX_DECOYS 64
 #define MAX_EXTRA_GLOBAL 16
 #define SYSTEM_PID 4
+#define LIST_CCH 8192 /* longest ';' list a rules.ini key may hold (list_edit writes up to it) */
 
 static const wchar_t *const BROWSER_LEAVES[] = {
     L"Cookies", L"Login Data", L"Web Data", L"Local State", L"Login Data For Account",
@@ -250,6 +251,18 @@ static int split_list(wchar_t *s, wchar_t **parts, int max)
     return n;
 }
 
+/* GetPrivateProfileStringW that never hands back a cut value: a cut allow= can end on a
+   shorter folder, a cut pin= has fewer RDNs. Too long: buf empty, FALSE, logged. */
+static BOOL ini_read(const wchar_t *section, const wchar_t *key, wchar_t *buf, DWORD cch,
+                     const wchar_t *path)
+{
+    if (GetPrivateProfileStringW(section, key, L"", buf, cch, path) < cch - 1)
+        return TRUE;
+    buf[0] = L'\0';
+    fwprintf(stderr, L"rules.ini [%ls]: %ls çok uzun, yok sayıldı\n", section, key);
+    return FALSE;
+}
+
 static BOOL expand_absolute(const wchar_t *tmpl, wchar_t *out, const wchar_t *section)
 {
     if (!expand(tmpl, out) || !is_absolute(out)) {
@@ -263,10 +276,10 @@ static BOOL expand_absolute(const wchar_t *tmpl, wchar_t *out, const wchar_t *se
 static void add_path_list(wchar_t (*dst)[MAX_PATH], int *count, int max, const wchar_t *key,
                           const wchar_t *section, const wchar_t *path)
 {
-    wchar_t buf[2048];
+    wchar_t buf[LIST_CCH];
     wchar_t *parts[RULE_MAX_ALLOW];
     int i, n;
-    GetPrivateProfileStringW(section, key, L"", buf, ARRAYSIZE(buf), path);
+    ini_read(section, key, buf, ARRAYSIZE(buf), path);
     n = split_list(buf, parts, max);
     for (i = 0; i < n; i++) {
         if (*count >= max) {
@@ -282,10 +295,10 @@ static void add_path_list(wchar_t (*dst)[MAX_PATH], int *count, int max, const w
 static void add_signer_list(wchar_t (*dst)[256], int *count, const wchar_t *key,
                             const wchar_t *section, const wchar_t *path)
 {
-    wchar_t buf[2048];
+    wchar_t buf[LIST_CCH];
     wchar_t *parts[RULE_MAX_SIGNER + 1];
     int i, n;
-    GetPrivateProfileStringW(section, key, L"", buf, ARRAYSIZE(buf), path);
+    ini_read(section, key, buf, ARRAYSIZE(buf), path);
     n = split_list(buf, parts, RULE_MAX_SIGNER + 1);
     for (i = 0; i < n; i++) {
         if (*count >= RULE_MAX_SIGNER) {
@@ -301,6 +314,15 @@ static void add_signer_list(wchar_t (*dst)[256], int *count, const wchar_t *key,
 
 static void add_allow_list(rule *r, const wchar_t *section, const wchar_t *path)
 {
+    static const wchar_t *const KEYS[] = { L"signer", L"pin", L"allow", L"exclude" };
+    wchar_t buf[LIST_CCH];
+    size_t i;
+    /* All or none: without a cut exclude= or pin= the rest would allow more than written. */
+    for (i = 0; i < ARRAYSIZE(KEYS); i++)
+        if (!ini_read(section, KEYS[i], buf, ARRAYSIZE(buf), path)) {
+            fwprintf(stderr, L"rules.ini [%ls]: izinler uygulanmadı\n", section);
+            return;
+        }
     add_signer_list(r->signers, &r->signer_count, L"signer", section, path);
     add_signer_list(r->pins, &r->pin_count, L"pin", section, path);
     add_path_list(r->allow, &r->allow_count, RULE_MAX_ALLOW, L"allow", section, path);
@@ -327,7 +349,8 @@ static BOOL apply_rule_section(const wchar_t *section, const wchar_t *name, cons
         fwprintf(stderr, L"rules.ini [%ls]: ad boş, tekrar eden ya da kural sınırı dolu\n", section);
         return FALSE;
     }
-    GetPrivateProfileStringW(section, L"prefix", L"", prefix, MAX_PATH, path);
+    if (!ini_read(section, L"prefix", prefix, MAX_PATH, path))
+        return FALSE;
     r = &g_rules[g_rule_count];
     ZeroMemory(r, sizeof(*r));
     if (!expand_absolute(prefix, r->prefix, section))
@@ -341,7 +364,8 @@ static BOOL apply_rule_section(const wchar_t *section, const wchar_t *name, cons
     r->name = r->name_buf;
     r->guide = &GUIDE_GENERIC;
 
-    GetPrivateProfileStringW(section, L"leaves", L"", r->leaf_buf, ARRAYSIZE(r->leaf_buf), path);
+    /* Too long: empty, so every file under prefix is watched (more, never fewer). */
+    ini_read(section, L"leaves", r->leaf_buf, ARRAYSIZE(r->leaf_buf), path);
     n = split_list(r->leaf_buf, parts, RULE_MAX_LEAVES);
     if (n == 0 || (n == 1 && wcscmp(parts[0], L"*") == 0)) {
         r->leaves = NULL; /* every file under prefix */
@@ -378,10 +402,10 @@ static BOOL dll_known(const rule *r, const wchar_t *sha256)
 
 static void apply_dll_section(rule *r, const wchar_t *section, const wchar_t *path)
 {
-    wchar_t buf[4096]; /* 32 digests of 65 chars fit */
+    wchar_t buf[LIST_CCH];
     wchar_t *parts[RULE_MAX_DLL + 1];
     int i, n;
-    GetPrivateProfileStringW(section, L"sha256", L"", buf, ARRAYSIZE(buf), path);
+    ini_read(section, L"sha256", buf, ARRAYSIZE(buf), path);
     n = split_list(buf, parts, RULE_MAX_DLL + 1);
     for (i = 0; i < n; i++) {
         if (!rules_valid_sha256(parts[i])) {
@@ -399,10 +423,10 @@ static void apply_dll_section(rule *r, const wchar_t *section, const wchar_t *pa
 
 static BOOL apply_global_section(const wchar_t *section, const wchar_t *path)
 {
-    wchar_t buf[4096];
+    wchar_t buf[LIST_CCH];
     wchar_t *parts[MAX_EXTRA_GLOBAL];
     int i, n;
-    GetPrivateProfileStringW(section, L"allow", L"", buf, ARRAYSIZE(buf), path);
+    ini_read(section, L"allow", buf, ARRAYSIZE(buf), path);
     n = split_list(buf, parts, MAX_EXTRA_GLOBAL);
     for (i = 0; i < n && g_extra_global_count < MAX_EXTRA_GLOBAL; i++)
         if (expand_absolute(parts[i], g_extra_global[g_extra_global_count], section))
@@ -415,14 +439,18 @@ static BOOL apply_global_section(const wchar_t *section, const wchar_t *path)
 
 int rules_load_ini(const wchar_t *path)
 {
-    wchar_t names[4096];
+    wchar_t names[LIST_CCH];
     const wchar_t *sec;
     int applied = 0;
+    DWORD got;
 
     if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES)
         return 0;
-    if (!GetPrivateProfileSectionNamesW(names, ARRAYSIZE(names), path))
+    got = GetPrivateProfileSectionNamesW(names, ARRAYSIZE(names), path);
+    if (!got)
         return 0;
+    if (got >= ARRAYSIZE(names) - 2) /* cut: the last name may be partial, the tail is lost */
+        fwprintf(stderr, L"rules.ini: bölüm listesi çok uzun, sondaki bölümler okunmadı\n");
     for (sec = names; *sec; sec += wcslen(sec) + 1) {
         if (_wcsnicmp(sec, L"rule ", 5) == 0) {
             applied += apply_rule_section(sec, sec + 5, path);
@@ -452,10 +480,10 @@ int rules_load_ini(const wchar_t *path)
     }
     /* After all sections, so [rule-off] may precede the rules it names. */
     {
-        wchar_t buf[4096];
+        wchar_t buf[LIST_CCH];
         wchar_t *parts[MAX_RULES];
         int i, n;
-        GetPrivateProfileStringW(L"rule-off", L"names", L"", buf, ARRAYSIZE(buf), path);
+        ini_read(L"rule-off", L"names", buf, ARRAYSIZE(buf), path);
         n = split_list(buf, parts, MAX_RULES);
         for (i = 0; i < n; i++) {
             rule *r = find_rule(parts[i]);
@@ -996,7 +1024,6 @@ BOOL rules_trusted_reader(DWORD pid, const wchar_t *exe)
 /* ---- Runtime changes ------------------------------------------------------- */
 
 #define MAX_LIST_PARTS 128
-#define LIST_CCH 8192
 
 void rules_set_ini_path(const wchar_t *path)
 {

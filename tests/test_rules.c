@@ -246,6 +246,41 @@ static void test_unallow_expands_env(void)
     DeleteFileW(g_ini);
 }
 
+/* H20: a key too long to read whole is never applied cut, and a cut exclude= or pin= keeps
+   the rest of its section from applying too. */
+static void write_long_key(const wchar_t *head, const wchar_t *key)
+{
+    FILE *f;
+    int i;
+    CHECK(_wfopen_s(&f, g_ini, L"w") == 0 && f);
+    if (!f)
+        return;
+    fwprintf(f, L"%ls\n%ls=", head, key);
+    for (i = 0; i < 1000; i++) /* ~15000 chars, past the 8192 a list may hold */
+        fwprintf(f, L"C:\\Tools\\x%04d.exe;", i);
+    fwprintf(f, L"\n");
+    fclose(f);
+}
+
+static void test_long_key_refused(void)
+{
+    setup(FALSE);
+    write_long_key(L"[allow edge]\nallow=C:\\Tools\\ok.exe", L"exclude");
+    reload(FALSE);
+    CHECK(!rules_allowed(find(L"edge"), 100, L"C:\\Tools\\ok.exe"));
+    write_long_key(L"[allow edge]", L"allow");
+    reload(FALSE);
+    CHECK(!rules_allowed(find(L"edge"), 100, L"C:\\Tools\\x0000.exe"));
+    write_long_key(L"[global]", L"allow");
+    reload(FALSE);
+    CHECK(!rules_allowed(find(L"edge"), 100, L"C:\\Tools\\x0000.exe"));
+    /* Control: a short one still applies. */
+    write_long_key(L"[allow edge]\nallow=C:\\Tools\\ok.exe", L"x");
+    reload(FALSE);
+    CHECK(rules_allowed(find(L"edge"), 100, L"C:\\Tools\\ok.exe"));
+    DeleteFileW(g_ini);
+}
+
 /* S1: a variable outside the known-folder table (here from the environment) is refused. */
 static void test_unknown_var_refused(void)
 {
@@ -888,6 +923,7 @@ int main(void)
     test_raw_disk_toggle();
     test_unallow_expands_env();
     test_unknown_var_refused();
+    test_long_key_refused();
     test_unallow_raw_env_form();
     test_allow_builtin_dir_then_unallow();
     test_unallow_keeps_builtin_dir();
