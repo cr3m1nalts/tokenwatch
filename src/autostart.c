@@ -263,7 +263,7 @@ HRESULT autostart_enable(const wchar_t *exe)
     IExecAction *ex = NULL;
     IRegisteredTask *reg = NULL;
     BSTR user = NULL, name = NULL, limit = NULL, path = NULL;
-    VARIANT empty;
+    VARIANT empty, sddl;
     wchar_t quoted[MAX_PATH + 2];
     HRESULT hr;
 
@@ -286,7 +286,16 @@ HRESULT autostart_enable(const wchar_t *exe)
         return hr;
     }
     VariantInit(&empty);
-    hr = ITaskService_NewTask(s.svc, 0, &def);
+    VariantInit(&sddl);
+    /* Admin-only: a non-admin may have made \TokenWatch first (Users can create tasks in the
+       root folder) and keeps full control of it if it is only updated. Delete, then create. */
+    sddl.vt = VT_BSTR;
+    sddl.bstrVal = SysAllocString(L"O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)");
+    hr = sddl.bstrVal ? ITaskFolder_DeleteTask(s.root, name, 0) : E_OUTOFMEMORY;
+    if (hr == E_NO_TASK)
+        hr = S_OK;
+    if (SUCCEEDED(hr))
+        hr = ITaskService_NewTask(s.svc, 0, &def);
 
     if (SUCCEEDED(hr))
         hr = ITaskDefinition_get_Principal(def, &pr);
@@ -330,8 +339,9 @@ HRESULT autostart_enable(const wchar_t *exe)
         hr = IExecAction_put_Path(ex, path);
 
     if (SUCCEEDED(hr))
-        hr = ITaskFolder_RegisterTaskDefinition(s.root, name, def, TASK_CREATE_OR_UPDATE, empty, empty,
-                                                TASK_LOGON_INTERACTIVE_TOKEN, empty, &reg);
+        hr = ITaskFolder_RegisterTaskDefinition(s.root, name, def, TASK_CREATE, empty, empty,
+                                                TASK_LOGON_INTERACTIVE_TOKEN, sddl, &reg);
+    VariantClear(&sddl);
     SysFreeString(path);
     SysFreeString(limit);
     SysFreeString(name);

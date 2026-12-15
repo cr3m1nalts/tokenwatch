@@ -30,7 +30,8 @@ HRESULT autostart_query(const wchar_t *exe, BOOL *on);
 /* *exists: there is a \TokenWatch task; *safe: there is none, or its single exec action
    passes autostart_exe_safe (whatever exe runs now). */
 HRESULT autostart_check_task(BOOL *exists, BOOL *safe);
-/* Creates or replaces the task for exe; AUTOSTART_E_UNSAFE without touching it. */
+/* Deletes any existing task, then creates one for exe with an admin-only security
+   descriptor; AUTOSTART_E_UNSAFE without touching it. */
 HRESULT autostart_enable(const wchar_t *exe);
 /* Deletes the task; S_OK if there is none. */
 HRESULT autostart_disable(void);
