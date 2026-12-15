@@ -151,6 +151,21 @@ static BOOL hash_file(HANDLE h, wchar_t *hex)
     return TRUE;
 }
 
+BOOL dllcheck_trust_passes(LONG status)
+{
+    switch (status) {
+    case ERROR_SUCCESS:
+    /* Revocation unknown: no CRL/OCSP answer cached, and the tool never fetches one. Failing
+       these would turn every file with an uncached CRL into an alarm. */
+    case CERT_E_REVOCATION_FAILURE:
+    case CRYPT_E_REVOCATION_OFFLINE:
+    case CRYPT_E_NO_REVOCATION_CHECK:
+        return TRUE;
+    default:
+        return FALSE; /* CERT_E_REVOKED, CRYPT_E_REVOKED and every other failure */
+    }
+}
+
 /* Runs one WinVerifyTrust; on success fills signer and microsoft from its chain. Always
    closes the state. */
 static BOOL trust(WINTRUST_DATA *wd, file_entry *e)
@@ -165,10 +180,10 @@ static BOOL trust(WINTRUST_DATA *wd, file_entry *e)
 
     wd->cbStruct = sizeof(*wd);
     wd->dwUIChoice = WTD_UI_NONE;
-    wd->fdwRevocationChecks = WTD_REVOKE_NONE;
+    wd->fdwRevocationChecks = WTD_REVOKE_WHOLECHAIN;
     wd->dwStateAction = WTD_STATEACTION_VERIFY;
-    wd->dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_REVOCATION_CHECK_NONE;
-    ok = WinVerifyTrust((HWND)INVALID_HANDLE_VALUE, &action, wd) == ERROR_SUCCESS;
+    wd->dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_REVOCATION_CHECK_CHAIN;
+    ok = dllcheck_trust_passes(WinVerifyTrust((HWND)INVALID_HANDLE_VALUE, &action, wd));
     pd = ok ? WTHelperProvDataFromStateData(wd->hWVTStateData) : NULL;
     sg = pd ? WTHelperGetProvSignerFromChain(pd, 0, FALSE, 0) : NULL;
     ok = sg && trustroot_machine(sg->pChainContext);

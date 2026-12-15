@@ -37,13 +37,13 @@ static BOOL verify(const wchar_t *exe)
     ZeroMemory(&wd, sizeof(wd));
     wd.cbStruct = sizeof(wd);
     wd.dwUIChoice = WTD_UI_NONE;
-    wd.fdwRevocationChecks = WTD_REVOKE_NONE;
+    wd.fdwRevocationChecks = WTD_REVOKE_WHOLECHAIN;
     wd.dwUnionChoice = WTD_CHOICE_FILE;
     wd.pFile = &fi;
     wd.dwStateAction = WTD_STATEACTION_VERIFY;
-    wd.dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_REVOCATION_CHECK_NONE;
+    wd.dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_REVOCATION_CHECK_CHAIN;
 
-    ok = WinVerifyTrust((HWND)INVALID_HANDLE_VALUE, &action, &wd) == ERROR_SUCCESS;
+    ok = dllcheck_trust_passes(WinVerifyTrust((HWND)INVALID_HANDLE_VALUE, &action, &wd));
     pd = ok ? WTHelperProvDataFromStateData(wd.hWVTStateData) : NULL;
     sg = pd ? WTHelperGetProvSignerFromChain(pd, 0, FALSE, 0) : NULL;
     ok = sg && trustroot_machine(sg->pChainContext);

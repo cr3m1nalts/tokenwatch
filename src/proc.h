@@ -29,7 +29,8 @@ void proc_remove(DWORD pid);
 const wchar_t *proc_lookup(DWORD pid);
 
 /* TRUE if exe has a valid Authenticode signature. Cached per path. Offline only:
-   no revocation check and no URL retrieval, so the tool never touches the network. */
+   revocation is checked from the local cache only (unknown passes, revoked fails) and no
+   URL is retrieved, so the tool never touches the network. */
 BOOL proc_signature_ok(const wchar_t *exe);
 
 /* TRUE if process pid (running exe) is signed. In a folder a non-admin can write, the file

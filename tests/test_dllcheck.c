@@ -848,6 +848,20 @@ static void test_notepad_catalog(void)
     CHECK(sg);
 }
 
+/* C5: revocation comes from the cache only, so "unknown" must pass; only revoked fails. */
+static void test_trust_passes(void)
+{
+    CHECK(dllcheck_trust_passes(ERROR_SUCCESS));
+    CHECK(dllcheck_trust_passes(CERT_E_REVOCATION_FAILURE));
+    CHECK(dllcheck_trust_passes(CRYPT_E_REVOCATION_OFFLINE));
+    CHECK(dllcheck_trust_passes(CRYPT_E_NO_REVOCATION_CHECK));
+    CHECK(!dllcheck_trust_passes(CERT_E_REVOKED));
+    CHECK(!dllcheck_trust_passes(CRYPT_E_REVOKED));
+    CHECK(!dllcheck_trust_passes(TRUST_E_NOSIGNATURE));
+    CHECK(!dllcheck_trust_passes(CERT_E_EXPIRED));
+    CHECK(!dllcheck_trust_passes(TRUST_E_BAD_DIGEST));
+}
+
 static void test_temp_unsigned(void)
 {
     wchar_t f[MAX_PATH], s[DLLGUARD_SIGNER_CCH] = L"x";
@@ -1051,6 +1065,7 @@ int main(void)
     test_microsoft_application_root();
     test_notepad_catalog();
     test_third_party_signer();
+    test_trust_passes();
     test_temp_unsigned();
     test_user_root_not_trusted();
     test_owner_counts_as_writable();

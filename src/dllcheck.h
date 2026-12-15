@@ -35,6 +35,11 @@ BOOL dllcheck_missing(const wchar_t *path);  /* see dllguard_os.missing */
 BOOL dllcheck_usn_time(HANDLE h, const USN_JOURNAL_DATA_V0 *jd, USN usn, const FILE_ID_128 *id,
                        LONGLONG *ts, DWORD *reason);
 
+/* Internal, exposed for the tests. TRUE if a WinVerifyTrust status (revocation checked from
+   the cache only) counts as signed: success, or revocation unknown. A revoked certificate
+   fails. */
+BOOL dllcheck_trust_passes(LONG status);
+
 const dllguard_os *dllcheck_os(void);
 
 #endif
