@@ -124,9 +124,10 @@ BOOL rules_proc_access_allowed(const rule *r, DWORD pid, const wchar_t *exe);
 /* TRUE if exe is %SystemRoot%\System32\conhost.exe (admin-only path). */
 BOOL rules_is_console_host(const wchar_t *exe);
 
-/* TRUE if a pure memory read by exe needs no alert: a signed exe of a protected app (its
-   pins apply), or a signed exe under Program Files. Stealers usually run from AppData,
-   Downloads or Temp. */
+/* TRUE if a pure memory read by exe needs no alert: a signed exe of a protected app, or a
+   signed exe under Program Files, in a folder only admins can write; in a user-writable one
+   only a protected app's exe whose signer matches its pins. Stealers usually run from
+   AppData, Downloads or Temp. */
 BOOL rules_trusted_reader(DWORD pid, const wchar_t *exe);
 
 /* Signature checker for per-rule allowed exes: their folders (Discord, Telegram) are

@@ -103,7 +103,11 @@ static const rule_template DEFAULT_RULES[] = {
         L"C=US, S=California, L=Santa Clara, O=Nvidia Corporation, OU=IT-MIS, CN=Nvidia Corporation" },
       /* Steam starts its own games (steam.exe -> launcher -> game), and every game takes
          steam.exe handles. Browsers and chat apps open downloaded files: never set there. */
-      TRUE, { NULL },
+      TRUE,
+      /* Users may write the Steam folder: without a pin any signed exe copied there passes.
+         Measured on steam.exe and most of bin\; gldriverquery*.exe and WriteMiniDump.exe
+         still carry the older Valve certificate. */
+      { L"CN=Valve Corp., O=Valve Corp.", L"CN=Valve, O=Valve" },
       /* NVIDIA's container service read config.vdf (2026-12 run). Signer measured on the exe:
          NVIDIA in capitals, unlike the GfnRuntimeSdk.dll signer above. */
       { { L"%ProgramFiles%\\NVIDIA Corporation\\NvContainer\\nvcontainer.exe",
@@ -880,8 +884,9 @@ static BOOL pin_matches(const wchar_t *pin, const wchar_t *dn)
     return found > 0;
 }
 
-/* r: the rule whose pins the signer must match, or NULL for none. */
-static BOOL signed_ok(const rule *r, DWORD pid, const wchar_t *exe)
+/* r: the rule whose pins the signer must match, or NULL for none. pin_or_admin: in a
+   user-writable folder only a matching pin will do (no pins or no r: refused). */
+static BOOL signed_ok(const rule *r, DWORD pid, const wchar_t *exe, BOOL pin_or_admin)
 {
     const wchar_t *dn = NULL;
     BOOL ok;
@@ -890,10 +895,12 @@ static BOOL signed_ok(const rule *r, DWORD pid, const wchar_t *exe)
         return TRUE;
     if (!g_sig_check(pid, exe, FALSE, &dn))
         return FALSE;
-    if (!r || !dn)
+    if (!dn)
         return TRUE;
+    if (!r)
+        return !pin_or_admin;
     AcquireSRWLockShared(&g_lock);
-    ok = r->pin_count == 0;
+    ok = r->pin_count == 0 && !pin_or_admin;
     for (i = 0; i < r->pin_count && !ok; i++)
         ok = pin_matches(r->pins[i], dn);
     ReleaseSRWLockShared(&g_lock);
@@ -926,7 +933,7 @@ static BOOL allowed(const rule *r, DWORD pid, const wchar_t *exe, BOOL pinned_ok
     if (v == DENIED && pinned_ok)
         pin = pinned_locked(r, exe, FALSE);
     ReleaseSRWLockShared(&g_lock);
-    return v == ALLOWED || (v == ALLOWED_IF_SIGNED && signed_ok(r, pid, exe)) ||
+    return v == ALLOWED || (v == ALLOWED_IF_SIGNED && signed_ok(r, pid, exe, FALSE)) ||
            (pin && pinned_signed(pid, exe, pin));
 }
 
@@ -953,7 +960,7 @@ BOOL rules_proc_access_allowed(const rule *r, DWORD pid, const wchar_t *exe)
         if (g_proc_access[i][0] && paths_equal(exe, g_proc_access[i]))
             return TRUE;
     return exe && g_driver_store[0] && paths_under_dir(exe, g_driver_store) &&
-           signed_ok(NULL, pid, exe);
+           signed_ok(NULL, pid, exe, FALSE);
 }
 
 BOOL rules_is_console_host(const wchar_t *exe)
@@ -978,7 +985,9 @@ BOOL rules_trusted_reader(DWORD pid, const wchar_t *exe)
     placed = owner != NULL;
     for (i = 0; !placed && i < ARRAYSIZE(g_reader_dirs); i++)
         placed = g_reader_dirs[i][0] && paths_under_dir(exe, g_reader_dirs[i]);
-    return placed && signed_ok(owner, pid, exe);
+    /* A signed exe in a folder users can write (Steam's, a Program Files subfolder an
+       installer left open) may be any copied binary: only its owner's pin vouches there. */
+    return placed && signed_ok(owner, pid, exe, TRUE);
 }
 
 /* ---- Runtime changes ------------------------------------------------------- */

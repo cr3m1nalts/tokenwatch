@@ -675,6 +675,13 @@ static void test_signer_pin(void)
     CHECK(!rules_trusted_reader(10, DISCORD_EXE));
     g_sig_dn = DISCORD_DN;
     CHECK(rules_trusted_reader(10, DISCORD_EXE));
+    /* Without pins, a signed exe in a user-writable folder may be any copied binary
+       (catalog-signed powershell.exe): no quiet memory reads. Admin-only folders pass. */
+    g_sig_dn = L"O=Microsoft Corporation, CN=Microsoft Windows";
+    CHECK(!rules_trusted_reader(10, L"C:\\PF\\Edge\\p.exe"));
+    CHECK(rules_allowed(find(L"edge"), 10, L"C:\\PF\\Edge\\p.exe")); /* files: unchanged */
+    g_sig_dn = NULL;
+    CHECK(rules_trusted_reader(10, L"C:\\PF\\Edge\\p.exe"));
 
     /* No pins: any valid signature. */
     g_sig_dn = L"O=Evil LLC, CN=Evil LLC";
