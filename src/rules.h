@@ -31,6 +31,11 @@ typedef struct {
     int dll_ok_count;
     wchar_t signers[RULE_MAX_SIGNER][256]; /* extra DLL signers trusted for this rule's processes (exact DN) */
     int signer_count;
+    /* Signer pins for allowed exes in user-writable folders (rules.ini pin=): the exe's
+       signer DN must contain every RDN of one pin ("CN=Discord Inc., O=Discord Inc.").
+       CN and O only: the full DN changes on certificate renewal. Empty = any valid signature. */
+    wchar_t pins[RULE_MAX_SIGNER][256];
+    int pin_count;
     /* A process this app started (or its starter...) taking its handles is ORTA, not
        YÜKSEK. Only for apps that start their own programs (a game launcher), never for one
        that opens downloaded or received files (browsers, chat apps). */
@@ -91,7 +96,7 @@ const rule *rules_etw_lost(void);
 BOOL rules_raw_disk_enabled(void);
 
 /* TRUE if the process may touch files of r: global allow list, or r's own allow prefixes
-   with a valid signature (when a checker is set). exe may be NULL when unknown. */
+   with a valid signature matching r's pins (when a checker is set). exe may be NULL. */
 BOOL rules_allowed(const rule *r, DWORD pid, const wchar_t *exe);
 
 /* rules_allowed plus System32 processes that routinely open others (csrss, lsass,
@@ -101,14 +106,18 @@ BOOL rules_proc_access_allowed(const rule *r, DWORD pid, const wchar_t *exe);
 /* TRUE if exe is %SystemRoot%\System32\conhost.exe (admin-only path). */
 BOOL rules_is_console_host(const wchar_t *exe);
 
-/* TRUE if a pure memory read by exe needs no alert: a signed exe of a protected app, or a
-   signed exe under Program Files. Stealers usually run from AppData, Downloads or Temp. */
+/* TRUE if a pure memory read by exe needs no alert: a signed exe of a protected app (its
+   pins apply), or a signed exe under Program Files. Stealers usually run from AppData,
+   Downloads or Temp. */
 BOOL rules_trusted_reader(DWORD pid, const wchar_t *exe);
 
 /* Signature checker for per-rule allowed exes: their folders (Discord, Telegram) are
    user-writable. NULL (default) disables the check, e.g. in unit tests. */
-/* pid: the process running exe (0 when only the file is asked about). */
-typedef BOOL (*rules_sig_check)(DWORD pid, const wchar_t *exe);
+/* pid: the process running exe (0 when only the file is asked about). On TRUE, *dn is the
+   signer subject DN (dllcheck_signer format) when exe sits in a user-writable folder, so the
+   rule's pins are checked; NULL when the folder is admin-only (only an admin could plant a
+   file there) or for pid 0. The string must stay valid for the program's life. */
+typedef BOOL (*rules_sig_check)(DWORD pid, const wchar_t *exe, const wchar_t **dn);
 void rules_set_signature_check(rules_sig_check fn);
 
 /* Response guide of r, or NULL (decoy). */

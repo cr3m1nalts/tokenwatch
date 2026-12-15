@@ -120,6 +120,7 @@ typedef struct {
        since (steam.exe -> GGDLauncher.exe -> game) keeps the chain. pid 0 ends it. */
     proc_link anc[PROC_MAX_ANCESTORS];
     int sig; /* proc_process_signed: 0 not yet decided, 1 signed, 2 not */
+    int dn;  /* sig 1: signer subject, index into g_dns */
     wchar_t exe[MAX_PATH];
 } proc_entry;
 
@@ -266,10 +267,28 @@ LONG proc_hash_skipped(void)
 #define IMAGE_UNSIGNED 0
 #define IMAGE_SIGNED 1
 #define IMAGE_NO_BUDGET 2 /* not checked: do not remember */
+#define IMAGE_NO_ROOM 3   /* signer table full: unsigned, do not remember */
+
+/* Signer subjects seen, interned so rules.c may keep the pointers: never freed. */
+#define MAX_DNS 128
+static wchar_t g_dns[MAX_DNS][DLLGUARD_SIGNER_CCH];
+static int g_dn_count;
+
+static int dn_intern(const wchar_t *dn)
+{
+    int i;
+    for (i = 0; i < g_dn_count; i++)
+        if (wcscmp(g_dns[i], dn) == 0)
+            return i;
+    if (g_dn_count >= MAX_DNS || !paths_copy(g_dns[g_dn_count], DLLGUARD_SIGNER_CCH, dn))
+        return -1;
+    return g_dn_count++;
+}
 
 /* The file at exe, held so it cannot change, must be the one the process started from:
-   neither it nor a folder above it changed since the process was created. */
-static int image_signed(DWORD pid, const wchar_t *exe)
+   neither it nor a folder above it changed since the process was created. *dn: on
+   IMAGE_SIGNED, the signer's index in g_dns. */
+static int image_signed(DWORD pid, const wchar_t *exe, int *dn)
 {
     LARGE_INTEGER size;
     FILETIME created, x1, x2, x3;
@@ -302,17 +321,24 @@ static int image_signed(DWORD pid, const wchar_t *exe)
     ok = dllcheck_signer(exe, file, &is_signed, &microsoft, signer, ARRAYSIZE(signer)) &&
          is_signed;
     dllcheck_release(file);
-    if (!ok)
+    if (!ok) {
         wprintf(L"not: imza geçersiz, izinli sayılmayacak: %ls\n", exe);
-    return ok ? IMAGE_SIGNED : IMAGE_UNSIGNED;
+        return IMAGE_UNSIGNED;
+    }
+    if ((*dn = dn_intern(signer)) < 0) {
+        wprintf(L"not: imzacı tablosu dolu, izinli sayılmayacak: %ls\n", exe);
+        return IMAGE_NO_ROOM;
+    }
+    return IMAGE_SIGNED;
 }
 
-BOOL proc_process_signed(DWORD pid, const wchar_t *exe)
+BOOL proc_process_signed(DWORD pid, const wchar_t *exe, const wchar_t **dn)
 {
     proc_entry *e;
     BOOL writable = TRUE;
-    int v;
+    int v, idx = -1;
 
+    *dn = NULL;
     if (!pid || !exe)
         return exe && proc_signature_ok(exe);
     /* Admin-only folders: only an admin could swap the file, the path cache is enough.
@@ -320,11 +346,19 @@ BOOL proc_process_signed(DWORD pid, const wchar_t *exe)
     if (dllcheck_writable(exe, &writable) && !writable)
         return proc_signature_ok(exe);
     e = find(pid);
-    if (e && e->sig && paths_equal(e->exe, exe))
+    if (e && e->sig && paths_equal(e->exe, exe)) {
+        if (e->sig == 1)
+            *dn = g_dns[e->dn];
         return e->sig == 1;
-    v = image_signed(pid, exe);
+    }
+    v = image_signed(pid, exe, &idx);
     e = find(pid); /* image_signed does not touch the table, but stay safe */
-    if (v != IMAGE_NO_BUDGET && e && paths_equal(e->exe, exe))
+    if ((v == IMAGE_SIGNED || v == IMAGE_UNSIGNED) && e && paths_equal(e->exe, exe)) {
         e->sig = v == IMAGE_SIGNED ? 1 : 2;
-    return v == IMAGE_SIGNED;
+        e->dn = idx;
+    }
+    if (v != IMAGE_SIGNED)
+        return FALSE;
+    *dn = g_dns[idx];
+    return TRUE;
 }

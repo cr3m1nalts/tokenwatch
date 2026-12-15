@@ -74,6 +74,7 @@ static void test_process_signed(const wchar_t *signed_src)
     wchar_t *slash;
     HANDLE h1 = NULL, h2 = NULL;
     DWORD p1, p2;
+    const wchar_t *dn;
 
     /* fake_reader.exe, built next to this test: not signed. Not this exe itself: an
        antivirus kills a process that copies its own image. */
@@ -104,8 +105,11 @@ static void test_process_signed(const wchar_t *signed_src)
     CHECK(p1 != 0);
     if (p1) {
         proc_add(p1, good, 0);
-        CHECK(proc_process_signed(p1, good));
-        CHECK(proc_process_signed(p1, good)); /* cached for the pid */
+        CHECK(proc_process_signed(p1, good, &dn));
+        /* User-writable folder: the signer comes back for the rule's pins. */
+        CHECK(dn && wcsstr(dn, L"O=Microsoft Corporation") != NULL);
+        CHECK(proc_process_signed(p1, good, &dn)); /* cached for the pid */
+        CHECK(dn && wcsstr(dn, L"O=Microsoft Corporation") != NULL);
     }
     /* Unsigned process; its file is renamed away and a signed copy takes its name. */
     p2 = start_suspended(bad, &h2);
@@ -115,9 +119,10 @@ static void test_process_signed(const wchar_t *signed_src)
         CHECK(MoveFileW(bad, moved));
         CHECK(CopyFileW(signed_src, bad, FALSE));
         CHECK(proc_signature_ok(bad));        /* the path alone is fooled */
-        CHECK(!proc_process_signed(p2, bad)); /* the process check is not */
+        CHECK(!proc_process_signed(p2, bad, &dn)); /* the process check is not */
+        CHECK(dn == NULL);
     }
-    CHECK(!proc_process_signed(0xFFFFFFF0, good)); /* no such process: fail closed */
+    CHECK(!proc_process_signed(0xFFFFFFF0, good, &dn)); /* no such process: fail closed */
     if (h1) {
         TerminateProcess(h1, 0);
         WaitForSingleObject(h1, 5000);

@@ -105,10 +105,12 @@ static void test_rules(void)
 }
 
 static BOOL g_sig_result;
-static BOOL fake_sig(DWORD pid, const wchar_t *exe)
+static const wchar_t *g_sig_dn;
+static BOOL fake_sig(DWORD pid, const wchar_t *exe, const wchar_t **dn)
 {
     (void)pid;
     (void)exe;
+    *dn = g_sig_dn;
     return g_sig_result;
 }
 

@@ -60,6 +60,7 @@ typedef struct {
     const wchar_t *exclude[RULE_MAX_EXCLUDE];
     const wchar_t *signers[RULE_MAX_SIGNER]; /* DNs as dllcheck_signer prints them */
     BOOL descendant_dup_ok; /* see rule.descendant_dup_ok; off unless set here */
+    const wchar_t *pins[RULE_MAX_SIGNER]; /* see rule.pins */
 } rule_template;
 
 static const rule_template DEFAULT_RULES[] = {
@@ -79,9 +80,12 @@ static const rule_template DEFAULT_RULES[] = {
     { L"firefox", &GUIDE_BROWSER, L"%APPDATA%\\Mozilla\\Firefox\\Profiles", FIREFOX_LEAVES,
       { L"%ProgramFiles%\\Mozilla Firefox" } },
     { L"discord", &GUIDE_DISCORD, L"%APPDATA%\\discord\\Local Storage\\leveldb", NULL,
-      { L"%LOCALAPPDATA%\\Discord" } },
+      { L"%LOCALAPPDATA%\\Discord" }, { NULL }, { NULL }, FALSE,
+      /* User-writable folder: any signed exe dropped there would pass without a pin. */
+      { L"CN=Discord Inc., O=Discord Inc." } },
     { L"telegram", &GUIDE_TELEGRAM, L"%APPDATA%\\Telegram Desktop\\tdata", NULL,
-      { L"%APPDATA%\\Telegram Desktop" } },
+      { L"%APPDATA%\\Telegram Desktop" }, { NULL }, { NULL }, FALSE,
+      { L"CN=Telegram FZ-LLC, O=Telegram FZ-LLC" } },
     { L"steam", &GUIDE_STEAM, L"%ProgramFiles(x86)%\\Steam\\config", STEAM_LEAVES,
       /* steamservice.exe lives in Common Files (seen duplicating steam.exe handles, M7 run). */
       { L"%ProgramFiles(x86)%\\Steam", L"%ProgramFiles(x86)%\\Common Files\\Steam" },
@@ -261,29 +265,31 @@ static void add_path_list(wchar_t (*dst)[MAX_PATH], int *count, int max, const w
     }
 }
 
-/* signer= key: exact subject DNs, ';'-separated. */
-static void add_signer_list(rule *r, const wchar_t *section, const wchar_t *path)
+/* signer= (exact subject DNs) or pin= key, ';'-separated. */
+static void add_signer_list(wchar_t (*dst)[256], int *count, const wchar_t *key,
+                            const wchar_t *section, const wchar_t *path)
 {
     wchar_t buf[2048];
     wchar_t *parts[RULE_MAX_SIGNER + 1];
     int i, n;
-    GetPrivateProfileStringW(section, L"signer", L"", buf, ARRAYSIZE(buf), path);
+    GetPrivateProfileStringW(section, key, L"", buf, ARRAYSIZE(buf), path);
     n = split_list(buf, parts, RULE_MAX_SIGNER + 1);
     for (i = 0; i < n; i++) {
-        if (r->signer_count >= RULE_MAX_SIGNER) {
-            fwprintf(stderr, L"rules.ini [%ls]: en fazla %d signer\n", section, RULE_MAX_SIGNER);
+        if (*count >= RULE_MAX_SIGNER) {
+            fwprintf(stderr, L"rules.ini [%ls]: en fazla %d %ls\n", section, RULE_MAX_SIGNER, key);
             return;
         }
-        if (!paths_copy(r->signers[r->signer_count], ARRAYSIZE(r->signers[0]), parts[i]))
-            fwprintf(stderr, L"rules.ini [%ls]: signer çok uzun, atlandı\n", section);
+        if (!paths_copy(dst[*count], 256, parts[i]))
+            fwprintf(stderr, L"rules.ini [%ls]: %ls çok uzun, atlandı\n", section, key);
         else
-            r->signer_count++;
+            (*count)++;
     }
 }
 
 static void add_allow_list(rule *r, const wchar_t *section, const wchar_t *path)
 {
-    add_signer_list(r, section, path);
+    add_signer_list(r->signers, &r->signer_count, L"signer", section, path);
+    add_signer_list(r->pins, &r->pin_count, L"pin", section, path);
     add_path_list(r->allow, &r->allow_count, RULE_MAX_ALLOW, L"allow", section, path);
     add_path_list(r->exclude, &r->exclude_count, RULE_MAX_EXCLUDE, L"exclude", section, path);
 }
@@ -577,6 +583,9 @@ void rules_init(void)
         for (j = 0; j < RULE_MAX_SIGNER && t->signers[j]; j++)
             if (paths_copy(r->signers[r->signer_count], ARRAYSIZE(r->signers[0]), t->signers[j]))
                 r->signer_count++;
+        for (j = 0; j < RULE_MAX_SIGNER && t->pins[j]; j++)
+            if (paths_copy(r->pins[r->pin_count], ARRAYSIZE(r->pins[0]), t->pins[j]))
+                r->pin_count++;
         g_rule_count++;
     }
     {
@@ -794,9 +803,73 @@ static int allowed_locked(const rule *r, DWORD pid, const wchar_t *exe)
     return DENIED;
 }
 
-static BOOL signed_ok(DWORD pid, const wchar_t *exe)
+/* Next RDN of a DN at s: leading spaces skipped, ends at a ',' outside double quotes. */
+static const wchar_t *rdn_next(const wchar_t *s, size_t *len)
 {
-    return g_sig_check ? g_sig_check(pid, exe) : TRUE;
+    const wchar_t *e;
+    BOOL quoted = FALSE;
+    while (*s == L' ')
+        s++;
+    for (e = s; *e && (quoted || *e != L','); e++)
+        if (*e == L'"')
+            quoted = !quoted;
+    *len = (size_t)(e - s);
+    return s;
+}
+
+static BOOL dn_has_rdn(const wchar_t *dn, const wchar_t *rdn, size_t len)
+{
+    const wchar_t *s;
+    size_t n;
+    while (*dn) {
+        s = rdn_next(dn, &n);
+        if (n == len && wcsncmp(s, rdn, len) == 0)
+            return TRUE;
+        dn = s + n;
+        if (*dn)
+            dn++;
+    }
+    return FALSE;
+}
+
+/* Every RDN of pin is an RDN of dn (exact, case-sensitive). A pin with no RDN never matches. */
+static BOOL pin_matches(const wchar_t *pin, const wchar_t *dn)
+{
+    const wchar_t *s;
+    size_t n;
+    int found = 0;
+    while (*pin) {
+        s = rdn_next(pin, &n);
+        if (n) {
+            if (!dn_has_rdn(dn, s, n))
+                return FALSE;
+            found++;
+        }
+        pin = s + n;
+        if (*pin)
+            pin++;
+    }
+    return found > 0;
+}
+
+/* r: the rule whose pins the signer must match, or NULL for none. */
+static BOOL signed_ok(const rule *r, DWORD pid, const wchar_t *exe)
+{
+    const wchar_t *dn = NULL;
+    BOOL ok;
+    int i;
+    if (!g_sig_check)
+        return TRUE;
+    if (!g_sig_check(pid, exe, &dn))
+        return FALSE;
+    if (!r || !dn)
+        return TRUE;
+    AcquireSRWLockShared(&g_lock);
+    ok = r->pin_count == 0;
+    for (i = 0; i < r->pin_count && !ok; i++)
+        ok = pin_matches(r->pins[i], dn);
+    ReleaseSRWLockShared(&g_lock);
+    return ok;
 }
 
 BOOL rules_allowed(const rule *r, DWORD pid, const wchar_t *exe)
@@ -805,7 +878,7 @@ BOOL rules_allowed(const rule *r, DWORD pid, const wchar_t *exe)
     AcquireSRWLockShared(&g_lock);
     v = allowed_locked(r, pid, exe);
     ReleaseSRWLockShared(&g_lock);
-    return v == ALLOWED || (v == ALLOWED_IF_SIGNED && signed_ok(pid, exe));
+    return v == ALLOWED || (v == ALLOWED_IF_SIGNED && signed_ok(r, pid, exe));
 }
 
 BOOL rules_proc_access_allowed(const rule *r, DWORD pid, const wchar_t *exe)
@@ -816,7 +889,8 @@ BOOL rules_proc_access_allowed(const rule *r, DWORD pid, const wchar_t *exe)
     for (i = 0; exe && i < ARRAYSIZE(g_proc_access); i++)
         if (g_proc_access[i][0] && paths_equal(exe, g_proc_access[i]))
             return TRUE;
-    return exe && g_driver_store[0] && paths_under_dir(exe, g_driver_store) && signed_ok(pid, exe);
+    return exe && g_driver_store[0] && paths_under_dir(exe, g_driver_store) &&
+           signed_ok(NULL, pid, exe);
 }
 
 BOOL rules_is_console_host(const wchar_t *exe)
@@ -830,16 +904,18 @@ BOOL rules_is_console_host(const wchar_t *exe)
 BOOL rules_trusted_reader(DWORD pid, const wchar_t *exe)
 {
     size_t i;
+    const rule *owner;
     BOOL placed;
     if (!exe)
         return FALSE;
     /* A protected app's own exe (Discord, Steam...), or anything under Program Files. */
     AcquireSRWLockShared(&g_lock);
-    placed = owner_locked(exe) != NULL;
+    owner = owner_locked(exe);
     ReleaseSRWLockShared(&g_lock);
+    placed = owner != NULL;
     for (i = 0; !placed && i < ARRAYSIZE(g_reader_dirs); i++)
         placed = g_reader_dirs[i][0] && paths_under_dir(exe, g_reader_dirs[i]);
-    return placed && signed_ok(pid, exe);
+    return placed && signed_ok(owner, pid, exe);
 }
 
 /* ---- Runtime changes ------------------------------------------------------- */

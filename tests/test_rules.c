@@ -626,11 +626,77 @@ static void test_allow_signer(void)
 }
 
 static BOOL g_sig_result;
-static BOOL sig_stub(DWORD pid, const wchar_t *exe)
+static const wchar_t *g_sig_dn;
+static BOOL sig_stub(DWORD pid, const wchar_t *exe, const wchar_t **dn)
 {
     (void)pid;
     (void)exe;
+    *dn = g_sig_dn;
     return g_sig_result;
+}
+
+static const wchar_t DISCORD_DN[] =
+    L"C=US, S=California, L=San Francisco, O=Discord Inc., CN=Discord Inc.";
+static const wchar_t DISCORD_EXE[] = L"C:\\PF\\Discord\\app-1\\Discord.exe";
+
+/* C1: a signed exe in Discord's user-writable folder must be signed by Discord itself. */
+static void test_signer_pin(void)
+{
+    const rule *r;
+    setup(TRUE);
+    write_ini(L"[allow discord]\npin=CN=Discord Inc., O=Discord Inc.; O=\"Foo, Inc.\"\n");
+    rules_load_ini(g_ini);
+    r = find(L"discord");
+    CHECK(r && r->pin_count == 2);
+    CHECK(r && wcscmp(r->pins[1], L"O=\"Foo, Inc.\"") == 0);
+    rules_set_signature_check(sig_stub);
+    g_sig_result = TRUE;
+    g_sig_dn = DISCORD_DN; /* pin RDNs in another order, among others */
+    CHECK(rules_allowed(r, 10, DISCORD_EXE));
+    g_sig_dn = L"C=US, O=Evil LLC, CN=Discord Inc.";
+    CHECK(!rules_allowed(r, 10, DISCORD_EXE));
+    g_sig_dn = L"O=Discord Inc., CN=Discord Inc. Ltd";
+    CHECK(!rules_allowed(r, 10, DISCORD_EXE));
+    g_sig_dn = L"o=discord inc., cn=discord inc.";
+    CHECK(!rules_allowed(r, 10, DISCORD_EXE));
+    g_sig_dn = L"C=US, O=\"Foo, Inc.\", CN=Foo";
+    CHECK(rules_allowed(r, 10, DISCORD_EXE));
+    g_sig_dn = L"C=US, O=Foo, CN=Inc.";
+    CHECK(!rules_allowed(r, 10, DISCORD_EXE));
+    g_sig_dn = NULL; /* admin-only folder: no pin needed */
+    CHECK(rules_allowed(r, 10, DISCORD_EXE));
+    g_sig_result = FALSE;
+    CHECK(!rules_allowed(r, 10, DISCORD_EXE));
+    g_sig_result = TRUE;
+
+    /* The owner's pin also holds for memory reads. */
+    g_sig_dn = L"O=Evil LLC, CN=Evil LLC";
+    CHECK(!rules_trusted_reader(10, DISCORD_EXE));
+    g_sig_dn = DISCORD_DN;
+    CHECK(rules_trusted_reader(10, DISCORD_EXE));
+
+    /* No pins: any valid signature. */
+    g_sig_dn = L"O=Evil LLC, CN=Evil LLC";
+    CHECK(rules_allowed(find(L"edge"), 10, L"C:\\PF\\Edge\\msedge.exe"));
+    rules_set_signature_check(NULL);
+    g_sig_dn = NULL;
+    DeleteFileW(g_ini);
+}
+
+/* A pin with no RDN in it never matches. */
+static void test_signer_pin_empty(void)
+{
+    setup(TRUE);
+    write_ini(L"[allow discord]\npin= , \n");
+    rules_load_ini(g_ini);
+    CHECK(find(L"discord")->pin_count == 1);
+    rules_set_signature_check(sig_stub);
+    g_sig_result = TRUE;
+    g_sig_dn = DISCORD_DN;
+    CHECK(!rules_allowed(find(L"discord"), 10, DISCORD_EXE));
+    rules_set_signature_check(NULL);
+    g_sig_dn = NULL;
+    DeleteFileW(g_ini);
 }
 
 /* Process access: exact System32 paths, and signed exes in installed driver packages. */
@@ -711,6 +777,8 @@ int main(void)
     test_unallow_keeps_builtin_dir();
     test_allow_rejects_bad_path();
     test_allow_signer();
+    test_signer_pin();
+    test_signer_pin_empty();
     test_proc_access_system();
     if (g_failed) {
         printf("%d check(s) failed\n", g_failed);
