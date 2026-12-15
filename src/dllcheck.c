@@ -177,13 +177,26 @@ static BOOL trust(WINTRUST_DATA *wd, file_entry *e)
     CERT_CHAIN_POLICY_PARA para;
     CERT_CHAIN_POLICY_STATUS status;
     BOOL ok;
+    LONG st;
 
     wd->cbStruct = sizeof(*wd);
     wd->dwUIChoice = WTD_UI_NONE;
     wd->fdwRevocationChecks = WTD_REVOKE_WHOLECHAIN;
     wd->dwStateAction = WTD_STATEACTION_VERIFY;
     wd->dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_REVOCATION_CHECK_CHAIN;
-    ok = dllcheck_trust_passes(WinVerifyTrust((HWND)INVALID_HANDLE_VALUE, &action, wd));
+    st = WinVerifyTrust((HWND)INVALID_HANDLE_VALUE, &action, wd);
+    if (st != ERROR_SUCCESS && dllcheck_trust_passes(st)) {
+        /* Revocation unknown may be reported instead of another chain error: pass only if
+           the check without revocation passes in full. */
+        wd->dwStateAction = WTD_STATEACTION_CLOSE;
+        WinVerifyTrust((HWND)INVALID_HANDLE_VALUE, &action, wd);
+        wd->hWVTStateData = NULL;
+        wd->fdwRevocationChecks = WTD_REVOKE_NONE;
+        wd->dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_REVOCATION_CHECK_NONE;
+        wd->dwStateAction = WTD_STATEACTION_VERIFY;
+        st = WinVerifyTrust((HWND)INVALID_HANDLE_VALUE, &action, wd);
+    }
+    ok = st == ERROR_SUCCESS;
     pd = ok ? WTHelperProvDataFromStateData(wd->hWVTStateData) : NULL;
     sg = pd ? WTHelperGetProvSignerFromChain(pd, 0, FALSE, 0) : NULL;
     ok = sg && trustroot_machine(sg->pChainContext);
