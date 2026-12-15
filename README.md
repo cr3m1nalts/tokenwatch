@@ -69,7 +69,9 @@ TokenWatch, bilgi çalan programları (stealer) fark etmeniz için yapılmış k
 
 Exe kod imzalı değildir. Windows "Windows kişisel bilgisayarınızı korudu" (SmartScreen) ekranını gösterebilir. Özeti doğruladıysanız "Ek bilgi" ve ardından "Yine de çalıştır" seçin.
 
-TokenWatch Windows ile otomatik başlamaz ve kendini başlangıca eklemez. Bilgisayarı her açtığınızda elle başlatın.
+TokenWatch kendini başlangıca eklemez. Windows açılınca başlaması için **Durum** sayfasındaki "Windows açılınca başlat" satırında "Aç" düğmesine basın (ya da yönetici terminalinde `.\tokenwatch.exe --autostart-on`; kapatmak için `--autostart-off`). Bu, Görev Zamanlayıcı'ya `TokenWatch` adlı bir görev ekler: yalnızca sizin oturumunuz açılınca, yönetici yetkisiyle ve UAC sormadan, pencere kapalı olarak tepside başlar.
+
+Bu ayar yalnızca exe ve üstündeki her klasör yalnızca yöneticilerin yazabildiği bir yerdeyse (örneğin `C:\Program Files\TokenWatch\`) açılır. Görev o yoldaki dosyayı her oturum açılışında yönetici olarak çalıştırır; İndirilenler gibi herkesin yazabildiği bir klasörde herhangi bir program exe'yi değiştirip yönetici yetkisi alabilirdi. TokenWatch her açılışta bunu yeniden denetler; klasör sonradan herkesin yazabildiği bir hale gelmişse görevi siler ve uyarır. Ayar kapalıyken bilgisayarı her açtığınızda TokenWatch'ı elle başlatın.
 
 ## Kullanım
 
@@ -77,7 +79,7 @@ Program başlayınca bildirim alanında (saatin yanında) simgesi görünür. Si
 
 ### Sayfalar
 
-- **Durum:** okunmamış uyarılar, süreç erişimi izlemesinin açık olup olmadığı, kaybolan olaylar ve tuzak dosyaları (Kur / Kaldır düğmesi).
+- **Durum:** okunmamış uyarılar, süreç erişimi izlemesinin açık olup olmadığı, kaybolan olaylar, tuzak dosyaları (Kur / Kaldır düğmesi) ve Windows açılınca başlatma (Aç / Kapat düğmesi).
 - **Uyarılar:** okunmamış YÜKSEK uyarılar. Bir uyarıyı seçince ayrıntı ve ne yapmanız gerektiği görünür. Düğmeler: "Dosya konumunu aç", "Bu programa izin ver…", "Okundu".
 - **Güvenlik Geçmişi:** kayda geçen tüm uyarılar, ORTA olanlar dahil. "Sadece YÜKSEK" ve "Son 7 gün" filtreleri vardır. Ayrıntı için satıra çift tıklayın.
 - **İzin ve Filtreler:** izin verdiğiniz programlar (Kaldır), korunan uygulamalar (her biri açılıp kapatılabilir) ve "Ham disk erişimini kaydet" ayarı.
@@ -107,14 +109,14 @@ Tuzaklar, stealer'ların sık aradığı yerlere konan sahte dosyalardır (Exodu
   .\tokenwatch.exe --remove-decoys
   ```
 
-TokenWatch'ı bilgisayardan kaldırmadan önce tuzakları kaldırın.
+TokenWatch'ı bilgisayardan kaldırmadan önce tuzakları kaldırın ve Windows açılınca başlatmayı kapatın.
 
 ### Durdurma
 
 - Tepsi simgesine sağ tıklayıp **Çıkış** seçin.
 - Ya da yönetici olarak açılmış bir terminalde: `.\tokenwatch.exe --stop`
 
-Diğer komut satırı seçenekleri: `--version` sürümü tanılama kaydına yazar. `--no-audit` süreç erişimi izlemesi kapalı başlatır (test içindir). TokenWatch bir pencere uygulamasıdır; terminale yazmaz, mesajlarını kayıt dosyasına yazar.
+Diğer komut satırı seçenekleri: `--version` sürümü tanılama kaydına yazar. `--no-audit` süreç erişimi izlemesi kapalı başlatır (test içindir). `--autostart-on` / `--autostart-off` Windows açılınca başlatmayı açar / kapatır. TokenWatch bir pencere uygulamasıdır; terminale yazmaz, mesajlarını kayıt dosyasına yazar.
 
 ### Kayıtlar
 

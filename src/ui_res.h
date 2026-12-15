@@ -56,5 +56,6 @@
 #define IDC_STATUS_ROW4  504
 #define IDC_STATUS_MORE  505
 #define IDC_STATUS_DECOY 506 /* "Kur" / "Kaldır" on the decoy monitoring row */
+#define IDC_STATUS_AUTOSTART 507 /* "Aç" / "Kapat" on the start at logon row */
 
 #endif

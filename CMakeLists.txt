@@ -35,6 +35,7 @@ target_link_libraries(twcore PUBLIC advapi32 shell32 user32)
 
 add_executable(tokenwatch
   src/main.c
+  src/autostart.c
   src/etw.c
   src/proc.c
   src/procguard.c
@@ -59,7 +60,7 @@ target_link_options(tokenwatch PRIVATE /ENTRY:wmainCRTStartup /MANIFESTUAC:NO)
 # Imports load from System32 only (0x800 = LOAD_LIBRARY_SEARCH_SYSTEM32): the elevated exe
 # may sit in a user-writable folder (Downloads), where a planted tdh.dll would run as admin.
 target_link_options(tokenwatch PRIVATE /DEPENDENTLOADFLAG:0x800)
-target_link_libraries(tokenwatch PRIVATE twcore advapi32 tdh wintrust crypt32 bcrypt comctl32 ole32 d2d1 dwmapi uxtheme)
+target_link_libraries(tokenwatch PRIVATE twcore advapi32 tdh wintrust crypt32 bcrypt comctl32 ole32 oleaut32 taskschd d2d1 dwmapi uxtheme)
 
 add_executable(fake_reader tools/fake_reader.c)
 add_library(tw_test_dll SHARED tools/tw_test_dll.c)
@@ -83,6 +84,11 @@ add_test(NAME test_proc COMMAND test_proc)
 add_executable(test_dllcheck tests/test_dllcheck.c src/dllcheck.c src/trustroot.c)
 target_link_libraries(test_dllcheck PRIVATE twcore wintrust crypt32 bcrypt)
 add_test(NAME test_dllcheck COMMAND test_dllcheck)
+
+# autostart.c needs the Task Scheduler COM API and dllcheck_writable. The test never creates a task.
+add_executable(test_autostart tests/test_autostart.c src/autostart.c src/dllcheck.c src/trustroot.c)
+target_link_libraries(test_autostart PRIVATE twcore wintrust crypt32 bcrypt ole32 oleaut32 taskschd)
+add_test(NAME test_autostart COMMAND test_autostart)
 
 # theme.c (+ its C++ Direct2D wrapper) needs Direct2D, DWM and uxtheme, so it is not part of twcore.
 add_executable(test_theme tests/test_theme.c src/theme.c src/d2d.cpp)

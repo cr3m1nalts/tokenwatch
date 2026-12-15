@@ -4,6 +4,7 @@
 #include <wchar.h>
 
 #include "alert.h"
+#include "autostart.h"
 #include "decoy.h"
 #include "detect.h"
 #include "dllcheck.h"
@@ -29,10 +30,11 @@ static HANDLE g_stop_event;
 static void print_usage(void)
 {
     fwprintf(stderr, L"kullanım: tokenwatch [--version | --install-decoys | --remove-decoys | "
-                     L"--no-audit | --stop]\n"
+                     L"--no-audit | --stop | --autostart-on | --autostart-off]\n"
                      L"argümansız: izlemeyi başlatır (yönetici gerekir)\n"
                      L"--no-audit: süreç erişimi izlemesi kapalı başlatır (test için)\n"
-                     L"--stop: çalışan TokenWatch'u düzgünce kapatır\n");
+                     L"--stop: çalışan TokenWatch'u düzgünce kapatır\n"
+                     L"--autostart-on / --autostart-off: Windows açılınca başlatmayı açar / kapatır\n");
 }
 
 static int stop_running(void)
@@ -44,6 +46,56 @@ static int stop_running(void)
     if (!ok)
         fwprintf(stderr, L"çalışan TokenWatch bulunamadı (%lu)\n", GetLastError());
     return ok ? 0 : 1;
+}
+
+/* --autostart-on / --autostart-off. */
+static int set_autostart(BOOL on)
+{
+    wchar_t exe[MAX_PATH];
+    HRESULT hr;
+
+    if (!autostart_self(exe, MAX_PATH)) {
+        fwprintf(stderr, L"hata: exe yolu alınamadı (%lu)\n", GetLastError());
+        return 1;
+    }
+    hr = on ? autostart_enable(exe) : autostart_disable();
+    if (hr == AUTOSTART_E_UNSAFE)
+        fwprintf(stderr, L"hata: %ls\n", AUTOSTART_UNSAFE_TEXT);
+    else if (FAILED(hr))
+        fwprintf(stderr, L"hata: Görev Zamanlayıcı görevi %ls (0x%08lX)\n",
+                 on ? L"oluşturulamadı" : L"silinemedi", (unsigned long)hr);
+    else
+        wprintf(L"Windows açılınca başlatma %ls.\n", on ? L"açıldı" : L"kapatıldı");
+    return FAILED(hr) ? 1 : 0;
+}
+
+/* The logon task runs this path as admin with no prompt. If the exe or a folder above it
+   became writable by non-admins since it was set up, turn the task off instead of keeping
+   it. This catches an ACL that changed, not an exe already swapped (that one runs its own
+   code). This run goes on: starting by hand from any folder is allowed. */
+static void check_autostart(void)
+{
+    wchar_t exe[MAX_PATH];
+    BOOL on = FALSE;
+    HRESULT hr;
+
+    if (!autostart_self(exe, MAX_PATH) || FAILED(autostart_query(exe, &on)) || !on ||
+        autostart_exe_safe(exe))
+        return;
+    hr = autostart_disable();
+    fwprintf(stderr, L"uyarı: exe'nin klasörü yönetici olmayanlarca yazılabiliyor; Windows açılınca başlatma "
+                     L"%ls (0x%08lX)\n", SUCCEEDED(hr) ? L"kapatıldı" : L"kapatılamadı", (unsigned long)hr);
+    ui_notice(AUTOSTART_TITLE,
+              SUCCEEDED(hr) ? L"TokenWatch'ın exe'si ya da üstündeki bir klasör artık yönetici olmayanlarca "
+                              L"yazılabiliyor. Herhangi bir program exe'yi değiştirip bir sonraki oturum "
+                              L"açılışında yönetici yetkisi alabileceği için Windows açılınca başlatma "
+                              L"kapatıldı. Exe'yi C:\\Program Files\\TokenWatch gibi yalnızca yöneticilerin "
+                              L"yazabildiği bir klasöre taşıyıp ayarı yeniden açın."
+                            : L"TokenWatch'ın exe'si ya da üstündeki bir klasör artık yönetici olmayanlarca "
+                              L"yazılabiliyor, ama Windows açılınca başlatma kapatılamadı. Görev "
+                              L"Zamanlayıcı'dan TokenWatch görevini silin ya da exe'yi yalnızca yöneticilerin "
+                              L"yazabildiği bir klasöre taşıyın.",
+              TRUE);
 }
 
 static void dispatch(tw_event *ev)
@@ -517,6 +569,7 @@ static int run(void)
         st.audit_ok = etw_audit_enabled();
         ui_set_status(&st);
     }
+    check_autostart();
     /* Own thread: main_loop keeps draining alerts while the scan fills the queue. Not
        without a worker: nothing would free space and stop could not wake the scan. */
     if (dll_ok)
@@ -611,6 +664,14 @@ int wmain(int argc, wchar_t **argv)
         etw_disable_audit();
         wprintf(L"Süreç erişimi izleme kapalı (--no-audit).\n");
         return run();
+    }
+    if (argc == 2 && (wcscmp(argv[1], L"--autostart-on") == 0 ||
+                      wcscmp(argv[1], L"--autostart-off") == 0)) {
+        if (!is_elevated()) {
+            fwprintf(stderr, L"hata: yönetici yetkisi gerekli. Terminali yönetici olarak açın.\n");
+            return 1;
+        }
+        return set_autostart(wcscmp(argv[1], L"--autostart-on") == 0);
     }
     if (argc == 2 && (wcscmp(argv[1], L"--install-decoys") == 0 ||
                       wcscmp(argv[1], L"--remove-decoys") == 0)) {

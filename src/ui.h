@@ -20,6 +20,9 @@ BOOL ui_is_dialog_message(MSG *msg);
 /* Main thread, after etw_start: the session is running. */
 void ui_set_status(const ui_status *s);
 
+/* Main thread, after ui_init. Themed modal message (ui_message) over the hidden window. */
+void ui_notice(const wchar_t *title, const wchar_t *text, BOOL error);
+
 /* Main thread. Call before alert_shutdown. */
 void ui_shutdown(void);
 

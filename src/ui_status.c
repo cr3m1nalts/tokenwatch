@@ -2,6 +2,7 @@
 
 #include <wchar.h>
 
+#include "autostart.h"
 #include "decoy.h"
 #include "etw.h"
 #include "paths.h"
@@ -25,11 +26,13 @@
 #define S_SEC_ABOVE 12 /* section title line: 12 above, 20 text, 4 below */
 #define S_SEC_TEXT 20
 #define S_SEC_H (S_SEC_ABOVE + S_SEC_TEXT + 4)
-#define S_ROW_H 40     /* five rows fit the default 860x620 window, also when restricted */
+#define S_ROW_H 40     /* alert rows that do not fit go into "+N uyarı daha" */
 #define S_GAP 4
 #define S_MORE_H 24
 #define S_MORE_PAD 6
-#define MON_ROWS 3
+#define MON_ROWS 4
+#define MON_DECOY 2
+#define MON_AUTO 3
 #define S_DOT 10
 #define S_BTN_W 60     /* "Gör" */
 #define S_BTN_H 28
@@ -44,7 +47,7 @@ static wchar_t g_row_sub[STATUS_ROWS][64];
 static int g_rows_n; /* rows copied (<= STATUS_ROWS) */
 static int g_unread; /* all unread */
 static wchar_t g_head[128], g_sub[160], g_lost[32], g_decoys[16];
-static BOOL g_restricted, g_audit_on;
+static BOOL g_restricted, g_audit_on, g_auto;
 
 /* Placement from layout_status, used by the paint code (page client pixels). */
 static struct {
@@ -190,18 +193,22 @@ void layout_status(HWND d)
         SetRect(&g_lay.mon[k], m, y, m + cw, y + row_h);
         y += step;
     }
-    /* "Kur" / "Kaldır" at the right end of the decoy row; its count is drawn left of it. */
-    c = GetDlgItem(d, IDC_STATUS_DECOY);
-    if (c) {
-        int bw = button_width(c), bh = sdip(d, S_BTN_H);
-        const RECT *r = &g_lay.mon[MON_ROWS - 1];
-        SetWindowPos(c, NULL, r->right - sdip(d, S_PAD) - bw, (r->top + r->bottom - bh) / 2, bw, bh,
-                     SWP_NOZORDER | SWP_NOACTIVATE);
+    /* "Kur" / "Kaldır" and "Aç" / "Kapat" at the right end of their rows; the value is drawn
+       left of the button. */
+    for (k = MON_DECOY; k <= MON_AUTO; k++) {
+        c = GetDlgItem(d, k == MON_DECOY ? IDC_STATUS_DECOY : IDC_STATUS_AUTOSTART);
+        if (c) {
+            int bw = button_width(c), bh = sdip(d, S_BTN_H);
+            const RECT *r = &g_lay.mon[k];
+            SetWindowPos(c, NULL, r->right - sdip(d, S_PAD) - bw, (r->top + r->bottom - bh) / 2, bw, bh,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+        }
     }
 }
 
-/* The decoy row's button: on the row card, so not draw_button (that one sits on the page). */
-static void draw_decoy_button(const DRAWITEMSTRUCT *di)
+/* A monitoring row's button: on the row card, so not draw_button (that one sits on the page).
+   Primary while the feature is off. */
+static void draw_row_button(const DRAWITEMSTRUCT *di, BOOL primary)
 {
     UINT dpi = GetDpiForWindow(di->hwndItem);
     RECT r = di->rcItem;
@@ -209,7 +216,7 @@ static void draw_decoy_button(const DRAWITEMSTRUCT *di)
     if (!GetWindowTextW(di->hwndItem, text, ARRAYSIZE(text)))
         text[0] = 0;
     FillRect(di->hDC, &r, card_brush());
-    draw_button_face(di->hDC, dpi, &r, theme_get()->card, text, TW_FONT_SMALL, rules_decoy_count() == 0,
+    draw_button_face(di->hDC, dpi, &r, theme_get()->card, text, TW_FONT_SMALL, primary,
                      !(di->itemState & ODS_DISABLED), (di->itemState & ODS_SELECTED) != 0);
     if ((di->itemState & ODS_FOCUS) && !(di->itemState & ODS_NOFOCUSRECT))
         theme_draw_focus(di->hDC, &r);
@@ -233,6 +240,24 @@ static void toggle_decoys(void)
                                   L"verir. Kurulu olan uygulamaların klasörlerine tuzak konmadı.",
                                   rules_decoy_count()))
         ui_message(g_main, L"Tuzaklar", t, FALSE);
+    refresh_status();
+}
+
+/* Creates or deletes the logon task; the folder check and errors are shown here. */
+static void toggle_autostart(void)
+{
+    wchar_t exe[MAX_PATH], t[160];
+    HRESULT hr;
+
+    if (!autostart_self(exe, MAX_PATH))
+        hr = HRESULT_FROM_WIN32(GetLastError());
+    else
+        hr = g_auto ? autostart_disable() : autostart_enable(exe);
+    if (hr == AUTOSTART_E_UNSAFE)
+        ui_message(g_main, AUTOSTART_TITLE, AUTOSTART_UNSAFE_TEXT, TRUE);
+    else if (FAILED(hr) && paths_format(t, ARRAYSIZE(t), L"Görev Zamanlayıcı görevi %ls (0x%08lX).",
+                                        g_auto ? L"silinemedi" : L"oluşturulamadı", (unsigned long)hr))
+        ui_message(g_main, AUTOSTART_TITLE, t, TRUE);
     refresh_status();
 }
 
@@ -274,6 +299,15 @@ void refresh_status(void)
         g_decoys[0] = 0;
     SetDlgItemTextW(d, IDC_STATUS_DECOY, rules_decoy_count() ? L"Kaldır" : L"Kur");
     InvalidateRect(GetDlgItem(d, IDC_STATUS_DECOY), NULL, FALSE);
+    {
+        wchar_t exe[MAX_PATH];
+        /* The real task state: it can be changed outside the window (Task Scheduler, --autostart-*). */
+        g_auto = FALSE;
+        if (autostart_self(exe, MAX_PATH))
+            autostart_query(exe, &g_auto); /* FALSE on failure */
+    }
+    SetDlgItemTextW(d, IDC_STATUS_AUTOSTART, g_auto ? L"Kapat" : L"Aç");
+    InvalidateRect(GetDlgItem(d, IDC_STATUS_AUTOSTART), NULL, FALSE);
 
     for (i = 0; i < g_rows_n; i++) { /* the row text for screen readers */
         wchar_t t[MAX_PATH + 340], u[2 * (MAX_PATH + 340)];
@@ -359,10 +393,11 @@ static void two_lines(HDC dc, UINT dpi, const RECT *r, int left, int right, int 
 static void paint_status(HWND d, HDC dc)
 {
     static const wchar_t *const mon_title[MON_ROWS] = { L"Süreç erişimi izleme", L"Kaybolan olay",
-                                                        L"Tuzak dosyası" };
+                                                        L"Tuzak dosyası", AUTOSTART_TITLE };
     static const wchar_t *const mon_sub[MON_ROWS] = {
         L"Başka programların tarayıcı belleğine erişimini görür", L"Yoğunlukta Windows'un düşürdüğü olaylar",
-        L"Okunduğunda her zaman uyarı veren sahte kimlik dosyaları"
+        L"Okunduğunda her zaman uyarı veren sahte kimlik dosyaları",
+        L"Oturum açılınca tepside başlar; exe yalnızca yöneticinin yazabildiği klasörde olmalı"
     };
     const theme_colors *c = theme_get();
     UINT dpi = GetDpiForWindow(d);
@@ -401,15 +436,17 @@ static void paint_status(HWND d, HDC dc)
     text_at(dc, TW_FONT_SECTION, dpi, c->text, L"İzleme", &t, ONE_LINE | DT_VCENTER);
 
     for (k = 0; k < MON_ROWS; k++) {
-        const wchar_t *value = k == 0 ? (g_audit_on ? L"Açık" : L"Kapalı") : k == 1 ? g_lost : g_decoys;
+        const wchar_t *value = k == 0 ? (g_audit_on ? L"Açık" : L"Kapalı") : k == 1 ? g_lost
+                               : k == MON_DECOY ? g_decoys : (g_auto ? L"Açık" : L"Kapalı");
         SIZE sz = { 0, 0 };
         HGDIOBJ of = SelectObject(dc, theme_font(TW_FONT_BODY, dpi));
         GetTextExtentPoint32W(dc, value, (int)wcslen(value), &sz);
         SelectObject(dc, of);
         t = g_lay.mon[k];
         t.right -= pad;
-        if (k == MON_ROWS - 1) /* left of the "Kur" / "Kaldır" button */
-            t.right -= button_width(GetDlgItem(d, IDC_STATUS_DECOY)) + sdip(d, 12);
+        if (k >= MON_DECOY) /* left of the row's button */
+            t.right -= button_width(GetDlgItem(d, k == MON_DECOY ? IDC_STATUS_DECOY : IDC_STATUS_AUTOSTART)) +
+                       sdip(d, 12);
         t.left = t.right - sz.cx;
         text_at(dc, TW_FONT_BODY, dpi, c->text2, value, &t, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
         two_lines(dc, dpi, &g_lay.mon[k], g_lay.mon[k].left + pad, t.left - pad, TW_FONT_BODY, mon_title[k],
@@ -509,7 +546,9 @@ INT_PTR CALLBACK status_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         else if (di->CtlID == IDC_STATUS_MORE)
             draw_more(di);
         else if (di->CtlID == IDC_STATUS_DECOY)
-            draw_decoy_button(di);
+            draw_row_button(di, rules_decoy_count() == 0);
+        else if (di->CtlID == IDC_STATUS_AUTOSTART)
+            draw_row_button(di, !g_auto);
         else
             return FALSE;
         return TRUE;
@@ -535,6 +574,10 @@ INT_PTR CALLBACK status_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         }
         if (HIWORD(wp) == BN_CLICKED && LOWORD(wp) == IDC_STATUS_DECOY) {
             toggle_decoys();
+            return TRUE;
+        }
+        if (HIWORD(wp) == BN_CLICKED && LOWORD(wp) == IDC_STATUS_AUTOSTART) {
+            toggle_autostart();
             return TRUE;
         }
         break;

@@ -314,6 +314,11 @@ void ui_message(HWND owner, const wchar_t *title, const wchar_t *text, BOOL erro
         MessageBoxW(owner, text, title, MB_OK | (error ? MB_ICONERROR : MB_ICONINFORMATION));
 }
 
+void ui_notice(const wchar_t *title, const wchar_t *text, BOOL error)
+{
+    ui_message(g_main, title, text, error);
+}
+
 /* ---- Shared drawing: buttons, severity tags, report lists, cards ------------------------ */
 
 #define BTN_RING_DIP 3  /* the focus ring sits around the face */
