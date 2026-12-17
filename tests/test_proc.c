@@ -230,6 +230,51 @@ static void test_hash_budget(void)
     CHECK(proc_hash_budget_take(PROC_HASH_BUCKET_MB * mb, t + 1000000));
 }
 
+/* H17: a reused pid whose new exe cannot be stored must not inherit the old grace entry. */
+static void test_reused_pid_long_path_evicts(void)
+{
+    const DWORD pid = 0xFFFFFFA0;
+    wchar_t long_exe[MAX_PATH + 16];
+    const wchar_t *exe;
+    int i;
+
+    wmemcpy(long_exe, L"C:\\", 3);
+    for (i = 3; i < MAX_PATH + 8; i++)
+        long_exe[i] = L'a';
+    long_exe[i] = L'\0';
+
+    proc_add(pid, L"C:\\PF\\Trusted\\app.exe", 0);
+    proc_remove(pid);
+    exe = proc_lookup(pid);
+    CHECK(exe && wcscmp(exe, L"C:\\PF\\Trusted\\app.exe") == 0);
+    proc_add(pid, long_exe, 0);
+    CHECK(proc_lookup(pid) == NULL);
+
+    proc_add(pid, L"C:\\PF\\Trusted\\app.exe", 0);
+    proc_remove(pid);
+    proc_add(pid, L"", 0);
+    CHECK(proc_lookup(pid) == NULL);
+
+    proc_add(pid, L"C:\\PF\\Trusted\\app.exe", 0);
+    proc_remove(pid);
+    proc_add(pid, NULL, 0);
+    CHECK(proc_lookup(pid) == NULL);
+}
+
+static void test_proc_evict_drops_grace(void)
+{
+    const DWORD pid = 0xFFFFFFA4;
+    const wchar_t *exe;
+
+    proc_add(pid, L"C:\\PF\\Trusted\\app.exe", 0);
+    proc_remove(pid);
+    exe = proc_lookup(pid);
+    CHECK(exe && wcscmp(exe, L"C:\\PF\\Trusted\\app.exe") == 0);
+    proc_evict(pid);
+    CHECK(proc_lookup(pid) == NULL);
+    proc_evict(pid); /* already gone: safe no-op */
+}
+
 int main(void)
 {
     HANDLE t[THREADS];
@@ -256,6 +301,8 @@ int main(void)
     test_catalog_signed(win);
     test_long_cmdline();
     test_table_full_evicts_dead();
+    test_reused_pid_long_path_evicts();
+    test_proc_evict_drops_grace();
     test_hash_budget(); /* after the real checks: it leaves the bucket empty */
 
     for (i = 0; i < THREADS; i++)

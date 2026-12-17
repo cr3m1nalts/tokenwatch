@@ -120,8 +120,16 @@ static void check_autostart(void)
 static void dispatch(tw_event *ev)
 {
     decision d = detect_event(ev);
-    if (d.sev != SEV_NONE)
-        alert_emit(&d, ev->pid, ev->exe);
+    if (d.sev != SEV_NONE) {
+        if (ev->pid != 0 && ev->exe != NULL) {
+            const wchar_t *dn = NULL;
+            if (!proc_process_signed(ev->pid, ev->exe, TRUE, &dn))
+                dn = NULL;
+            alert_emit_signed(&d, ev->pid, ev->exe, dn);
+        } else {
+            alert_emit(&d, ev->pid, ev->exe);
+        }
+    }
 }
 
 /* M7b: a protected process started; check its command line for a debugging port. */
@@ -189,6 +197,8 @@ static void on_process_event(PEVENT_RECORD rec)
             proc_lookup(rec->EventHeader.ProcessId);
             proc_add(pid, dos, rec->EventHeader.ProcessId);
             check_start(pid, dos, rec);
+        } else {
+            proc_evict(pid);
         }
     } else if (id == KP_EVENT_PROCESS_STOP) {
         proc_remove(pid);

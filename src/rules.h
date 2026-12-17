@@ -10,7 +10,7 @@
 #define RULE_MAX_EXCLUDE 4
 #define RULE_MAX_DLL 32
 #define RULE_MAX_SIGNER 8
-#define RULE_MAX_PINNED 2
+#define RULE_MAX_PINNED 10
 #define RULE_SHA256_CCH 65 /* 64 lowercase hex + NUL */
 
 /* One exact exe path whose signer must match pin (CN and O, as rule.pins) in any folder,
@@ -18,6 +18,7 @@
 typedef struct {
     wchar_t exe[MAX_PATH]; /* expanded, normalized */
     const wchar_t *pin;
+    wchar_t pin_buf[256]; /* storage for entries from rules.ini / rules_allow_app */
     BOOL orta; /* FALSE: may touch the rule's files; TRUE: its reads alert ORTA, not YÜKSEK */
 } rule_pinned_exe;
 
@@ -169,8 +170,10 @@ void rules_set_self_pid(DWORD pid);
 /* rules.ini location. rules_init sets it; rules_clear keeps it. */
 void rules_set_ini_path(const wchar_t *path);
 
-/* Lets exe (exact path or folder) touch the files of rule_name: [allow <rule_name>] allow=. */
-DWORD rules_allow_app(const wchar_t *rule_name, const wchar_t *exe);
+/* Lets exe touch the files of rule_name: [allow <rule_name>] allow= when admin_only is TRUE,
+   or pinned=<exe>|<CN, O pin> when admin_only is FALSE (requires a verified signer with CN and O). */
+DWORD rules_allow_app(const wchar_t *rule_name, const wchar_t *exe, const wchar_t *signer,
+                      BOOL admin_only);
 
 /* Exactly 64 lowercase hex digits. Uppercase is invalid: writer and reader both use lowercase. */
 BOOL rules_valid_sha256(const wchar_t *hex);

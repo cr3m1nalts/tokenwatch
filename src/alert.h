@@ -6,6 +6,7 @@
 #include <windows.h>
 
 #include "detect.h"
+#include "dllguard.h"
 
 struct alert_rec {
     FILETIME when;
@@ -18,6 +19,7 @@ struct alert_rec {
     wchar_t sha256[RULE_SHA256_CCH]; /* DLL alerts; empty otherwise */
     DWORD access; /* process-open alerts: desired access mask, else 0 */
     wchar_t why[DECISION_WHY_CCH]; /* unverified DLL alerts; empty otherwise */
+    wchar_t signer[DLLGUARD_SIGNER_CCH]; /* verified signer DN at alert time; empty if unverified */
 };
 typedef struct alert_rec alert_rec;
 
@@ -56,6 +58,8 @@ HANDLE alert_queue_event(void);
 
 /* Any thread (the ETW callback). Copies the alert into the queue; never blocks on I/O. */
 void alert_emit(const decision *d, DWORD pid, const wchar_t *exe);
+/* Like alert_emit, plus the signer DN verified at alert time (NULL = not verified). */
+void alert_emit_signed(const decision *d, DWORD pid, const wchar_t *exe, const wchar_t *signer);
 
 /* Main thread. Console line, events.jsonl, and for high severity: unread list + balloon.
    Also runs from the tray window on a message alert_emit posts, so alerts keep flowing

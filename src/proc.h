@@ -29,6 +29,8 @@ BOOL proc_shares_starter(DWORD opener, DWORD target);
    is not misattributed. A new start for the pid (proc_add) replaces it at once. */
 #define PROC_STOP_GRACE_MS 2000
 void proc_remove(DWORD pid);
+/* A new process got this pid but its exe is unknown: forget the old one now. */
+void proc_evict(DWORD pid);
 
 /* Exe path for pid, or NULL. Falls back to QueryFullProcessImageNameW and caches it. */
 const wchar_t *proc_lookup(DWORD pid);

@@ -61,7 +61,7 @@ static void test_allow_roundtrip(void)
 
     setup(FALSE);
     r = find(L"edge");
-    CHECK(rules_allow_app(L"edge", EXE_X) == ERROR_SUCCESS);
+    CHECK(rules_allow_app(L"edge", EXE_X, NULL, TRUE) == ERROR_SUCCESS);
     CHECK(rules_allowed(r, 100, EXE_X));
     CHECK(!rules_allowed(r, 100, EXE_Y));
 
@@ -77,12 +77,12 @@ static void test_allow_roundtrip(void)
 static void test_allow_only_that_app(void)
 {
     setup(TRUE);
-    CHECK(rules_allow_app(L"edge", EXE_X) == ERROR_SUCCESS);
+    CHECK(rules_allow_app(L"edge", EXE_X, NULL, TRUE) == ERROR_SUCCESS);
     CHECK(rules_allowed(find(L"edge"), 100, EXE_X));
     CHECK(!rules_allowed(find(L"discord"), 100, EXE_X));
-    CHECK(rules_allow_app(L"nope", EXE_X) == ERROR_NOT_FOUND);
+    CHECK(rules_allow_app(L"nope", EXE_X, NULL, TRUE) == ERROR_NOT_FOUND);
     /* A ';' in the path would widen the entry to its parent folder on reload. */
-    CHECK(rules_allow_app(L"edge", L"C:\\T\\a;b\\x.exe") == ERROR_INVALID_PARAMETER);
+    CHECK(rules_allow_app(L"edge", L"C:\\T\\a;b\\x.exe", NULL, TRUE) == ERROR_INVALID_PARAMETER);
     CHECK(!rules_allowed(find(L"edge"), 100, L"C:\\T\\a\\y.exe"));
     DeleteFileW(g_ini);
 }
@@ -91,8 +91,8 @@ static void test_allow_no_duplicate(void)
 {
     rules_user_allow ua[8];
     setup(FALSE);
-    CHECK(rules_allow_app(L"edge", EXE_X) == ERROR_SUCCESS);
-    CHECK(rules_allow_app(L"edge", EXE_X) == ERROR_SUCCESS);
+    CHECK(rules_allow_app(L"edge", EXE_X, NULL, TRUE) == ERROR_SUCCESS);
+    CHECK(rules_allow_app(L"edge", EXE_X, NULL, TRUE) == ERROR_SUCCESS);
     CHECK(rules_user_allows(ua, 8) == 1);
     CHECK(find(L"edge")->allow_count == 2);
     DeleteFileW(g_ini);
@@ -102,7 +102,7 @@ static void test_unallow(void)
 {
     rules_user_allow ua[8];
     setup(FALSE);
-    CHECK(rules_allow_app(L"edge", EXE_X) == ERROR_SUCCESS);
+    CHECK(rules_allow_app(L"edge", EXE_X, NULL, TRUE) == ERROR_SUCCESS);
     CHECK(rules_unallow(L"edge", EXE_X) == ERROR_SUCCESS);
     CHECK(!rules_allowed(find(L"edge"), 100, EXE_X));
     reload(FALSE);
@@ -148,8 +148,8 @@ static void test_ansi_file_rejects_non_ascii(void)
     nb = fread(before, 1, sizeof(before), f);
     fclose(f);
 
-    CHECK(rules_allow_app(L"edge", EXE_X) == ERROR_NO_UNICODE_TRANSLATION);
-    CHECK(rules_allow_app(L"edge", L"C:\\Tools\\ok.exe") == ERROR_SUCCESS);
+    CHECK(rules_allow_app(L"edge", EXE_X, NULL, TRUE) == ERROR_NO_UNICODE_TRANSLATION);
+    CHECK(rules_allow_app(L"edge", L"C:\\Tools\\ok.exe", NULL, TRUE) == ERROR_SUCCESS);
     CHECK(rules_unallow(L"edge", L"C:\\Tools\\ok.exe") == ERROR_SUCCESS);
 
     CHECK(_wfopen_s(&f, g_ini, L"rb") == 0 && f);
@@ -167,7 +167,7 @@ static void test_ansi_file_rejects_non_ascii(void)
         return;
     fputs("[global]\nallow=C:\\Tools\n", f);
     fclose(f);
-    CHECK(rules_allow_app(L"edge", EXE_X) == ERROR_NO_UNICODE_TRANSLATION);
+    CHECK(rules_allow_app(L"edge", EXE_X, NULL, TRUE) == ERROR_NO_UNICODE_TRANSLATION);
     CHECK(_wfopen_s(&f, g_ini, L"rb") == 0 && f);
     if (!f)
         return;
@@ -324,7 +324,7 @@ static void test_unallow_raw_env_form(void)
 static void test_allow_builtin_dir_then_unallow(void)
 {
     setup(FALSE);
-    CHECK(rules_allow_app(L"edge", L"C:\\PF\\Edge") == ERROR_SUCCESS);
+    CHECK(rules_allow_app(L"edge", L"C:\\PF\\Edge", NULL, TRUE) == ERROR_SUCCESS);
     rules_unallow(L"edge", L"C:\\PF\\Edge");
     CHECK(rules_allowed(find(L"edge"), 100, L"C:\\PF\\Edge\\msedge.exe"));
     reload(FALSE);
@@ -345,9 +345,9 @@ static void test_unallow_keeps_builtin_dir(void)
 static void test_allow_rejects_bad_path(void)
 {
     setup(FALSE);
-    CHECK(rules_allow_app(L"edge", L"relative\\x.exe") == ERROR_INVALID_PARAMETER);
-    CHECK(rules_allow_app(L"edge", L"%APPDATA%\\x.exe") == ERROR_INVALID_PARAMETER);
-    CHECK(rules_allow_app(L"edge", L"C:\\Tools\\%X%.exe") == ERROR_INVALID_PARAMETER);
+    CHECK(rules_allow_app(L"edge", L"relative\\x.exe", NULL, TRUE) == ERROR_INVALID_PARAMETER);
+    CHECK(rules_allow_app(L"edge", L"%APPDATA%\\x.exe", NULL, TRUE) == ERROR_INVALID_PARAMETER);
+    CHECK(rules_allow_app(L"edge", L"C:\\Tools\\%X%.exe", NULL, TRUE) == ERROR_INVALID_PARAMETER);
     CHECK(GetFileAttributesW(g_ini) == INVALID_FILE_ATTRIBUTES);
     CHECK(find(L"edge")->allow_count == 1);
     DeleteFileW(g_ini);
@@ -935,6 +935,92 @@ static void test_deleted_dll_orta_builtin(void)
     DeleteFileW(g_ini);
 }
 
+/* H19: admin_only TRUE writes allow=; admin_only FALSE writes pinned= with CN+O pin. */
+static void test_allow_app_pinned_roundtrip(void)
+{
+    static const wchar_t DN[] = L"C=US, O=Foo Inc., CN=Foo Inc.";
+    static const wchar_t USER_EXE[] = L"C:\\Users\\a\\AppData\\Local\\Foo\\foo.exe";
+    static const wchar_t ADMIN_EXE[] = L"C:\\Program Files\\Bar\\bar.exe";
+    wchar_t got[1024];
+    const rule *r;
+
+    setup(FALSE);
+    /* (1) admin_only TRUE -> allow= written as before. */
+    CHECK(rules_allow_app(L"edge", ADMIN_EXE, NULL, TRUE) == ERROR_SUCCESS);
+    GetPrivateProfileStringW(L"allow edge", L"allow", L"", got, ARRAYSIZE(got), g_ini);
+    CHECK(wcscmp(got, ADMIN_EXE) == 0);
+
+    /* (2) admin_only FALSE -> pinned= written, reloads into r->pinned with orta=FALSE. */
+    CHECK(rules_allow_app(L"edge", USER_EXE, DN, FALSE) == ERROR_SUCCESS);
+    GetPrivateProfileStringW(L"allow edge", L"pinned", L"", got, ARRAYSIZE(got), g_ini);
+    CHECK(wcscmp(got, L"C:\\Users\\a\\AppData\\Local\\Foo\\foo.exe|CN=Foo Inc., O=Foo Inc.") == 0);
+    /* (7) same entry twice -> written once. */
+    CHECK(rules_allow_app(L"edge", USER_EXE, DN, FALSE) == ERROR_SUCCESS);
+    r = find(L"edge");
+    CHECK(r && r->pinned_count == 1);
+    GetPrivateProfileStringW(L"allow edge", L"pinned", L"", got, ARRAYSIZE(got), g_ini);
+    CHECK(wcschr(got, L';') == NULL);
+
+    reload(FALSE);
+    r = find(L"edge");
+    CHECK(r && r->pinned_count == 1 && !r->pinned[0].orta);
+    CHECK(r && paths_equal(r->pinned[0].exe, USER_EXE));
+    CHECK(r && r->pinned[0].pin && wcscmp(r->pinned[0].pin, L"CN=Foo Inc., O=Foo Inc.") == 0);
+
+    rules_set_signature_check(sig_stub);
+    g_sig_result = TRUE;
+    g_sig_dn = DN;
+    CHECK(rules_allowed(r, 10, USER_EXE));
+    g_sig_dn = L"C=US, O=Evil LLC, CN=Foo Inc.";
+    CHECK(!rules_allowed(r, 10, USER_EXE));
+    rules_set_signature_check(NULL);
+    g_sig_dn = NULL;
+    DeleteFileW(g_ini);
+}
+
+static void test_allow_app_pinned_rejects(void)
+{
+    static const wchar_t DN[] = L"C=US, O=Foo Inc., CN=Foo Inc.";
+    static const wchar_t USER_EXE[] = L"C:\\Users\\a\\foo.exe";
+
+    setup(FALSE);
+    /* (3) user-writable with NULL / empty signer -> refused, file unchanged. */
+    CHECK(rules_allow_app(L"edge", USER_EXE, NULL, FALSE) == ERROR_INVALID_PARAMETER);
+    CHECK(rules_allow_app(L"edge", USER_EXE, L"", FALSE) == ERROR_INVALID_PARAMETER);
+    /* (4) signer without O= -> refused. */
+    CHECK(rules_allow_app(L"edge", USER_EXE, L"C=US, CN=Foo Inc.", FALSE) == ERROR_INVALID_PARAMETER);
+    /* (5) exe containing '|' or ';' -> refused. */
+    CHECK(rules_allow_app(L"edge", L"C:\\Users\\a|b\\foo.exe", DN, FALSE) == ERROR_INVALID_PARAMETER);
+    CHECK(rules_allow_app(L"edge", L"C:\\Users\\a;b\\foo.exe", DN, FALSE) == ERROR_INVALID_PARAMETER);
+    CHECK(rules_allow_app(L"edge", L"C:\\Users\\a|b\\foo.exe", NULL, TRUE) == ERROR_INVALID_PARAMETER);
+    CHECK(GetFileAttributesW(g_ini) == INVALID_FILE_ATTRIBUTES);
+    CHECK(find(L"edge")->pinned_count == 0);
+    DeleteFileW(g_ini);
+}
+
+static void test_ini_pinned_bad_entries_skipped(void)
+{
+    const rule *r;
+    setup(FALSE);
+    /* (6) bad entries (no '|', extra '|', relative path, '%', empty pin) skipped; good ones load. */
+    write_ini(L"[allow edge]\n"
+              L"pinned=C:\\NoBar.exe;"
+              L"C:\\Two|Bars|CN=A, O=B;"
+              L"rel\\a.exe|CN=A, O=B;"
+              L"C:\\Users\\%USER%\\a.exe|CN=A, O=B;"
+              L"C:\\Good\\a.exe| , ;"
+              L"C:\\Good\\ok1.exe|CN=Foo Inc., O=Foo Inc.;"
+              L"C:\\Good\\ok2.exe|O=\"Bar, LLC\", CN=Bar\n");
+    reload(FALSE);
+    r = find(L"edge");
+    CHECK(r && r->pinned_count == 2);
+    CHECK(r && paths_equal(r->pinned[0].exe, L"C:\\Good\\ok1.exe") && !r->pinned[0].orta &&
+          wcscmp(r->pinned[0].pin, L"CN=Foo Inc., O=Foo Inc.") == 0);
+    CHECK(r && paths_equal(r->pinned[1].exe, L"C:\\Good\\ok2.exe") && !r->pinned[1].orta &&
+          wcscmp(r->pinned[1].pin, L"O=\"Bar, LLC\", CN=Bar") == 0);
+    DeleteFileW(g_ini);
+}
+
 int main(void)
 {
     test_dir_relevant();
@@ -974,6 +1060,9 @@ int main(void)
     test_proc_access_system();
     test_rules_pin_ok();
     test_deleted_dll_orta_builtin();
+    test_allow_app_pinned_roundtrip();
+    test_allow_app_pinned_rejects();
+    test_ini_pinned_bad_entries_skipped();
     if (g_failed) {
         printf("%d check(s) failed\n", g_failed);
         return 1;

@@ -107,7 +107,7 @@ HANDLE alert_queue_event(void)
     return g_queue_event;
 }
 
-void alert_emit(const decision *d, DWORD pid, const wchar_t *exe)
+void alert_emit_signed(const decision *d, DWORD pid, const wchar_t *exe, const wchar_t *signer)
 {
     alert_rec *a;
     BOOL was_empty;
@@ -148,6 +148,8 @@ void alert_emit(const decision *d, DWORD pid, const wchar_t *exe)
     a->access = d->access;
     if (!d->why || !paths_copy(a->why, ARRAYSIZE(a->why), d->why))
         a->why[0] = L'\0';
+    if (!signer || !paths_copy(a->signer, ARRAYSIZE(a->signer), signer))
+        a->signer[0] = L'\0';
     LeaveCriticalSection(&g_lock);
     SetEvent(g_queue_event);
     /* The event only wakes main_loop. While a modal loop runs (MessageBox, the confirm
@@ -155,6 +157,11 @@ void alert_emit(const decision *d, DWORD pid, const wchar_t *exe)
        One message per batch: a drain empties the whole queue. */
     if (was_empty && wnd)
         PostMessageW(wnd, WM_TW_DRAIN, 0, 0);
+}
+
+void alert_emit(const decision *d, DWORD pid, const wchar_t *exe)
+{
+    alert_emit_signed(d, pid, exe, NULL);
 }
 
 static BOOL dequeue(alert_rec *out)

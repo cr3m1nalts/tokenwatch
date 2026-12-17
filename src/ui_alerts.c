@@ -6,7 +6,6 @@
 
 #include "dllcheck.h"
 #include "paths.h"
-#include "proc.h"
 #include "rules.h"
 #include "theme.h"
 #include "ui_res.h"
@@ -128,19 +127,17 @@ BOOL selected_alert(alert_rec *out)
     return TRUE;
 }
 
-/* Signature of the last exe asked for. Selection changes and list rebuilds ask again for
-   the same exe; WinVerifyTrust hashes the whole file, so it runs once per new exe. */
-static wchar_t g_sig_exe[MAX_PATH];
-static BOOL g_sig_ok;
-
-static BOOL exe_signed(const wchar_t *exe)
+/* Display text for a recorded alert signer DN (empty = not verified at alert time). */
+static void alert_signer_text(const wchar_t *signer, wchar_t *out, size_t cch)
 {
-    if (!g_sig_exe[0] || wcscmp(g_sig_exe, exe) != 0) {
-        g_sig_ok = proc_signature_ok(exe);
-        if (!paths_copy(g_sig_exe, ARRAYSIZE(g_sig_exe), exe))
-            g_sig_exe[0] = 0;
+    wchar_t signer_d[DLLGUARD_SIGNER_CCH];
+    if (!signer || !signer[0]) {
+        paths_copy(out, cch, L"doğrulanamadı");
+        return;
     }
-    return g_sig_ok;
+    paths_display(signer_d, ARRAYSIZE(signer_d), signer);
+    if (!paths_format(out, cch, L"imzacı %ls", signer_d[0] ? signer_d : L"bilinmiyor"))
+        paths_copy(out, cch, L"imzacı bilinmiyor");
 }
 
 static BOOL is_dll_alert(const alert_rec *a)
@@ -177,13 +174,13 @@ static BOOL allow_blocked(const alert_rec *a)
     if (a->action && (wcscmp(a->action, L"hata ayıklama portuyla başlattı") == 0 ||
                       wcscmp(a->action, L"gölge kopyadan açtı") == 0))
         return TRUE;
-    return !exe_signed(a->exe);
+    return !a->signer[0];
 }
 
 /* Program / PID / signature / target lines shared by the alert pane and the history popup.
-   text must be initialized. Returns TRUE when the program is unsigned. */
-BOOL append_detail(wchar_t *text, size_t cap, const wchar_t *exe, DWORD pid, const wchar_t *file,
-                          BOOL check_sig)
+   text must be initialized. Returns TRUE when the program's signature was not verified. */
+static BOOL append_detail_signer(wchar_t *text, size_t cap, const wchar_t *exe, DWORD pid,
+                                 const wchar_t *file, BOOL show_sig, const wchar_t *signer)
 {
     wchar_t line[MAX_PATH * 3], exe_d[MAX_PATH], file_d[MAX_PATH * 2];
     BOOL unsigned_exe = FALSE;
@@ -192,20 +189,26 @@ BOOL append_detail(wchar_t *text, size_t cap, const wchar_t *exe, DWORD pid, con
     paths_display(file_d, ARRAYSIZE(file_d), file);
     if (!exe[0]) {
         append_text(text, cap, L"Program: bilinmiyor\r\n");
-    } else {
-        unsigned_exe = check_sig && !exe_signed(exe);
-        if (check_sig) {
-            if (paths_format(line, ARRAYSIZE(line), L"Program: %ls\r\nPID: %lu\r\nİmza: %ls\r\n", exe_d,
-                             (unsigned long)pid, unsigned_exe ? L"imzasız" : L"imza geçerli"))
-                append_text(text, cap, line);
-        } else if (paths_format(line, ARRAYSIZE(line), L"Program: %ls\r\nPID: %lu\r\n", exe_d,
-                                (unsigned long)pid)) {
+    } else if (show_sig) {
+        wchar_t st[DLLGUARD_SIGNER_CCH + 16];
+        unsigned_exe = !signer || !signer[0];
+        alert_signer_text(signer, st, ARRAYSIZE(st));
+        if (paths_format(line, ARRAYSIZE(line), L"Program: %ls\r\nPID: %lu\r\nİmza: %ls\r\n", exe_d,
+                         (unsigned long)pid, st))
             append_text(text, cap, line);
-        }
+    } else if (paths_format(line, ARRAYSIZE(line), L"Program: %ls\r\nPID: %lu\r\n", exe_d,
+                            (unsigned long)pid)) {
+        append_text(text, cap, line);
     }
     if (file[0] && paths_format(line, ARRAYSIZE(line), L"Dosya/hedef: %ls\r\n", file_d))
         append_text(text, cap, line);
     return unsigned_exe;
+}
+
+BOOL append_detail(wchar_t *text, size_t cap, const wchar_t *exe, DWORD pid, const wchar_t *file,
+                   BOOL check_sig)
+{
+    return append_detail_signer(text, cap, exe, pid, file, check_sig, NULL);
 }
 
 /* What the detail pane shows, so an unchanged selection is not rebuilt (list rebuilds and
@@ -235,7 +238,8 @@ static void update_alert_detail(void)
         const rule_guide *gl[16];
         int n = 0, k;
 
-        unsigned_exe = append_detail(text, ARRAYSIZE(text), a.exe, a.pid, a.file, TRUE);
+        unsigned_exe = append_detail_signer(text, ARRAYSIZE(text), a.exe, a.pid, a.file,
+                                            !is_dll_alert(&a), a.signer);
         if (is_dll_alert(&a)) {
             wchar_t st[DLLGUARD_SIGNER_CCH + 16];
             unsigned_exe = FALSE; /* the exe-only hint below does not apply to a DLL */
@@ -579,15 +583,16 @@ static void on_allow(void)
         return;
     }
     paths_display(exe_d, ARRAYSIZE(exe_d), a.exe);
-    /* "İmza: geçerli" alone hid who signed it: any CA's signature passes. */
-    dll_signer_text(a.exe, signer_text, ARRAYSIZE(signer_text));
+    /* Use the signer recorded at alert time, never re-check whatever file is at the path now. */
+    alert_signer_text(a.signer, signer_text, ARRAYSIZE(signer_text));
     ZeroMemory(&c, sizeof(c));
     c.exe = exe_d;
     c.signer_text = signer_text;
     c.rule = a.rule->name;
     if (DialogBoxParamW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_ALLOW_CONFIRM), g_main,
                         confirm_proc, (LPARAM)&c) == IDOK) {
-        err = rules_allow_app(a.rule->name, a.exe);
+        BOOL writable = TRUE, admin_only = dllcheck_writable(a.exe, &writable) && !writable;
+        err = rules_allow_app(a.rule->name, a.exe, a.signer[0] ? a.signer : NULL, admin_only);
         if (err != ERROR_SUCCESS) {
             error_box(g_main, L"İzin verilemedi", err);
         } else {
