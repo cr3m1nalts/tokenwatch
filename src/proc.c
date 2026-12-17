@@ -148,14 +148,29 @@ LONG proc_table_lost(void)
     return g_procs_lost;
 }
 
-void proc_add(DWORD pid, const wchar_t *exe, DWORD creator)
+/* Long form of an 8.3 path in place. FALSE if it has a '~' that cannot be expanded or the
+   long form does not fit. */
+static BOOL long_exe(wchar_t *exe)
+{
+    wchar_t buf[MAX_PATH * 2];
+    DWORD n;
+    if (!wcschr(exe, L'~'))
+        return TRUE;
+    n = GetLongPathNameW(exe, buf, ARRAYSIZE(buf));
+    return n && n < ARRAYSIZE(buf) && paths_copy(exe, MAX_PATH, buf);
+}
+
+void proc_add(DWORD pid, const wchar_t *exe_in, DWORD creator)
 {
     proc_entry *e, *c;
     ULONGLONG cseq;
     int i;
+    wchar_t exe[MAX_PATH];
     /* Copied before the next find: a find can move entries. */
     proc_link chain[PROC_MAX_ANCESTORS] = { 0 };
-    if (!exe || !exe[0] || wcslen(exe) >= MAX_PATH) {
+    /* A process started by its 8.3 name (C:\PROGRA~1\...) must still match its rule, allow
+       and exclude; one whose name cannot be expanded is stored as unknown. */
+    if (!exe_in || !exe_in[0] || !paths_copy(exe, MAX_PATH, exe_in) || !long_exe(exe)) {
         proc_evict(pid);
         return; /* never store a truncated path: it could match an allow prefix */
     }

@@ -196,7 +196,8 @@ static void on_process_event(PEVENT_RECORD rec)
             /* A creator started before TokenWatch is not in the table yet: add it first. */
             proc_lookup(rec->EventHeader.ProcessId);
             proc_add(pid, dos, rec->EventHeader.ProcessId);
-            check_start(pid, dos, rec);
+            /* The stored path: an 8.3 name in dos would not match the rule. */
+            check_start(pid, proc_lookup(pid), rec);
         } else {
             proc_evict(pid);
         }

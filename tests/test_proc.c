@@ -275,6 +275,38 @@ static void test_proc_evict_drops_grace(void)
     proc_evict(pid); /* already gone: safe no-op */
 }
 
+/* H11: a process started by its 8.3 name is stored under its long name; a '~' name that
+   cannot be expanded is stored as unknown. */
+static void test_short_name_expanded(void)
+{
+    const DWORD pid = 0xFFFFFFA8;
+    wchar_t dir[MAX_PATH], file[MAX_PATH], shrt[MAX_PATH], lng[MAX_PATH];
+    const wchar_t *exe;
+    HANDLE h;
+
+    proc_add(pid, L"C:\\NOPE~1\\x.exe", 0);
+    CHECK(proc_lookup(pid) == NULL);
+
+    if (!GetTempPathW(MAX_PATH, dir) || wcscat_s(dir, MAX_PATH, L"tw long folder name") != 0)
+        return;
+    CreateDirectoryW(dir, NULL);
+    swprintf_s(file, MAX_PATH, L"%ls\\long file name.exe", dir);
+    h = CreateFileW(file, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (h != INVALID_HANDLE_VALUE)
+        CloseHandle(h);
+    if (GetShortPathNameW(file, shrt, MAX_PATH) && wcschr(shrt, L'~') &&
+        GetLongPathNameW(file, lng, MAX_PATH)) {
+        proc_add(pid, shrt, 0);
+        exe = proc_lookup(pid);
+        CHECK(exe && _wcsicmp(exe, lng) == 0);
+    } else {
+        fprintf(stderr, "test_proc: no 8.3 names on this volume, short-name check skipped\n");
+    }
+    proc_evict(pid);
+    DeleteFileW(file);
+    RemoveDirectoryW(dir);
+}
+
 int main(void)
 {
     HANDLE t[THREADS];
@@ -303,6 +335,7 @@ int main(void)
     test_table_full_evicts_dead();
     test_reused_pid_long_path_evicts();
     test_proc_evict_drops_grace();
+    test_short_name_expanded();
     test_hash_budget(); /* after the real checks: it leaves the bucket empty */
 
     for (i = 0; i < THREADS; i++)
