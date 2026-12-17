@@ -33,10 +33,11 @@ Dosya yollarında Windows kullanıcı adınız geçer (örneğin `C:\Users\<ad>\
 ### Kaldırma
 
 1. Tuzakları kaldırın: **Durum** sayfasında "Kaldır" ya da yönetici terminalinde `.\tokenwatch.exe --remove-decoys`.
-2. TokenWatch'ı kapatın: tepsi menüsünde **Çıkış** ya da `.\tokenwatch.exe --stop`.
-3. `%ProgramData%\TokenWatch\` klasörünü ve `tokenwatch.exe` dosyasını silin.
+2. Windows açılınca başlatmayı kapatın: **Durum** sayfasında "Kapat" ya da yönetici terminalinde `.\tokenwatch.exe --autostart-off`.
+3. TokenWatch'ı kapatın: tepsi menüsünde **Çıkış** ya da `.\tokenwatch.exe --stop`.
+4. `%ProgramData%\TokenWatch\` klasörünü ve `tokenwatch.exe` dosyasını silin.
 
-TokenWatch kayıt defterine yazmaz, servis ya da zamanlanmış görev kurmaz.
+TokenWatch servis kurmaz. Windows açılınca başlatmayı yalnızca siz açarsanız `\TokenWatch` adlı bir zamanlanmış görev kurar; 2. adım bu görevi siler.
 
 ## English
 
@@ -69,7 +70,8 @@ File paths contain your Windows user name (for example `C:\Users\<name>\...`). I
 ### Removal
 
 1. Remove the decoys: "Kaldır" on the **Durum** page, or `.\tokenwatch.exe --remove-decoys` in an administrator terminal.
-2. Close TokenWatch: **Çıkış** in the tray menu, or `.\tokenwatch.exe --stop`.
-3. Delete the `%ProgramData%\TokenWatch\` folder and `tokenwatch.exe`.
+2. Turn off starting with Windows: "Kapat" on the **Durum** page, or `.\tokenwatch.exe --autostart-off` in an administrator terminal.
+3. Close TokenWatch: **Çıkış** in the tray menu, or `.\tokenwatch.exe --stop`.
+4. Delete the `%ProgramData%\TokenWatch\` folder and `tokenwatch.exe`.
 
-TokenWatch does not write to the registry and does not install a service or a scheduled task.
+TokenWatch does not install a service. Only if you turn on starting with Windows does it create a scheduled task named `\TokenWatch`; step 2 deletes it.
