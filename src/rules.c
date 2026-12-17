@@ -63,6 +63,7 @@ typedef struct {
     BOOL descendant_dup_ok; /* see rule.descendant_dup_ok; off unless set here */
     const wchar_t *pins[RULE_MAX_SIGNER]; /* see rule.pins */
     struct { const wchar_t *exe, *pin; BOOL orta; } pinned[RULE_MAX_PINNED]; /* see rule_pinned_exe */
+    BOOL deleted_dll_orta; /* see rule.deleted_dll_orta; off unless set here */
 } rule_template;
 
 static const rule_template DEFAULT_RULES[] = {
@@ -112,7 +113,9 @@ static const rule_template DEFAULT_RULES[] = {
       /* NVIDIA's container service read config.vdf (2026-12 run). Signer measured on the exe:
          NVIDIA in capitals, unlike the GfnRuntimeSdk.dll signer above. */
       { { L"%ProgramFiles%\\NVIDIA Corporation\\NvContainer\\nvcontainer.exe",
-          L"CN=NVIDIA Corporation, O=NVIDIA Corporation" } } },
+          L"CN=NVIDIA Corporation, O=NVIDIA Corporation" } },
+      /* Steam's hardwareupdater.exe (PyInstaller) unpacks DLLs to Temp\_MEI* and deletes on exit. */
+      TRUE },
 };
 
 /* Global allow list: (directory, exe names). Directories are admin-writable only. */
@@ -526,6 +529,12 @@ void rules_add_pinned(const wchar_t *exe, const wchar_t *pin, BOOL orta)
     r->pinned[r->pinned_count++].orta = orta;
 }
 
+void rules_set_deleted_dll_orta(BOOL on)
+{
+    if (g_rule_count)
+        g_rules[g_rule_count - 1].deleted_dll_orta = on != FALSE;
+}
+
 void rules_add_decoy(const wchar_t *path)
 {
     if (g_decoy_count >= MAX_DECOYS || !paths_copy(g_decoys[g_decoy_count], MAX_PATH, path))
@@ -627,6 +636,7 @@ void rules_init(void)
         r->guide = t->guide;
         r->leaves = t->leaves;
         r->descendant_dup_ok = t->descendant_dup_ok;
+        r->deleted_dll_orta = t->deleted_dll_orta;
         for (j = 0; j < RULE_MAX_ALLOW && t->allow[j]; j++)
             if (expand(t->allow[j], r->allow[r->allow_count]))
                 r->allow_count++;
@@ -932,6 +942,19 @@ static BOOL signed_ok(const rule *r, DWORD pid, const wchar_t *exe, BOOL pin_or_
         return !pin_or_admin;
     AcquireSRWLockShared(&g_lock);
     ok = r->pin_count == 0 && !pin_or_admin;
+    for (i = 0; i < r->pin_count && !ok; i++)
+        ok = pin_matches(r->pins[i], dn);
+    ReleaseSRWLockShared(&g_lock);
+    return ok;
+}
+
+BOOL rules_pin_ok(const rule *r, const wchar_t *dn)
+{
+    int i;
+    BOOL ok = FALSE;
+    if (!r || !dn || !dn[0])
+        return FALSE;
+    AcquireSRWLockShared(&g_lock);
     for (i = 0; i < r->pin_count && !ok; i++)
         ok = pin_matches(r->pins[i], dn);
     ReleaseSRWLockShared(&g_lock);

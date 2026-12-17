@@ -51,6 +51,9 @@ typedef struct {
        YÜKSEK. Only for apps that start their own programs (a game launcher), never for one
        that opens downloaded or received files (browsers, chat apps). */
     BOOL descendant_dup_ok;
+    /* Set only for Steam's built-in rule (PyInstaller helper that deletes its unpacked
+       DLLs on exit); never from rules.ini. */
+    BOOL deleted_dll_orta;
     BOOL is_decoy;
     BOOL disabled;                        /* rules.ini [rule-off]; skipped by matching */
     /* Storage for rules defined in rules.ini. */
@@ -74,6 +77,8 @@ void rules_add(const wchar_t *name, const wchar_t *prefix, const wchar_t *const 
 void rules_add_decoy(const wchar_t *path);
 /* Adds a pinned exe entry (see rule_pinned_exe) to the last rule added. */
 void rules_add_pinned(const wchar_t *exe, const wchar_t *pin, BOOL orta);
+/* Test hook: sets deleted_dll_orta on the last rule added. */
+void rules_set_deleted_dll_orta(BOOL on);
 
 int rules_count(void);
 const rule *rules_get(int i);
@@ -182,6 +187,9 @@ DWORD rules_allow_signer(const wchar_t *rule_name, const wchar_t *dn);
 /* TRUE if dn (the dllcheck_signer subject string) equals, in full and case-sensitively, one of
    r's extra trusted DLL signers (rules.ini signer=). An empty dn never matches. */
 BOOL rules_signer_trusted(const rule *r, const wchar_t *dn);
+
+/* TRUE if dn matches one of r's signer pins (every RDN of the pin is in dn); FALSE if none. */
+BOOL rules_pin_ok(const rule *r, const wchar_t *dn);
 
 /* TRUE if sha256 (lowercase hex) is approved for r. */
 BOOL rules_dll_allowed(const rule *r, const wchar_t *sha256);

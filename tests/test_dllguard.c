@@ -2,6 +2,7 @@
 #include <wchar.h>
 
 #include "../src/dllguard.h"
+#include "../src/paths.h"
 #include "../src/rules.h"
 
 static int g_failed;
@@ -577,44 +578,65 @@ static void cleaned_up(void)
     g_exited = g_missing = TRUE;
 }
 
+static void temp_path(const wchar_t *rel, wchar_t *out, size_t cch)
+{
+    wchar_t base[MAX_PATH];
+    CHECK(paths_expand_vars(L"%LOCALAPPDATA%\\Temp", base, ARRAYSIZE(base)));
+    CHECK(paths_format(out, cch, L"%ls\\%ls", base, rel));
+}
+
 static void test_cleaned_up_after_exit_is_orta(void)
 {
+    wchar_t mei_a[MAX_PATH], mei_b[MAX_PATH];
     decision d;
+    temp_path(L"_MEI12345\\a.dll", mei_a, ARRAYSIZE(mei_a));
+    temp_path(L"_MEI12345\\b.dll", mei_b, ARRAYSIZE(mei_b));
+
     cleaned_up();
-    d = check(1, EXE, DLL_A);
+    rules_set_deleted_dll_orta(TRUE);
+    d = check(1, EXE, mei_a);
     CHECK(d.sev == SEV_ORTA);
     CHECK(d.action != NULL && wcscmp(d.action, DLLGUARD_UNVERIFIED) == 0);
     CHECK(d.why != NULL && wcsstr(d.why, L"süreç kapandı") != NULL);
-    CHECK(check(1, EXE, DLL_B).sev == SEV_NONE);  /* grouped */
+    CHECK(check(1, EXE, mei_b).sev == SEV_NONE);  /* grouped */
 
     cleaned_up();
+    rules_set_deleted_dll_orta(TRUE);
     g_exited = FALSE; /* freed and deleted while the process runs */
-    CHECK(check(1, EXE, DLL_A).sev == SEV_YUKSEK);
+    CHECK(check(1, EXE, mei_a).sev == SEV_YUKSEK);
 
     cleaned_up();
+    rules_set_deleted_dll_orta(TRUE);
     g_missing = FALSE; /* file there but changed since the load */
-    CHECK(check(1, EXE, DLL_A).sev == SEV_YUKSEK);
+    CHECK(check(1, EXE, mei_a).sev == SEV_YUKSEK);
 
     cleaned_up();
-    CHECK(check(1, EXE_NOSIG, DLL_A).sev == SEV_YUKSEK);
+    rules_set_deleted_dll_orta(TRUE);
+    CHECK(check(1, EXE_NOSIG, mei_a).sev == SEV_YUKSEK);
 
     cleaned_up();
-    CHECK(check(1, EXE_USER, DLL_A).sev == SEV_YUKSEK);
+    rules_set_deleted_dll_orta(TRUE);
+    CHECK(check(1, EXE_USER, mei_a).sev == SEV_YUKSEK);
 
     cleaned_up();
+    rules_set_deleted_dll_orta(TRUE);
     fail_signer = TRUE; /* exe signature cannot be read */
-    CHECK(check(1, EXE, DLL_A).sev == SEV_YUKSEK);
+    CHECK(check(1, EXE, mei_a).sev == SEV_YUKSEK);
 }
 
 /* A YÜKSEK hides a later ORTA of the same process, never the other way round. */
 static void test_orta_never_hides_yuksek(void)
 {
+    wchar_t mei_a[MAX_PATH], mei_b[MAX_PATH];
+    temp_path(L"_MEI12345\\a.dll", mei_a, ARRAYSIZE(mei_a));
+    temp_path(L"_MEI12345\\b.dll", mei_b, ARRAYSIZE(mei_b));
     cleaned_up();
-    CHECK(check(1, EXE, DLL_A).sev == SEV_ORTA);
+    rules_set_deleted_dll_orta(TRUE);
+    CHECK(check(1, EXE, mei_a).sev == SEV_ORTA);
     g_exited = FALSE;
-    CHECK(check(1, EXE, DLL_B).sev == SEV_YUKSEK);
+    CHECK(check(1, EXE, mei_b).sev == SEV_YUKSEK);
     g_exited = TRUE;
-    CHECK(check(1, EXE, DLL_A).sev == SEV_NONE);
+    CHECK(check(1, EXE, mei_a).sev == SEV_NONE);
 }
 
 static void test_unsigned_alerts(void)
@@ -937,6 +959,84 @@ static void test_same_dll_for_batch(void)
     CHECK(!dllguard_same_dll(L"", L"", L"", L""));           /* no digest proves nothing */
 }
 
+/* H14: for an exe in a user-writable folder, do not read the exe's signer by path; only a
+   matching rule pin passes, while an admin-only exe still uses same-signer matching. */
+static void test_user_writable_exe_same_signer_needs_pin(void)
+{
+    FILE *f;
+    decision d;
+
+    /* User-writable exe, same non-MS signer, no pins: YÜKSEK (exe signer never read). */
+    setup();
+    d = check(1, EXE_USER, DLL_SAME);
+    CHECK(d.sev == SEV_YUKSEK);
+    CHECK(d.action != NULL && wcscmp(d.action, DLLGUARD_SUSPECT) == 0);
+    CHECK(n_signer == 1 && n_sha256 == 1);
+
+    /* Same, with a matching rule pin: SEV_NONE. */
+    setup();
+    CHECK(_wfopen_s(&f, g_ini, L"w") == 0 && f);
+    if (f) {
+        fputws(L"[allow app]\npin=CN=App Inc\n", f);
+        fclose(f);
+    }
+    CHECK(rules_load_ini(g_ini) == 1);
+    CHECK(check(2, EXE_USER, DLL_SAME).sev == SEV_NONE);
+    CHECK(n_signer == 1 && n_sha256 == 0);
+
+    /* Same, with a non-matching rule pin: YÜKSEK. */
+    setup();
+    CHECK(_wfopen_s(&f, g_ini, L"w") == 0 && f);
+    if (f) {
+        fputws(L"[allow app]\npin=CN=Other\n", f);
+        fclose(f);
+    }
+    CHECK(rules_load_ini(g_ini) == 1);
+    CHECK(check(3, EXE_USER, DLL_SAME).sev == SEV_YUKSEK);
+    CHECK(n_signer == 1 && n_sha256 == 1);
+
+    /* Admin-only exe, same signer, no pins: unchanged SEV_NONE. */
+    setup();
+    CHECK(check(4, EXE, DLL_SAME).sev == SEV_NONE);
+    CHECK(n_signer == 2 && n_sha256 == 0);
+    DeleteFileW(g_ini);
+}
+
+/* H16: ORTA for a deleted DLL requires both deleted_dll_orta and a direct _MEI* folder
+   under %LOCALAPPDATA%\Temp. */
+static void test_deleted_dll_orta_requires_flag_and_mei_path(void)
+{
+    wchar_t p[MAX_PATH];
+
+    /* Flag off + _MEI path: YÜKSEK. */
+    cleaned_up();
+    temp_path(L"_MEI12345\\x.dll", p, ARRAYSIZE(p));
+    CHECK(check(1, EXE, p).sev == SEV_YUKSEK);
+
+    /* Flag on + non-_MEI folder under Temp: YÜKSEK. */
+    cleaned_up();
+    rules_set_deleted_dll_orta(TRUE);
+    temp_path(L"other\\x.dll", p, ARRAYSIZE(p));
+    CHECK(check(1, EXE, p).sev == SEV_YUKSEK);
+
+    /* Flag on + nested subfolder inside _MEI1 (not a direct child): YÜKSEK. */
+    cleaned_up();
+    rules_set_deleted_dll_orta(TRUE);
+    temp_path(L"_MEI1\\sub\\x.dll", p, ARRAYSIZE(p));
+    CHECK(check(1, EXE, p).sev == SEV_YUKSEK);
+
+    /* Flag on + _MEI1 folder outside Temp: YÜKSEK. */
+    cleaned_up();
+    rules_set_deleted_dll_orta(TRUE);
+    CHECK(check(1, EXE, L"C:\\_MEI1\\x.dll").sev == SEV_YUKSEK);
+
+    /* Flag on + lowercase _mei folder directly under Temp: ORTA. */
+    cleaned_up();
+    rules_set_deleted_dll_orta(TRUE);
+    temp_path(L"_mei9\\x.dll", p, ARRAYSIZE(p));
+    CHECK(check(1, EXE, p).sev == SEV_ORTA);
+}
+
 int main(void)
 {
     test_not_protected();
@@ -984,6 +1084,8 @@ int main(void)
     test_post_wait_blocks_until_space();
     test_post_wait_returns_false_on_stop();
     test_same_dll_for_batch();
+    test_user_writable_exe_same_signer_needs_pin();
+    test_deleted_dll_orta_requires_flag_and_mei_path();
     DeleteFileW(g_ini);
     CHECK(g_held_total > 0 && g_held_total == g_released_total);
     CHECK(g_bad_file == 0);

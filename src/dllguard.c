@@ -96,6 +96,39 @@ static decision unverified(DWORD pid, const rule *r, severity sev, const wchar_t
     return d;
 }
 
+/* TRUE if path sits directly inside %LOCALAPPDATA%\Temp\_MEI*\ (PyInstaller unpack folder). */
+static BOOL is_pyinstaller_temp_dll(const wchar_t *path)
+{
+    wchar_t temp[MAX_PATH], norm[MAX_PATH], tag[5];
+    const wchar_t *rest, *slash;
+    size_t n;
+
+    if (!paths_expand_vars(L"%LOCALAPPDATA%\\Temp", temp, ARRAYSIZE(temp)))
+        return FALSE;
+    paths_normalize(temp);
+    if (!paths_copy(norm, ARRAYSIZE(norm), path))
+        return FALSE;
+    paths_normalize(norm);
+    if (!paths_under_dir(norm, temp))
+        return FALSE;
+    n = wcslen(temp);
+    rest = norm + n;
+    if (temp[n - 1] != L'\\') {
+        if (*rest != L'\\')
+            return FALSE;
+        rest++;
+    }
+    slash = wcschr(rest, L'\\');
+    if (!slash || !slash[1] || wcschr(slash + 1, L'\\') || slash - rest < 4)
+        return FALSE;
+    tag[0] = rest[0];
+    tag[1] = rest[1];
+    tag[2] = rest[2];
+    tag[3] = rest[3];
+    tag[4] = L'\0';
+    return paths_equal(tag, L"_MEI");
+}
+
 /* dllguard_check; *file is the held DLL (NULL if none), released by the caller. scan: the
    job came from the startup scan, whose dll path is the process's own loader list (code
    in the process can rewrite it) and whose loaded is the scan time, not the load. */
@@ -105,7 +138,7 @@ static decision check(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64
 {
     decision none = { SEV_NONE, NULL, NULL, NULL, NULL };
     wchar_t signer[DLLGUARD_SIGNER_CCH] = L"", exe_signer[DLLGUARD_SIGNER_CCH] = L"";
-    BOOL writable, is_signed = FALSE, microsoft = FALSE, exe_signed = FALSE, exe_ms;
+    BOOL writable, exe_writable, is_signed = FALSE, microsoft = FALSE, exe_signed = FALSE, exe_ms;
     int map = DLLGUARD_MAP_GONE; /* base unknown: only the event path exists */
     const wchar_t *stage = NULL; /* the last OS call made for the map; NULL: none */
     const rule *r = rules_owner(exe);
@@ -145,10 +178,12 @@ static decision check(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64
         if (!scan && path_out[0] && g_os.writable && g_os.writable(path_out, &writable) && !writable)
             return none;
         /* A program that unpacks DLLs to a temp folder and deletes them on exit (PyInstaller)
-           looks like load-then-delete. Still alerts, as ORTA, only when the process is gone,
+           looks like load-then-delete. Still alerts, as ORTA, only for rules that opt in,
+           when the path sits directly in %LOCALAPPDATA%\Temp\_MEI*, the process is gone,
            the file is gone and the exe is signed in a folder only admins can write; a DLL
            freed and deleted while the process runs stays YÜKSEK. */
-        if (path_out[0] && g_os.exited && g_os.missing && g_os.writable && g_os.signer &&
+        if (r->deleted_dll_orta && path_out[0] && is_pyinstaller_temp_dll(path_out) &&
+            g_os.exited && g_os.missing && g_os.writable && g_os.signer &&
             g_os.exited(pid) && g_os.missing(path_out) && g_os.writable(exe, &writable) &&
             !writable &&
             g_os.signer(exe, NULL, &exe_signed, &exe_ms, exe_signer, ARRAYSIZE(exe_signer)) &&
@@ -169,12 +204,16 @@ static decision check(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64
     if (!g_os.signer ||
         !g_os.signer(path_out, *file, &is_signed, &microsoft, signer, ARRAYSIZE(signer)))
         return unverified(pid, r, SEV_YUKSEK, path_out, L"imza", NULL, NULL);
-    /* Any valid signature is not enough: a cheap certificate must not pass. */
+    /* Any valid signature is not enough: a cheap certificate must not pass. For an exe in a
+       user-writable folder (or unreadable ACL) the exe on disk could be swapped, so trust only
+       the rule's signer pins instead of reading the exe's signer by path. */
     if (is_signed &&
         (microsoft || rules_signer_trusted(r, signer) ||
          (signer[0] &&
-          g_os.signer(exe, NULL, &exe_signed, &exe_ms, exe_signer, ARRAYSIZE(exe_signer)) &&
-          exe_signed && wcscmp(signer, exe_signer) == 0)))
+          (g_os.writable && g_os.writable(exe, &exe_writable) && !exe_writable
+               ? g_os.signer(exe, NULL, &exe_signed, &exe_ms, exe_signer, ARRAYSIZE(exe_signer)) &&
+                     exe_signed && wcscmp(signer, exe_signer) == 0
+               : rules_pin_ok(r, signer)))))
         return none;
 
     if (!g_os.sha256 || !g_os.sha256(path_out, *file, hash_out, RULE_SHA256_CCH) ||
