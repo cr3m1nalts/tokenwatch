@@ -136,6 +136,37 @@ static void test_queue_full_keeps_high(void)
     DeleteFileW(alert_jsonl_path());
 }
 
+static void test_emit_signed(void)
+{
+    wchar_t dir[MAX_PATH];
+    char line[4096];
+    decision d = { SEV_YUKSEK, L"okudu", NULL, L"C:\\x\\secret", NULL };
+    static const wchar_t DN[] = L"C=US, O=Foo Inc., CN=Foo Inc.";
+
+    rules_clear();
+    rules_add(L"test", L"C:\\x", NULL, L"");
+    d.rule = rules_get(0);
+    GetTempPathW(ARRAYSIZE(dir), dir);
+    CHECK(alert_init_for_test(dir));
+
+    alert_emit_signed(&d, 7, L"C:\\App\\app.exe", DN);
+    alert_drain();
+    CHECK(alert_unread_count() > 0 && wcscmp(alert_unread_get(0)->signer, DN) == 0);
+    last_line(line, sizeof(line));
+    CHECK(line[0] && strstr(line, "Foo Inc.") == NULL); /* not written to events.jsonl */
+
+    alert_emit(&d, 8, L"C:\\App\\app.exe");
+    alert_drain();
+    CHECK(alert_unread_count() > 0 && alert_unread_get(0)->signer[0] == L'\0');
+
+    alert_emit_signed(&d, 9, L"C:\\App\\app.exe", NULL);
+    alert_drain();
+    CHECK(alert_unread_count() > 0 && alert_unread_get(0)->signer[0] == L'\0');
+
+    alert_shutdown();
+    DeleteFileW(alert_jsonl_path());
+}
+
 int main(void)
 {
     wchar_t out[256];
@@ -149,6 +180,7 @@ int main(void)
     test_last_logged();
     test_jsonl_sha256();
     test_queue_full_keeps_high();
+    test_emit_signed();
 
     if (g_failed) {
         printf("%d check(s) failed\n", g_failed);

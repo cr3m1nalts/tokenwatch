@@ -312,9 +312,66 @@ static void add_signer_list(wchar_t (*dst)[256], int *count, const wchar_t *key,
     }
 }
 
+static const wchar_t *rdn_next(const wchar_t *s, size_t *len, const wchar_t **next);
+
+/* TRUE if pin contains at least one non-empty RDN (same rule as pin_matches). */
+static BOOL pin_has_rdn(const wchar_t *pin)
+{
+    size_t n;
+    while (*pin) {
+        (void)rdn_next(pin, &n, &pin);
+        if (n)
+            return TRUE;
+        if (*pin)
+            pin++;
+    }
+    return FALSE;
+}
+
+/* pinned= key: ';'-separated "path|pin" entries; appended after built-in ones with orta=FALSE. */
+static void add_pinned_list(rule *r, const wchar_t *section, const wchar_t *path)
+{
+    wchar_t buf[LIST_CCH];
+    wchar_t *parts[64];
+    int i, n;
+    if (!ini_read(section, L"pinned", buf, ARRAYSIZE(buf), path))
+        return;
+    n = split_list(buf, parts, ARRAYSIZE(parts));
+    for (i = 0; i < n; i++) {
+        wchar_t *bar = wcschr(parts[i], L'|'), *exe_part, *pin_part;
+        wchar_t norm[MAX_PATH];
+        if (!bar || wcschr(bar + 1, L'|')) {
+            fwprintf(stderr, L"rules.ini [%ls]: geçersiz pinned girdisi: %ls\n", section, parts[i]);
+            continue;
+        }
+        *bar = L'\0';
+        exe_part = trim(parts[i]);
+        pin_part = trim(bar + 1);
+        if (!is_absolute(exe_part) || wcschr(exe_part, L'%') ||
+            !paths_copy(norm, MAX_PATH, exe_part) || !pin_has_rdn(pin_part) ||
+            wcslen(pin_part) >= ARRAYSIZE(r->pinned[0].pin_buf)) {
+            fwprintf(stderr, L"rules.ini [%ls]: geçersiz pinned girdisi: %ls\n", section, exe_part);
+            continue;
+        }
+        paths_normalize(norm);
+        if (r->pinned_count >= RULE_MAX_PINNED) {
+            fwprintf(stderr, L"rules.ini [%ls]: en fazla %d pinned\n", section, RULE_MAX_PINNED);
+            return;
+        }
+        {
+            rule_pinned_exe *pe = &r->pinned[r->pinned_count];
+            paths_copy(pe->exe, MAX_PATH, norm);
+            paths_copy(pe->pin_buf, ARRAYSIZE(pe->pin_buf), pin_part);
+            pe->pin = pe->pin_buf;
+            pe->orta = FALSE;
+            r->pinned_count++;
+        }
+    }
+}
+
 static void add_allow_list(rule *r, const wchar_t *section, const wchar_t *path)
 {
-    static const wchar_t *const KEYS[] = { L"signer", L"pin", L"allow", L"exclude" };
+    static const wchar_t *const KEYS[] = { L"signer", L"pin", L"allow", L"exclude", L"pinned" };
     wchar_t buf[LIST_CCH];
     size_t i;
     /* All or none: without a cut exclude= or pin= the rest would allow more than written. */
@@ -327,6 +384,7 @@ static void add_allow_list(rule *r, const wchar_t *section, const wchar_t *path)
     add_signer_list(r->pins, &r->pin_count, L"pin", section, path);
     add_path_list(r->allow, &r->allow_count, RULE_MAX_ALLOW, L"allow", section, path);
     add_path_list(r->exclude, &r->exclude_count, RULE_MAX_EXCLUDE, L"exclude", section, path);
+    add_pinned_list(r, section, path);
 }
 
 static rule *find_rule(const wchar_t *name)
@@ -1186,24 +1244,71 @@ static DWORD list_edit(const wchar_t *section, const wchar_t *key, const wchar_t
     return ERROR_SUCCESS;
 }
 
-DWORD rules_allow_app(const wchar_t *rule_name, const wchar_t *exe)
+/* No list/field separators (|, ;), no % expansion, and no control characters. */
+static BOOL pinned_safe(const wchar_t *s)
 {
-    wchar_t path[MAX_PATH], section[80];
+    for (; *s; s++)
+        if (*s == L'|' || *s == L';' || *s == L'%' || *s < 0x20)
+            return FALSE;
+    return TRUE;
+}
+
+/* Extracts the CN= and O= RDNs from signer verbatim and joins them as "<CN>, <O>". */
+static BOOL build_pin(const wchar_t *signer, wchar_t *out, size_t cch)
+{
+    const wchar_t *p = signer, *cn = NULL, *o = NULL;
+    size_t cn_len = 0, o_len = 0;
+
+    if (!signer || !signer[0])
+        return FALSE;
+    while (*p) {
+        size_t n = 0;
+        const wchar_t *s = rdn_next(p, &n, &p);
+        if (!cn && n > 3 && wcsncmp(s, L"CN=", 3) == 0) {
+            cn = s;
+            cn_len = n;
+        } else if (!o && n > 2 && wcsncmp(s, L"O=", 2) == 0) {
+            o = s;
+            o_len = n;
+        }
+        if (*p)
+            p++;
+    }
+    if (!cn || !o || cn_len + 2 + o_len >= cch)
+        return FALSE;
+    wmemcpy(out, cn, cn_len);
+    out[cn_len] = L',';
+    out[cn_len + 1] = L' ';
+    wmemcpy(out + cn_len + 2, o, o_len);
+    out[cn_len + 2 + o_len] = L'\0';
+    return pinned_safe(out) && pin_matches(out, signer);
+}
+
+DWORD rules_allow_app(const wchar_t *rule_name, const wchar_t *exe, const wchar_t *signer,
+                      BOOL admin_only)
+{
+    wchar_t path[MAX_PATH], section[80], pin[256], entry[MAX_PATH + 256 + 2];
     rule *r;
     int i;
     DWORD e;
 
-    /* ';' separates list entries on reload: "C:\a;x\b.exe" would come back as "C:\a". */
-    if (!rule_name || !exe || !is_absolute(exe) || wcspbrk(exe, L"%;\r\n") ||
+    /* ';' and '|' separate list/pinned fields on reload; '%' triggers var expansion. */
+    if (!rule_name || !exe || !is_absolute(exe) || !pinned_safe(exe) ||
         !paths_copy(path, MAX_PATH, exe) || !paths_format(section, ARRAYSIZE(section), L"allow %ls", rule_name))
         return ERROR_INVALID_PARAMETER;
     paths_normalize(path);
+
+    if (!admin_only) {
+        if (!build_pin(signer, pin, ARRAYSIZE(pin)) ||
+            !paths_format(entry, ARRAYSIZE(entry), L"%ls|%ls", path, pin))
+            return ERROR_INVALID_PARAMETER;
+    }
 
     AcquireSRWLockExclusive(&g_lock);
     r = find_rule(rule_name);
     if (!r) {
         e = ERROR_NOT_FOUND;
-    } else {
+    } else if (admin_only) {
         BOOL known = FALSE;
         for (i = 0; i < r->allow_count; i++)
             known = known || paths_equal(r->allow[i], path);
@@ -1216,6 +1321,27 @@ DWORD rules_allow_app(const wchar_t *rule_name, const wchar_t *exe)
             e = list_edit(section, L"allow", path, TRUE, NULL);
             if (e == ERROR_SUCCESS)
                 paths_copy(r->allow[r->allow_count++], MAX_PATH, path);
+        }
+    } else {
+        BOOL known = FALSE;
+        for (i = 0; i < r->pinned_count; i++)
+            if (!r->pinned[i].orta && paths_equal(r->pinned[i].exe, path) &&
+                r->pinned[i].pin && wcscmp(r->pinned[i].pin, pin) == 0)
+                known = TRUE;
+        if (known) {
+            e = ERROR_SUCCESS;
+        } else if (r->pinned_count >= RULE_MAX_PINNED) {
+            e = ERROR_INSUFFICIENT_BUFFER;
+        } else {
+            e = list_edit(section, L"pinned", entry, TRUE, NULL);
+            if (e == ERROR_SUCCESS) {
+                rule_pinned_exe *pe = &r->pinned[r->pinned_count];
+                paths_copy(pe->exe, MAX_PATH, path);
+                paths_copy(pe->pin_buf, ARRAYSIZE(pe->pin_buf), pin);
+                pe->pin = pe->pin_buf;
+                pe->orta = FALSE;
+                r->pinned_count++;
+            }
         }
     }
     ReleaseSRWLockExclusive(&g_lock);

@@ -150,19 +150,23 @@ LONG proc_table_lost(void)
 
 void proc_add(DWORD pid, const wchar_t *exe, DWORD creator)
 {
-    proc_entry *e, *c = creator ? find(creator) : NULL;
-    ULONGLONG cseq = c && !c->stopped ? c->seq : 0;
+    proc_entry *e, *c;
+    ULONGLONG cseq;
     int i;
     /* Copied before the next find: a find can move entries. */
     proc_link chain[PROC_MAX_ANCESTORS] = { 0 };
+    if (!exe || !exe[0] || wcslen(exe) >= MAX_PATH) {
+        proc_evict(pid);
+        return; /* never store a truncated path: it could match an allow prefix */
+    }
+    c = creator ? find(creator) : NULL;
+    cseq = c && !c->stopped ? c->seq : 0;
     if (cseq) {
         chain[0].pid = creator;
         chain[0].seq = cseq;
         for (i = 1; i < PROC_MAX_ANCESTORS; i++)
             chain[i] = c->anc[i - 1];
     }
-    if (wcslen(exe) >= MAX_PATH)
-        return; /* never store a truncated path: it could match an allow prefix */
     e = find(pid);
     if (!e) {
         /* Lost stop events leave entries behind: drop every pid that no longer exists, in
@@ -176,6 +180,7 @@ void proc_add(DWORD pid, const wchar_t *exe, DWORD creator)
                 else
                     i++;
         if (g_count >= MAX_PROCS) {
+            proc_evict(pid);
             InterlockedIncrement(&g_procs_lost);
             return;
         }
@@ -220,6 +225,16 @@ void proc_remove(DWORD pid)
     if (e)
         e->stopped = GetTickCount64() ? GetTickCount64() : 1;
     purge_stopped();
+}
+
+void proc_evict(DWORD pid)
+{
+    int i;
+    for (i = 0; i < g_count; i++)
+        if (g_procs[i].pid == pid) {
+            g_procs[i] = g_procs[--g_count];
+            return;
+        }
 }
 
 const wchar_t *proc_lookup(DWORD pid)
