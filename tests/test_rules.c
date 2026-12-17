@@ -897,6 +897,44 @@ static void test_dir_relevant(void)
     DeleteFileW(g_ini);
 }
 
+/* H14: rules_pin_ok checks a signer DN against a rule's pins. */
+static void test_rules_pin_ok(void)
+{
+    const rule *discord, *edge;
+    setup(TRUE);
+    write_ini(L"[allow discord]\npin=CN=Discord Inc., O=Discord Inc.\n");
+    rules_load_ini(g_ini);
+    discord = find(L"discord");
+    edge = find(L"edge");
+    CHECK(discord != NULL && edge != NULL);
+    CHECK(!rules_pin_ok(NULL, DISCORD_DN));
+    CHECK(!rules_pin_ok(discord, NULL));
+    CHECK(!rules_pin_ok(discord, L""));
+    CHECK(!rules_pin_ok(edge, DISCORD_DN)); /* no pins */
+    CHECK(rules_pin_ok(discord, DISCORD_DN));
+    CHECK(!rules_pin_ok(discord, L"C=US, O=Evil LLC, CN=Discord Inc."));
+    CHECK(!rules_pin_ok(discord, L"o=discord inc., cn=discord inc."));
+    DeleteFileW(g_ini);
+}
+
+/* H16: among built-in rules, only steam opts in to ORTA for deleted Temp\_MEI* DLLs. */
+static void test_deleted_dll_orta_builtin(void)
+{
+    int i;
+    const rule *steam;
+    setup(FALSE);
+    CHECK(!find(L"edge")->deleted_dll_orta);
+    rules_set_deleted_dll_orta(TRUE);
+    CHECK(find(L"edge")->deleted_dll_orta);
+    rules_init();
+    for (i = 0; i < rules_count(); i++)
+        CHECK(!rules_get(i)->deleted_dll_orta || wcscmp(rules_get(i)->name, L"steam") == 0);
+    steam = find(L"steam");
+    if (steam)
+        CHECK(steam->deleted_dll_orta);
+    DeleteFileW(g_ini);
+}
+
 int main(void)
 {
     test_dir_relevant();
@@ -934,6 +972,8 @@ int main(void)
     test_signer_pin_spaces();
     test_pinned_exe();
     test_proc_access_system();
+    test_rules_pin_ok();
+    test_deleted_dll_orta_builtin();
     if (g_failed) {
         printf("%d check(s) failed\n", g_failed);
         return 1;
