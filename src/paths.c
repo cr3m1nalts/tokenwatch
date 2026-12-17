@@ -354,8 +354,9 @@ BOOL paths_ensure_private_dir(const wchar_t *dir)
         ok = FALSE;
     }
     /* By handle, never by name: the name could be a link by now. Our own folder is reset too,
-       in case an admin tool loosened it. */
-    h = paths_open_real_dir(dir, WRITE_DAC | WRITE_OWNER);
+       in case an admin tool loosened it. SetSecurityInfo reads the folder's SD to propagate
+       inheritance, so without READ_CONTROL it fails with ERROR_ACCESS_DENIED. */
+    h = paths_open_real_dir(dir, READ_CONTROL | WRITE_DAC | WRITE_OWNER);
     if (h == INVALID_HANDLE_VALUE)
         goto out;
     if (GetSecurityDescriptorDacl(sd, &present, &dacl, &defaulted) &&
