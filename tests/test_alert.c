@@ -92,6 +92,19 @@ static void test_jsonl_sha256(void)
     CHECK(strstr(line, "\"eri\xc5\x9fim\":\"0x00001040\"}") != NULL);
     CHECK(strstr(line, "neden") == NULL);
 
+    /* A name that grows too long when escaped is still logged. */
+    {
+        wchar_t odd[MAX_PATH * 2];
+        wmemset(odd, 1, ARRAYSIZE(odd));
+        wcscpy_s(odd + ARRAYSIZE(odd) - 12, 12, L"\\Login Data");
+        d.path = odd;
+        alert_emit(&d, 7, L"C:\\App\\app.exe");
+        alert_drain();
+        last_line(line, sizeof(line));
+        CHECK(strstr(line, "\\\\Login Data\",\"pid\":7") != NULL);
+        d.path = L"C:\\App\\a.dll";
+    }
+
     d.access = 0;
     d.why = L"tutma: dosya \"x\"";
     alert_emit(&d, 7, L"C:\\App\\app.exe");

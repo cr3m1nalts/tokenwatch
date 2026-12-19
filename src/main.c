@@ -568,6 +568,22 @@ static DWORD WINAPI scan_running(LPVOID arg)
     return 0;
 }
 
+static BOOL g_windowed; /* started without a console: errors need a box */
+
+/* "hata: ..." on stderr, and on screen when nobody reads that: a start that fails without a
+   word looks like a TokenWatch that runs. */
+static void fail(const wchar_t *fmt, ...)
+{
+    wchar_t text[512];
+    va_list ap;
+    va_start(ap, fmt);
+    _vsnwprintf_s(text, ARRAYSIZE(text), _TRUNCATE, fmt, ap);
+    va_end(ap);
+    fwprintf(stderr, L"hata: %ls\n", text);
+    if (g_windowed)
+        MessageBoxW(NULL, text, L"TokenWatch", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+}
+
 static int run(void)
 {
     DWORD rc;
@@ -577,7 +593,7 @@ static int run(void)
 
     /* Check first, so a non-elevated run creates nothing under %ProgramData%. */
     if (!is_elevated()) {
-        fwprintf(stderr, L"hata: yönetici yetkisi gerekli. Terminali yönetici olarak açın.\n");
+        fail(L"yönetici yetkisi gerekli. Terminali yönetici olarak açın.");
         return 1;
     }
     {
@@ -585,7 +601,7 @@ static int run(void)
         DWORD err;
         if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(STOP_EVENT_SDDL, SDDL_REVISION_1,
                                                                   &sa.lpSecurityDescriptor, NULL)) {
-            fwprintf(stderr, L"hata: başlatılamadı (%lu)\n", GetLastError());
+            fail(L"başlatılamadı (%lu)", GetLastError());
             return 1;
         }
         g_stop_event = CreateEventW(&sa, TRUE, FALSE, STOP_EVENT_NAME);
@@ -596,6 +612,9 @@ static int run(void)
             HWND tray = FindWindowW(ALERT_TRAY_CLASS, NULL);
             if (tray)
                 PostMessageW(tray, RegisterWindowMessageW(ALERT_SHOW_MESSAGE), 0, 0);
+            else
+                fail(L"TokenWatch zaten çalışıyor, ama penceresi bu oturumda değil (başka bir kullanıcı "
+                     L"başlatmış olabilir). Bu hesabın dosyaları şu anda izlenmiyor.");
             CloseHandle(g_stop_event);
             return 0;
         }
@@ -611,7 +630,7 @@ static int run(void)
         }
     }
     if (!g_stop_event) {
-        fwprintf(stderr, L"hata: başlatılamadı (%lu)\n", GetLastError());
+        fail(L"başlatılamadı (%lu)", GetLastError());
         return 1;
     }
     /* Fail closed: without it, unreadable callers keep exe=NULL and still alert. */
@@ -622,14 +641,14 @@ static int run(void)
     /* Before rules_init: config_trusted relies on the folder being admin-only. */
     if (!paths_expand_vars(L"%ProgramData%\\TokenWatch", twdir, MAX_PATH) ||
         !paths_ensure_private_dir(twdir)) {
-        fwprintf(stderr, L"hata: %%ProgramData%%\\TokenWatch hazırlanamadı (%lu)\n", GetLastError());
+        fail(L"%%ProgramData%%\\TokenWatch hazırlanamadı (%lu)", GetLastError());
         return 1;
     }
     rules_init();
     rules_set_signature_check(proc_process_signed);
     print_rules();
     if (!alert_init()) {
-        fwprintf(stderr, L"hata: %%ProgramData%%\\TokenWatch hazırlanamadı (%lu)\n", GetLastError());
+        fail(L"%%ProgramData%%\\TokenWatch hazırlanamadı (%lu)", GetLastError());
         return 1;
     }
 
@@ -646,12 +665,12 @@ static int run(void)
     rc = etw_start(on_event, NULL);
     if (rc != ERROR_SUCCESS) {
         dllguard_stop();
-        if (rc == ERROR_ACCESS_DENIED)
-            fwprintf(stderr, L"hata: yönetici yetkisi gerekli. Terminali yönetici olarak açın.\n");
-        else
-            fwprintf(stderr, L"hata: ETW oturumu açılamadı (%lu)\n", rc);
-        ui_shutdown();
+        ui_shutdown(); /* no icon that says "izliyor" behind the box */
         alert_shutdown();
+        if (rc == ERROR_ACCESS_DENIED)
+            fail(L"yönetici yetkisi gerekli. Terminali yönetici olarak açın.");
+        else
+            fail(L"ETW oturumu açılamadı (%lu)", rc);
         return 1;
     }
     {
@@ -660,6 +679,13 @@ static int run(void)
         ui_set_status(&st);
     }
     check_autostart();
+    if (rules_appdata_redirected()) {
+        decision d = { SEV_ORTA, L"AppData klasörü yönlendirilmiş", rules_etw_lost(), NULL, NULL, 0,
+                       L"AppData bu hesapta başka bir klasöre yönlendirilmiş; iki konum da izleniyor. "
+                       L"Bunu siz yapmadıysanız bir program izlemeyi atlatmaya çalışmış olabilir" };
+        fwprintf(stderr, L"uyarı: %ls\n", d.why);
+        alert_emit(&d, 0, NULL);
+    }
     if (stop_squatted) {
         decision d = { SEV_YUKSEK, L"durdurma nesnesi ele geçirilmiş", rules_etw_lost(), NULL, NULL, 0,
                        L"başka bir program Global\\TokenWatch-stop nesnesini önce oluşturdu; izleme sürüyor "
@@ -734,6 +760,7 @@ static void open_log(BOOL rotate)
                     NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE)
         return;
+    paths_own_by_admins(path);
     fd = _open_osfhandle((intptr_t)h, _O_APPEND | _O_WRONLY);
     if (fd < 0) {
         CloseHandle(h);
@@ -764,6 +791,7 @@ int wmain(int argc, wchar_t **argv)
         _setmode(_fileno(stdout), _O_U16TEXT);
         _setmode(_fileno(stderr), _O_U16TEXT);
     } else {
+        g_windowed = TRUE;
         open_log(argc == 1 || (argc == 2 && wcscmp(argv[1], L"--no-audit") == 0));
     }
 

@@ -216,6 +216,14 @@ BOOL append_detail(wchar_t *text, size_t cap, const wchar_t *exe, DWORD pid, con
 static alert_rec g_shown;
 static BOOL g_shown_valid, g_shown_sel;
 
+BOOL shown_alert(alert_rec *out)
+{
+    if (!g_shown_valid || !g_shown_sel)
+        return FALSE;
+    *out = g_shown;
+    return TRUE;
+}
+
 static void update_alert_detail(void)
 {
     static wchar_t text[8192];
@@ -234,7 +242,11 @@ static void update_alert_detail(void)
     if (sel)
         g_shown = a;
     text[0] = 0;
-    if (sel) {
+    if (sel && a.rule == rules_etw_lost()) { /* TokenWatch's own notice: no program, nothing stolen */
+        if (!paths_format(text, ARRAYSIZE(text), L"TokenWatch'ın kendi uyarısı: %ls\r\n\r\nNeden: %ls\r\n",
+                          a.action, a.why))
+            text[0] = 0;
+    } else if (sel) {
         const rule_guide *gl[16];
         int n = 0, k;
 
@@ -329,16 +341,44 @@ void refresh_alerts(const alert_rec *keep)
     update_alert_detail();
 }
 
-static void open_location(const alert_rec *a)
+/* Explorer opens the folder with the desktop shell's own token: a folder someone else chose
+   must not be parsed by this elevated process (shell extensions, desktop.ini). */
+static BOOL open_location(const alert_rec *a)
 {
-    PIDLIST_ABSOLUTE pidl = NULL;
+    wchar_t win[MAX_PATH], explorer[MAX_PATH], cmd[MAX_PATH * 2 + 32];
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi = { 0 };
+    DWORD pid = 0;
+    UINT n = GetSystemWindowsDirectoryW(win, MAX_PATH);
+    HANDLE proc, tok = NULL, dup = NULL;
+    BOOL ok = FALSE;
 
-    if (!g_com_ok || !a->exe[0])
-        return;
-    if (SUCCEEDED(SHParseDisplayName(a->exe, NULL, &pidl, 0, NULL))) {
-        SHOpenFolderAndSelectItems(pidl, 0, NULL, 0);
-        ILFree(pidl);
+    if (!a->exe[0] || wcschr(a->exe, L'"') || n == 0 || n >= MAX_PATH ||
+        !paths_format(explorer, MAX_PATH, L"%ls\\explorer.exe", win) ||
+        !paths_format(cmd, ARRAYSIZE(cmd), L"explorer.exe /select,\"%ls\"", a->exe)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
     }
+    GetWindowThreadProcessId(GetShellWindow(), &pid);
+    proc = pid ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : NULL;
+    if (proc && OpenProcessToken(proc, TOKEN_DUPLICATE, &tok) &&
+        DuplicateTokenEx(tok, TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY |
+                                  TOKEN_ADJUST_DEFAULT | TOKEN_ADJUST_SESSIONID,
+                         NULL, SecurityImpersonation, TokenPrimary, &dup))
+        ok = CreateProcessWithTokenW(dup, 0, explorer, cmd, 0, NULL, win, &si, &pi);
+    n = GetLastError();
+    if (ok) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+    if (dup)
+        CloseHandle(dup);
+    if (tok)
+        CloseHandle(tok);
+    if (proc)
+        CloseHandle(proc);
+    SetLastError(n);
+    return ok;
 }
 
 static INT_PTR CALLBACK confirm_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
@@ -591,7 +631,7 @@ static void on_allow(void)
     c.rule = a.rule->name;
     if (DialogBoxParamW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_ALLOW_CONFIRM), g_main,
                         confirm_proc, (LPARAM)&c) == IDOK) {
-        BOOL writable = TRUE, admin_only = dllcheck_writable(a.exe, &writable) && !writable;
+        BOOL writable = TRUE, admin_only = dllcheck_writable_fresh(a.exe, &writable) && !writable;
         err = rules_allow_app(a.rule->name, a.exe, a.signer[0] ? a.signer : NULL, admin_only);
         if (err != ERROR_SUCCESS) {
             error_box(g_main, L"İzin verilemedi", err);
@@ -677,7 +717,8 @@ INT_PTR CALLBACK alerts_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         switch (LOWORD(wp)) {
         case IDC_ALERT_OPEN:
             if (selected_alert(&a))
-                open_location(&a);
+                if (!open_location(&a))
+                    error_box(g_main, L"Dosya konumu açılamadı", GetLastError());
             return TRUE;
         case IDC_ALERT_ALLOW:
             on_allow();

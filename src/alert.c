@@ -35,6 +35,7 @@ static UINT g_show_msg; /* ALERT_SHOW_MESSAGE */
 static UINT g_taskbar_msg; /* "TaskbarCreated": Explorer (re)started */
 static NOTIFYICONDATAW g_nid;
 static BOOL g_tray;
+static BOOL g_notice_balloon; /* the last balloon was an ORTA notice, listed only in the history */
 static BOOL g_draining, g_drain_again;
 static HICON g_icons[3]; /* indexed by TW_TRAY_*; owned by the caller, NULL = fallback */
 static BOOL g_restricted;
@@ -180,6 +181,17 @@ static BOOL dequeue(alert_rec *out)
 
 /* ---- sinks ------------------------------------------------------------- */
 
+/* A path full of control characters grows sixfold when escaped; then they are written as
+   U+FFFD, so the alert is never lost for its name. */
+static BOOL escape_path(const wchar_t *in, wchar_t *out, size_t cch)
+{
+    wchar_t shown[ARRAYSIZE(((alert_rec *)0)->file)];
+    if (alert_escape_json(in, out, cch))
+        return TRUE;
+    paths_display(shown, ARRAYSIZE(shown), in);
+    return alert_escape_json(shown, out, cch);
+}
+
 static BOOL write_jsonl(const alert_rec *a)
 {
     wchar_t line[MAX_PATH * 8], file[MAX_PATH * 4], exe[MAX_PATH * 2], hash[96] = L"";
@@ -188,8 +200,8 @@ static BOOL write_jsonl(const alert_rec *a)
     FILE *f;
 
     FileTimeToSystemTime(&a->when, &st);
-    if (!alert_escape_json(a->file, file, ARRAYSIZE(file)) ||
-        !alert_escape_json(exe_or_unknown(a), exe, ARRAYSIZE(exe)))
+    if (!escape_path(a->file, file, ARRAYSIZE(file)) ||
+        !escape_path(exe_or_unknown(a), exe, ARRAYSIZE(exe)))
         return FALSE;
     if (a->sha256[0] && !paths_format(hash, ARRAYSIZE(hash), L",\"sha256\":\"%ls\"", a->sha256))
         return FALSE;
@@ -212,6 +224,13 @@ static BOOL write_jsonl(const alert_rec *a)
     }
     put(f, line);
     fclose(f);
+    {
+        static BOOL owned;
+        if (!owned) {
+            owned = TRUE;
+            paths_own_by_admins(g_jsonl); /* an owner could reopen it (fails in unelevated tests) */
+        }
+    }
     return TRUE;
 }
 
@@ -225,6 +244,8 @@ static void print_guide_console(const alert_rec *a)
 {
     const rule_guide *gs[16];
     int i, n = 1;
+    if (a->rule == rules_etw_lost())
+        return; /* TokenWatch's own notice: nothing was read */
     gs[0] = rules_general_guide(); /* only YÜKSEK alerts get here */
     if (a->rule->is_decoy) {
         wprintf(L"  Tuzak açıldı: makinede büyük olasılıkla stealer var. Hepsini uygulayın:\n");
@@ -275,6 +296,7 @@ static void show_balloon(const alert_rec *a)
     wchar_t name[MAX_PATH];
     if (!g_tray)
         return;
+    g_notice_balloon = a->sev != SEV_YUKSEK;
     if (a->rule == rules_etw_lost()) { /* TokenWatch's own notice: no process, no file */
         g_nid.uFlags = NIF_INFO;
         g_nid.dwInfoFlags = NIIF_WARNING;
@@ -459,7 +481,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     if (msg == WM_TRAY) {
         UINT ev = LOWORD(lp);
         if (ev == NIN_BALLOONUSERCLICK)
-            notify(ALERT_TRAY_OPEN_ALERTS);
+            notify(g_notice_balloon ? ALERT_TRAY_OPEN_HISTORY : ALERT_TRAY_OPEN_ALERTS);
         else if (ev == NIN_SELECT || ev == NIN_KEYSELECT)
             notify(ALERT_TRAY_OPEN);
         else if (ev == WM_CONTEXTMENU)

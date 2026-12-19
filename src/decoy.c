@@ -37,9 +37,10 @@ static BOOL manifest_path(wchar_t *out)
     return paths_expand_vars(L"%ProgramData%\\TokenWatch\\decoys.txt", out, MAX_PATH);
 }
 
+/* Never where HKCU redirects AppData: that may be any folder, and this runs as admin. */
 static BOOL env_dir(const wchar_t *var, wchar_t *out)
 {
-    if (!paths_expand_vars(var, out, MAX_PATH))
+    if (!paths_expand_profile(var, out, MAX_PATH))
         return FALSE;
     paths_normalize(out);
     return TRUE;
@@ -328,12 +329,13 @@ int decoy_install(void)
         fwprintf(stderr, L"hata: ortam değişkenleri okunamadı\n");
         return 1;
     }
-    if (manifest_has_entries(manifest)) {
-        fwprintf(stderr, L"tuzaklar zaten kurulu. Önce --remove-decoys çalıştırın.\n");
-        return 1;
-    }
+    /* First: a manifest someone else planted goes aside with the folder. */
     if (!paths_ensure_private_dir(twdir)) {
         fwprintf(stderr, L"hata: %ls hazırlanamadı (%lu)\n", twdir, GetLastError());
+        return 1;
+    }
+    if (manifest_has_entries(manifest)) {
+        fwprintf(stderr, L"tuzaklar zaten kurulu. Önce --remove-decoys çalıştırın.\n");
         return 1;
     }
     if (_wfopen_s(&f, manifest, L"wb") || !f) {

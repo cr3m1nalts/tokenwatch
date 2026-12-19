@@ -27,6 +27,7 @@ typedef struct alert_rec alert_rec;
 enum {
     ALERT_TRAY_OPEN = 1,     /* tray icon clicked */
     ALERT_TRAY_OPEN_ALERTS,  /* balloon clicked */
+    ALERT_TRAY_OPEN_HISTORY, /* balloon of a monitoring-gap notice (ORTA) clicked */
     ALERT_TRAY_EXIT,         /* "Çıkış" in the right-click menu */
     ALERT_NEW_HIGH,          /* a new high-severity alert joined the unread list */
     ALERT_LOGGED             /* alerts were written to events.jsonl (once per alert_drain) */

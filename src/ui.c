@@ -1002,6 +1002,9 @@ static void on_tray(int event)
     case ALERT_TRAY_OPEN_ALERTS:
         show_main(TAB_ALERTS);
         break;
+    case ALERT_TRAY_OPEN_HISTORY:
+        show_main(TAB_HISTORY);
+        break;
     case ALERT_TRAY_EXIT:
         SetEvent(g_stop);
         break;
@@ -1014,7 +1017,8 @@ static void on_tray(int event)
         break;
     case ALERT_NEW_HIGH: {
         alert_rec keep;
-        refresh_alerts(selected_alert(&keep) ? &keep : NULL);
+        /* Not the selected row: the new alert has already shifted what the rows stand for. */
+        refresh_alerts(shown_alert(&keep) ? &keep : NULL);
         break;
     }
     }

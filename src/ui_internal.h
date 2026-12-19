@@ -77,6 +77,8 @@ void draw_text(HDC dc, int font, UINT dpi, COLORREF color, const wchar_t *s, REC
 /* ---- ui_alerts.c ---- */
 /* Rebuilds the list from the unread alerts; keeps the selection on keep (if still unread). */
 void refresh_alerts(const alert_rec *keep);
+/* The alert the detail pane shows. FALSE if none. */
+BOOL shown_alert(alert_rec *out);
 /* Copies the selected alert. */
 BOOL selected_alert(alert_rec *out);
 /* Index of the unread alert equal to k, or -1. */
