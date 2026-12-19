@@ -21,11 +21,12 @@ BOOL paths_format(wchar_t *out, size_t cch, const wchar_t *fmt, ...)
 
 /* One %name% (n chars) from a fixed table. The elevated process inherits the user's
    environment (HKCU\Environment is user-writable), so no folder comes from it. */
-static BOOL known_var(const wchar_t *name, size_t n, wchar_t *out, size_t cch)
+static BOOL known_var(const wchar_t *name, size_t n, BOOL profile, wchar_t *out, size_t cch)
 {
     static const struct {
         const wchar_t *name;
         const KNOWNFOLDERID *id; /* NULL: the Windows folder */
+        const wchar_t *in_profile; /* where it is unless redirected */
     } VARS[] = {
         { L"ProgramData", &FOLDERID_ProgramData },
         { L"ProgramFiles", &FOLDERID_ProgramFiles },
@@ -33,8 +34,8 @@ static BOOL known_var(const wchar_t *name, size_t n, wchar_t *out, size_t cch)
         { L"ProgramFiles(x86)", &FOLDERID_ProgramFilesX86 },
         { L"CommonProgramFiles", &FOLDERID_ProgramFilesCommon },
         { L"CommonProgramFiles(x86)", &FOLDERID_ProgramFilesCommonX86 },
-        { L"APPDATA", &FOLDERID_RoamingAppData },
-        { L"LOCALAPPDATA", &FOLDERID_LocalAppData },
+        { L"APPDATA", &FOLDERID_RoamingAppData, L"\\AppData\\Roaming" },
+        { L"LOCALAPPDATA", &FOLDERID_LocalAppData, L"\\AppData\\Local" },
         { L"USERPROFILE", &FOLDERID_Profile },
         { L"SystemRoot", NULL },
         { L"windir", NULL },
@@ -50,16 +51,18 @@ static BOOL known_var(const wchar_t *name, size_t n, wchar_t *out, size_t cch)
             len = GetSystemWindowsDirectoryW(out, (UINT)min(cch, MAXDWORD));
             return len != 0 && len < cch;
         }
-        if (FAILED(SHGetKnownFolderPath(VARS[i].id, KF_FLAG_DONT_VERIFY, NULL, &p)))
+        profile = profile && VARS[i].in_profile;
+        if (FAILED(SHGetKnownFolderPath(profile ? &FOLDERID_Profile : VARS[i].id,
+                                        KF_FLAG_DONT_VERIFY, NULL, &p)))
             return FALSE;
-        ok = paths_copy(out, cch, p);
+        ok = paths_format(out, cch, L"%ls%ls", p, profile ? VARS[i].in_profile : L"");
         CoTaskMemFree(p);
         return ok;
     }
     return FALSE; /* unknown variable: fail closed */
 }
 
-BOOL paths_expand_vars(const wchar_t *tmpl, wchar_t *out, size_t cch)
+static BOOL expand_tmpl(const wchar_t *tmpl, BOOL profile, wchar_t *out, size_t cch)
 {
     size_t len = 0;
     if (cch == 0)
@@ -73,13 +76,47 @@ BOOL paths_expand_vars(const wchar_t *tmpl, wchar_t *out, size_t cch)
             continue;
         }
         end = wcschr(tmpl + 1, L'%');
-        if (!end || !known_var(tmpl + 1, (size_t)(end - tmpl - 1), out + len, cch - len))
+        if (!end || !known_var(tmpl + 1, (size_t)(end - tmpl - 1), profile, out + len, cch - len))
             return FALSE;
         len += wcslen(out + len);
         tmpl = end + 1;
     }
     out[len] = L'\0';
     return TRUE;
+}
+
+BOOL paths_expand_vars(const wchar_t *tmpl, wchar_t *out, size_t cch)
+{
+    return expand_tmpl(tmpl, FALSE, out, cch);
+}
+
+BOOL paths_expand_profile(const wchar_t *tmpl, wchar_t *out, size_t cch)
+{
+    return expand_tmpl(tmpl, TRUE, out, cch);
+}
+
+BOOL paths_final_path(const wchar_t *path, DWORD flags, wchar_t *out, size_t cch)
+{
+    wchar_t buf[MAX_PATH + 8];
+    DWORD n;
+    HANDLE h = CreateFileW(path, FILE_READ_ATTRIBUTES,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                           OPEN_EXISTING, flags, NULL);
+    if (h == INVALID_HANDLE_VALUE)
+        return FALSE;
+    n = GetFinalPathNameByHandleW(h, buf, ARRAYSIZE(buf), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+    CloseHandle(h);
+    if (n == 0 || n >= ARRAYSIZE(buf)) {
+        if (n)
+            SetLastError(ERROR_FILENAME_EXCED_RANGE);
+        return FALSE;
+    }
+    /* A local drive letter only; a share comes back as \\?\UNC\... */
+    if (wcsncmp(buf, L"\\\\?\\", 4) != 0 || !iswalpha(buf[4]) || buf[5] != L':' || buf[6] != L'\\') {
+        SetLastError(ERROR_BAD_PATHNAME);
+        return FALSE;
+    }
+    return paths_copy(out, cch, buf + 4);
 }
 
 /* Protected (no inheritance from %ProgramData%): SYSTEM and Administrators only. Users get
@@ -475,6 +512,27 @@ BOOL paths_nt_to_dos(const wchar_t *nt, wchar_t *out, size_t cch)
     return FALSE;
 }
 
+BOOL paths_admin_share_to_dos(const wchar_t *nt, wchar_t *out, size_t cch)
+{
+    static const wchar_t MUP[] = L"\\Device\\Mup\\";
+    const wchar_t *p;
+    int part;
+    if (!prefix_ci(nt, MUP, ARRAYSIZE(MUP) - 1))
+        return FALSE;
+    /* "server\C$\...", or ";LanmanRedirector\;Z:session\server\C$\..." for a mapped drive. */
+    p = nt + ARRAYSIZE(MUP) - 1;
+    for (part = 0; part < 3; part++) {
+        while (*p && *p != L'\\')
+            p++;
+        if (!*p)
+            return FALSE;
+        p++;
+        if (((*p >= L'A' && *p <= L'Z') || (*p >= L'a' && *p <= L'z')) && p[1] == L'$' && p[2] == L'\\')
+            return paths_format(out, cch, L"%lc:%ls", *p, p + 2);
+    }
+    return FALSE;
+}
+
 /* Skips "<prefix><digits>" at the start of s; returns the rest, or NULL. */
 static const wchar_t *skip_numbered(const wchar_t *s, const wchar_t *prefix)
 {
@@ -509,10 +567,14 @@ BOOL paths_is_raw_device(const wchar_t *nt)
 void paths_normalize(wchar_t *path)
 {
     size_t n;
-    wchar_t *p;
-    for (p = path; *p; p++)
-        if (*p == L'/')
-            *p = L'\\';
+    wchar_t *p, *dst = path;
+    for (p = path; *p; p++) {
+        wchar_t c = *p == L'/' ? L'\\' : *p;
+        if (c == L'\\' && dst > path + 1 && dst[-1] == L'\\')
+            continue; /* Windows opens "a\\b" too, but reports it as "a\b" */
+        *dst++ = c;
+    }
+    *dst = L'\0';
     n = wcslen(path);
     while (n > 3 && path[n - 1] == L'\\')
         path[--n] = L'\0';

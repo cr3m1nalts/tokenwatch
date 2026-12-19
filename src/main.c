@@ -258,7 +258,10 @@ static void on_file_create(PEVENT_RECORD rec, tw_event *ev)
         dispatch(ev);
         return;
     }
-    if (!nt[0] || !paths_nt_to_dos(nt, dos, ARRAYSIZE(dos)))
+    /* Through \\localhost\C$ the volume path is opened by SYSTEM, which is always allowed;
+       only this event names the program that asked. */
+    if (!nt[0] || (!paths_nt_to_dos(nt, dos, ARRAYSIZE(dos)) &&
+                   !paths_admin_share_to_dos(nt, dos, ARRAYSIZE(dos))))
         dos[0] = L'\0';
     paths_expand_short_fast(dos, ARRAYSIZE(dos), ev->time_ms, rules_dir_relevant);
     etw_get_fixed(rec, L"CreateOptions", &options);

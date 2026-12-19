@@ -68,25 +68,34 @@ typedef struct {
 
 static const rule_template DEFAULT_RULES[] = {
     { L"chrome", &GUIDE_BROWSER, L"%LOCALAPPDATA%\\Google\\Chrome\\User Data", BROWSER_LEAVES,
-      { L"%ProgramFiles%\\Google\\Chrome\\Application" } },
+      { L"%ProgramFiles%\\Google\\Chrome\\Application",
+        L"%ProgramFiles(x86)%\\Google\\Chrome\\Application",
+        /* Installed for one user only, without admin rights: the pin vouches there. */
+        L"%LOCALAPPDATA%\\Google\\Chrome\\Application" },
+      { NULL }, { NULL }, FALSE, { L"CN=Google LLC, O=Google LLC" } },
     { L"edge", &GUIDE_BROWSER, L"%LOCALAPPDATA%\\Microsoft\\Edge\\User Data", BROWSER_LEAVES,
       /* No EdgeWebView: WebView2 keeps each host app's data, not the Edge profile, and as an
          owner every WebView2 host opening its own child raised "tanıtıcı kopyalama". */
       { L"%ProgramFiles(x86)%\\Microsoft\\Edge\\Application",
         L"%ProgramFiles(x86)%\\Microsoft\\EdgeUpdate" } },
     { L"brave", &GUIDE_BROWSER, L"%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data",
-      BROWSER_LEAVES, { L"%ProgramFiles%\\BraveSoftware\\Brave-Browser\\Application" }, { NULL },
+      BROWSER_LEAVES,
+      { L"%ProgramFiles%\\BraveSoftware\\Brave-Browser\\Application",
+        L"%ProgramFiles(x86)%\\BraveSoftware\\Brave-Browser\\Application",
+        L"%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\Application" }, { NULL },
       /* Google-signed component DLLs (chrome_screen_ai.dll, Widevine) under User Data. */
       { L"OID.1.3.6.1.4.1.311.60.2.1.3=US, OID.1.3.6.1.4.1.311.60.2.1.2=Delaware, "
         L"OID.2.5.4.15=Private Organization, SERIALNUMBER=3582691, C=US, S=California, "
         L"L=Mountain View, O=Google LLC, CN=Google LLC" },
-      FALSE, { NULL },
+      FALSE, { L"CN=\"Brave Software, Inc.\", O=\"Brave Software, Inc.\"" },
       /* Office Click-to-Run read Brave's "Local State" (2026-12 run). Still told, as ORTA:
          no reason for it to read a browser profile is known. */
       { { L"%CommonProgramFiles%\\microsoft shared\\ClickToRun\\OfficeC2RClient.exe",
           L"CN=Microsoft Corporation, O=Microsoft Corporation", TRUE } } },
     { L"firefox", &GUIDE_BROWSER, L"%APPDATA%\\Mozilla\\Firefox\\Profiles", FIREFOX_LEAVES,
-      { L"%ProgramFiles%\\Mozilla Firefox" } },
+      { L"%ProgramFiles%\\Mozilla Firefox", L"%ProgramFiles(x86)%\\Mozilla Firefox",
+        L"%LOCALAPPDATA%\\Mozilla Firefox" },
+      { NULL }, { NULL }, FALSE, { L"CN=Mozilla Corporation, O=Mozilla Corporation" } },
     { L"discord", &GUIDE_DISCORD, L"%APPDATA%\\discord\\Local Storage\\leveldb", NULL,
       { L"%LOCALAPPDATA%\\Discord" }, { NULL }, { NULL }, FALSE,
       /* User-writable folder: any signed exe dropped there would pass without a pin. */
@@ -275,23 +284,28 @@ static BOOL expand_absolute(const wchar_t *tmpl, wchar_t *out, const wchar_t *se
     return TRUE;
 }
 
-/* Reads the ';' list key of a rules.ini section into dst (expanded, absolute). */
-static void add_path_list(wchar_t (*dst)[MAX_PATH], int *count, int max, const wchar_t *key,
+/* Reads the ';' list key of a rules.ini section into dst (expanded, absolute). FALSE if an
+   entry was left out. */
+static BOOL add_path_list(wchar_t (*dst)[MAX_PATH], int *count, int max, const wchar_t *key,
                           const wchar_t *section, const wchar_t *path)
 {
     wchar_t buf[LIST_CCH];
-    wchar_t *parts[RULE_MAX_ALLOW];
+    wchar_t *parts[RULE_MAX_ALLOW + 1];
     int i, n;
-    ini_read(section, key, buf, ARRAYSIZE(buf), path);
-    n = split_list(buf, parts, max);
+    BOOL all;
+    all = ini_read(section, key, buf, ARRAYSIZE(buf), path);
+    n = split_list(buf, parts, ARRAYSIZE(parts));
     for (i = 0; i < n; i++) {
         if (*count >= max) {
             fwprintf(stderr, L"rules.ini [%ls]: en fazla %d %ls\n", section, max, key);
-            return;
+            return FALSE;
         }
         if (expand_absolute(parts[i], dst[*count], section))
             (*count)++;
+        else
+            all = FALSE;
     }
+    return all;
 }
 
 /* signer= (exact subject DNs) or pin= key, ';'-separated. */
@@ -383,10 +397,13 @@ static void add_allow_list(rule *r, const wchar_t *section, const wchar_t *path)
             fwprintf(stderr, L"rules.ini [%ls]: izinler uygulanmadı\n", section);
             return;
         }
+    if (!add_path_list(r->exclude, &r->exclude_count, RULE_MAX_EXCLUDE, L"exclude", section, path)) {
+        fwprintf(stderr, L"rules.ini [%ls]: izinler uygulanmadı\n", section);
+        return;
+    }
     add_signer_list(r->signers, &r->signer_count, L"signer", section, path);
     add_signer_list(r->pins, &r->pin_count, L"pin", section, path);
     add_path_list(r->allow, &r->allow_count, RULE_MAX_ALLOW, L"allow", section, path);
-    add_path_list(r->exclude, &r->exclude_count, RULE_MAX_EXCLUDE, L"exclude", section, path);
     add_pinned_list(r, section, path);
 }
 
@@ -399,10 +416,46 @@ static rule *find_rule(const wchar_t *name)
     return NULL;
 }
 
+static void add_alias(rule *r, const wchar_t *path)
+{
+    int i;
+    /* A drive root would make every file of the drive the rule's. */
+    if (r->alias_count >= RULE_MAX_ALIAS || wcslen(path) <= 3 || paths_equal(path, r->prefix))
+        return;
+    for (i = 0; i < r->alias_count; i++)
+        if (paths_equal(path, r->alias[i]))
+            return;
+    paths_copy(r->alias[r->alias_count++], MAX_PATH, path);
+}
+
+/* Sets r's prefix and aliases from tmpl. FALSE if the folder exists nowhere. */
+static BOOL set_prefix(rule *r, const wchar_t *tmpl)
+{
+    wchar_t at[2][MAX_PATH], real[2][MAX_PATH];
+    int i, n = 0;
+    if (expand(tmpl, at[0]))
+        n++;
+    if (paths_expand_profile(tmpl, at[n], MAX_PATH)) {
+        paths_normalize(at[n]);
+        n++;
+    }
+    for (i = 0; i < n; i++)
+        if (!r->prefix[0] && GetFileAttributesW(at[i]) != INVALID_FILE_ATTRIBUTES)
+            paths_copy(r->prefix, MAX_PATH, at[i]);
+    if (!r->prefix[0])
+        return FALSE;
+    for (i = 0; i < n; i++) {
+        add_alias(r, at[i]);
+        if (paths_final_path(at[i], FILE_FLAG_BACKUP_SEMANTICS, real[i], MAX_PATH))
+            add_alias(r, real[i]);
+    }
+    return TRUE;
+}
+
 static BOOL apply_rule_section(const wchar_t *section, const wchar_t *name, const wchar_t *path)
 {
-    wchar_t prefix[MAX_PATH];
-    wchar_t *parts[RULE_MAX_LEAVES];
+    wchar_t prefix[MAX_PATH], shown[MAX_PATH];
+    wchar_t *parts[RULE_MAX_LEAVES + 1];
     rule *r;
     int i, n;
 
@@ -414,10 +467,10 @@ static BOOL apply_rule_section(const wchar_t *section, const wchar_t *name, cons
         return FALSE;
     r = &g_rules[g_rule_count];
     ZeroMemory(r, sizeof(*r));
-    if (!expand_absolute(prefix, r->prefix, section))
+    if (!expand_absolute(prefix, shown, section))
         return FALSE;
-    if (GetFileAttributesW(r->prefix) == INVALID_FILE_ATTRIBUTES) {
-        fwprintf(stderr, L"rules.ini [%ls]: klasör yok, atlandı: %ls\n", section, r->prefix);
+    if (!set_prefix(r, prefix)) {
+        fwprintf(stderr, L"rules.ini [%ls]: klasör yok, atlandı: %ls\n", section, shown);
         return FALSE;
     }
     if (!paths_copy(r->name_buf, ARRAYSIZE(r->name_buf), name))
@@ -427,8 +480,11 @@ static BOOL apply_rule_section(const wchar_t *section, const wchar_t *name, cons
 
     /* Too long: empty, so every file under prefix is watched (more, never fewer). */
     ini_read(section, L"leaves", r->leaf_buf, ARRAYSIZE(r->leaf_buf), path);
-    n = split_list(r->leaf_buf, parts, RULE_MAX_LEAVES);
-    if (n == 0 || (n == 1 && wcscmp(parts[0], L"*") == 0)) {
+    n = split_list(r->leaf_buf, parts, ARRAYSIZE(parts));
+    if (n > RULE_MAX_LEAVES)
+        fwprintf(stderr, L"rules.ini [%ls]: leaves en fazla %d ad; klasördeki her dosya izlenecek\n",
+                 section, RULE_MAX_LEAVES);
+    if (n == 0 || n > RULE_MAX_LEAVES || (n == 1 && wcscmp(parts[0], L"*") == 0)) {
         r->leaves = NULL; /* every file under prefix */
     } else {
         for (i = 0; i < n; i++)
@@ -437,6 +493,7 @@ static BOOL apply_rule_section(const wchar_t *section, const wchar_t *name, cons
         r->leaves = r->leaf_ptrs;
     }
     add_allow_list(r, section, path);
+    r->own_allow = r->allow_count;
     g_rule_count++;
     return TRUE;
 }
@@ -571,7 +628,7 @@ void rules_add(const wchar_t *name, const wchar_t *prefix, const wchar_t *const 
     paths_normalize(r->prefix);
     if (allow && paths_copy(r->allow[0], MAX_PATH, allow)) {
         paths_normalize(r->allow[0]);
-        r->allow_count = 1;
+        r->allow_count = r->own_allow = 1;
     }
     g_rule_count++;
 }
@@ -665,6 +722,33 @@ static void load_decoys(BOOL trusted)
     fclose(f);
 }
 
+/* Adds tmpl to the built-in allow folders of r unless it expands to one already there. */
+static void add_allow_dir(rule *r, const wchar_t *tmpl,
+                          BOOL (*expander)(const wchar_t *, wchar_t *, size_t))
+{
+    wchar_t dir[MAX_PATH];
+    int i;
+    if (r->allow_count >= RULE_MAX_ALLOW || !expander(tmpl, dir, MAX_PATH))
+        return;
+    paths_normalize(dir);
+    for (i = 0; i < r->allow_count; i++)
+        if (paths_equal(r->allow[i], dir))
+            return;
+    paths_copy(r->allow[r->allow_count++], MAX_PATH, dir);
+}
+
+BOOL rules_appdata_redirected(void)
+{
+    static const wchar_t *const VARS[] = { L"%APPDATA%", L"%LOCALAPPDATA%" };
+    wchar_t now[MAX_PATH], def[MAX_PATH];
+    size_t i;
+    for (i = 0; i < ARRAYSIZE(VARS); i++)
+        if (expand(VARS[i], now) && paths_expand_profile(VARS[i], def, MAX_PATH) &&
+            !paths_equal(now, def))
+            return TRUE;
+    return FALSE;
+}
+
 void rules_init(void)
 {
     size_t i;
@@ -687,17 +771,18 @@ void rules_init(void)
         const rule_template *t = &DEFAULT_RULES[i];
         rule *r = &g_rules[g_rule_count];
         ZeroMemory(r, sizeof(*r));
-        if (!expand(t->prefix, r->prefix) ||
-            GetFileAttributesW(r->prefix) == INVALID_FILE_ATTRIBUTES)
+        if (!set_prefix(r, t->prefix))
             continue; /* not installed: skip silently */
         r->name = t->name;
         r->guide = t->guide;
         r->leaves = t->leaves;
         r->descendant_dup_ok = t->descendant_dup_ok;
         r->deleted_dll_orta = t->deleted_dll_orta;
-        for (j = 0; j < RULE_MAX_ALLOW && t->allow[j]; j++)
-            if (expand(t->allow[j], r->allow[r->allow_count]))
-                r->allow_count++;
+        for (j = 0; j < RULE_MAX_ALLOW && t->allow[j]; j++) {
+            add_allow_dir(r, t->allow[j], paths_expand_vars);
+            add_allow_dir(r, t->allow[j], paths_expand_profile);
+        }
+        r->own_allow = r->allow_count;
         for (j = 0; j < RULE_MAX_EXCLUDE && t->exclude[j]; j++)
             if (expand(t->exclude[j], r->exclude[r->exclude_count]))
                 r->exclude_count++;
@@ -756,6 +841,23 @@ void rules_reload_decoys(void)
     ReleaseSRWLockExclusive(&g_lock);
 }
 
+/* r's folder names: the prefix, then the aliases. NULL past the end. */
+static const wchar_t *folder_at(const rule *r, int i)
+{
+    return i == 0 ? r->prefix : i <= r->alias_count ? r->alias[i - 1] : NULL;
+}
+
+/* skip: characters of the folder names to leave out (2: the drive, for shadow copies). */
+static BOOL holds(const rule *r, const wchar_t *path, int skip)
+{
+    const wchar_t *dir;
+    int i;
+    for (i = 0; !r->disabled && (dir = folder_at(r, i)) != NULL; i++)
+        if (paths_match(path, dir + skip, r->leaves))
+            return TRUE;
+    return FALSE;
+}
+
 const rule *rules_match(const wchar_t *path)
 {
     int i;
@@ -765,7 +867,7 @@ const rule *rules_match(const wchar_t *path)
         if (paths_equal(path, g_decoys[i]))
             found = &g_decoy_rule;
     for (i = 0; i < g_rule_count && !found; i++)
-        if (!g_rules[i].disabled && paths_match(path, g_rules[i].prefix, g_rules[i].leaves))
+        if (holds(&g_rules[i], path, 0))
             found = &g_rules[i];
     ReleaseSRWLockShared(&g_lock);
     return found;
@@ -793,31 +895,33 @@ static BOOL near_parent(const wchar_t *dir, const wchar_t *path)
 
 const rule *rules_match_dir(const wchar_t *dir, int max_below)
 {
-    int i, below;
+    const wchar_t *f;
+    int i, k, below;
     const rule *found = NULL;
     AcquireSRWLockShared(&g_lock);
     for (i = 0; i < g_decoy_count && !found; i++)
         if (near_parent(dir, g_decoys[i]) && !paths_equal(dir, g_decoys[i]))
             found = &g_decoy_rule;
     for (i = 0; i < g_rule_count && !found; i++)
-        if (!g_rules[i].disabled &&
-            (((below = levels_below(g_rules[i].prefix, dir)) >= 0 &&
-              (max_below < 0 || below <= max_below)) ||
-             near_parent(dir, g_rules[i].prefix)))
-            found = &g_rules[i];
+        for (k = 0; !g_rules[i].disabled && !found && (f = folder_at(&g_rules[i], k)) != NULL; k++)
+            if (((below = levels_below(f, dir)) >= 0 && (max_below < 0 || below <= max_below)) ||
+                near_parent(dir, f))
+                found = &g_rules[i];
     ReleaseSRWLockShared(&g_lock);
     return found;
 }
 
 BOOL rules_dir_relevant(const wchar_t *dir)
 {
-    int i;
+    const wchar_t *f;
+    int i, k;
     BOOL found = FALSE;
     AcquireSRWLockShared(&g_lock);
     for (i = 0; i < g_decoy_count && !found; i++)
         found = paths_under_dir(g_decoys[i], dir);
     for (i = 0; i < g_rule_count && !found; i++)
-        found = paths_under_dir(g_rules[i].prefix, dir) || paths_under_dir(dir, g_rules[i].prefix);
+        for (k = 0; !found && (f = folder_at(&g_rules[i], k)) != NULL; k++)
+            found = paths_under_dir(f, dir) || paths_under_dir(dir, f);
     ReleaseSRWLockShared(&g_lock);
     return found;
 }
@@ -832,7 +936,7 @@ const rule *rules_match_shadow(const wchar_t *rest)
         if (paths_equal(rest, g_decoys[i] + 2))
             found = &g_decoy_rule;
     for (i = 0; i < g_rule_count && !found; i++)
-        if (!g_rules[i].disabled && paths_match(rest, g_rules[i].prefix + 2, g_rules[i].leaves))
+        if (holds(&g_rules[i], rest, 2))
             found = &g_rules[i];
     ReleaseSRWLockShared(&g_lock);
     return found;
@@ -863,7 +967,8 @@ static const rule *owner_locked(const wchar_t *exe)
     for (i = 0; i < g_rule_count; i++)
         if (!g_rules[i].disabled)
             for (j = 0; j < g_rules[i].allow_count; j++)
-                if (paths_match(exe, g_rules[i].allow[j], NULL) &&
+                if ((j < g_rules[i].own_allow ? paths_under_dir(exe, g_rules[i].allow[j])
+                                              : paths_match(exe, g_rules[i].allow[j], NULL)) &&
                     !excluded_for(&g_rules[i], exe, g_rules[i].allow[j]))
                     return &g_rules[i];
     return NULL;
@@ -1019,14 +1124,9 @@ BOOL rules_pin_ok(const rule *r, const wchar_t *dn)
     return ok;
 }
 
-/* Pin of r's pinned entry (ORTA or not) for exactly exe, or NULL. Caller holds g_lock. */
-static const wchar_t *pinned_locked(const rule *r, const wchar_t *exe, BOOL orta)
+static BOOL from_user(const rule_pinned_exe *pe)
 {
-    int i;
-    for (i = 0; exe && i < r->pinned_count; i++)
-        if (!r->pinned[i].orta == !orta && paths_equal(exe, r->pinned[i].exe))
-            return r->pinned[i].pin;
-    return NULL;
+    return pe->pin == pe->pin_buf;
 }
 
 /* Unlike signed_ok, fails without a checker or a DN: the pin is the whole point. */
@@ -1036,37 +1136,52 @@ static BOOL pinned_signed(DWORD pid, const wchar_t *exe, const wchar_t *pin)
     return g_sig_check && g_sig_check(pid, exe, TRUE, &dn) && dn && pin_matches(pin, dn);
 }
 
-static BOOL allowed(const rule *r, DWORD pid, const wchar_t *exe, BOOL pinned_ok)
+/* TRUE if a pinned entry (ORTA or not) of r for exactly exe holds. An exe may have several:
+   the user allowed it again after its signer changed. */
+static BOOL pinned_ok(const rule *r, DWORD pid, const wchar_t *exe, BOOL orta, BOOL user_only)
 {
-    const wchar_t *pin = NULL;
+    wchar_t pin[ARRAYSIZE(r->pinned[0].pin_buf)]; /* a copy: rules_unallow may move entries */
+    int i = 0;
+    BOOL found = exe != NULL;
+    while (found) {
+        found = FALSE;
+        AcquireSRWLockShared(&g_lock);
+        for (; i < r->pinned_count && !found; i++) {
+            const rule_pinned_exe *pe = &r->pinned[i];
+            found = !pe->orta == !orta && (!user_only || from_user(pe)) &&
+                    paths_equal(exe, pe->exe) && paths_copy(pin, ARRAYSIZE(pin), pe->pin);
+        }
+        ReleaseSRWLockShared(&g_lock);
+        if (found && pinned_signed(pid, exe, pin))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static BOOL allowed(const rule *r, DWORD pid, const wchar_t *exe, BOOL user_pins_only)
+{
     int v;
     AcquireSRWLockShared(&g_lock);
     v = allowed_locked(r, pid, exe);
-    if (v == DENIED && pinned_ok)
-        pin = pinned_locked(r, exe, FALSE);
     ReleaseSRWLockShared(&g_lock);
     return v == ALLOWED || (v == ALLOWED_IF_SIGNED && signed_ok(r, pid, exe, FALSE)) ||
-           (pin && pinned_signed(pid, exe, pin));
+           pinned_ok(r, pid, exe, FALSE, user_pins_only);
 }
 
 BOOL rules_allowed(const rule *r, DWORD pid, const wchar_t *exe)
 {
-    return allowed(r, pid, exe, TRUE);
+    return allowed(r, pid, exe, FALSE);
 }
 
 BOOL rules_orta_reader(const rule *r, DWORD pid, const wchar_t *exe)
 {
-    const wchar_t *pin;
-    AcquireSRWLockShared(&g_lock);
-    pin = pinned_locked(r, exe, TRUE);
-    ReleaseSRWLockShared(&g_lock);
-    return pin && pinned_signed(pid, exe, pin);
+    return pinned_ok(r, pid, exe, TRUE, FALSE);
 }
 
 BOOL rules_proc_access_allowed(const rule *r, DWORD pid, const wchar_t *exe)
 {
     size_t i;
-    if (allowed(r, pid, exe, FALSE))
+    if (allowed(r, pid, exe, TRUE))
         return TRUE;
     for (i = 0; exe && i < ARRAYSIZE(g_proc_access); i++)
         if (g_proc_access[i][0] && paths_equal(exe, g_proc_access[i]))
@@ -1447,13 +1562,64 @@ BOOL rules_dll_allowed(const rule *r, const wchar_t *sha256)
     return ok;
 }
 
+/* The exe part of a rules.ini "exe|pin" entry. FALSE if it is none. */
+static BOOL pinned_entry_exe(const wchar_t *entry, wchar_t *exe)
+{
+    const wchar_t *bar = wcschr(entry, L'|');
+    size_t n = bar ? (size_t)(bar - entry) : 0;
+    if (!n || n >= MAX_PATH)
+        return FALSE;
+    wmemcpy(exe, entry, n);
+    exe[n] = L'\0';
+    while (n && (exe[n - 1] == L' ' || exe[n - 1] == L'\t'))
+        exe[--n] = L'\0';
+    return n > 0;
+}
+
+/* Removes every pinned= entry for path, whatever its pin. Caller holds the exclusive lock. */
+static DWORD unpin_locked(const wchar_t *section, rule *r, const wchar_t *path, BOOL *removed)
+{
+    wchar_t buf[LIST_CCH], exe[MAX_PATH];
+    wchar_t *parts[MAX_LIST_PARTS];
+    int i, k, n;
+    DWORD e;
+    if (!g_ini[0] || GetFileAttributesW(g_ini) == INVALID_FILE_ATTRIBUTES)
+        return ERROR_SUCCESS;
+    if (GetPrivateProfileStringW(section, L"pinned", L"", buf, LIST_CCH, g_ini) >= LIST_CCH - 1)
+        return ERROR_BUFFER_OVERFLOW;
+    n = split_list(buf, parts, MAX_LIST_PARTS);
+    for (i = 0; i < n; i++) {
+        BOOL gone;
+        if (!pinned_entry_exe(parts[i], exe) || !same_entry(exe, path))
+            continue;
+        e = list_edit(section, L"pinned", parts[i], FALSE, &gone);
+        if (e != ERROR_SUCCESS)
+            return e;
+        *removed = *removed || gone;
+    }
+    for (i = k = 0; r && i < r->pinned_count; i++) {
+        if (from_user(&r->pinned[i]) && same_entry(r->pinned[i].exe, path))
+            continue;
+        if (k != i) {
+            BOOL user = from_user(&r->pinned[i]);
+            r->pinned[k] = r->pinned[i];
+            if (user)
+                r->pinned[k].pin = r->pinned[k].pin_buf;
+        }
+        k++;
+    }
+    if (r)
+        r->pinned_count = k;
+    return ERROR_SUCCESS;
+}
+
 DWORD rules_unallow(const wchar_t *rule_name, const wchar_t *exe)
 {
     wchar_t path[MAX_PATH], section[80] = L"";
     wchar_t (*list)[MAX_PATH];
     int *count;
     rule *r = NULL;
-    int i;
+    int i, own;
     BOOL removed;
     DWORD e;
 
@@ -1473,12 +1639,15 @@ DWORD rules_unallow(const wchar_t *rule_name, const wchar_t *exe)
         list = g_extra_global;
         count = &g_extra_global_count;
     }
+    own = r ? r->own_allow : 0; /* the app's own folders are no [allow X] entries */
     e = list_edit(rule_name ? section : L"global", L"allow", path, FALSE, &removed);
+    if (e == ERROR_SUCCESS && rule_name)
+        e = unpin_locked(section, r, path, &removed);
     if (e == ERROR_SUCCESS && !removed)
         e = ERROR_NOT_FOUND; /* not a rules.ini entry (e.g. built-in dir): memory stays */
-    if (e == ERROR_SUCCESS && list) {
-        int k = 0;
-        for (i = 0; i < *count; i++) /* every copy; path may still hold %VAR% */
+    if (removed && list) {
+        int k = own;
+        for (i = own; i < *count; i++) /* every copy; path may still hold %VAR% */
             if (!same_entry(list[i], path)) {
                 if (k != i)
                     wmemcpy(list[k], list[i], MAX_PATH);
@@ -1517,6 +1686,14 @@ int rules_user_allows(rules_user_allow *out, int max)
                 continue;
             total++;
         }
+        if (!rname[0])
+            continue;
+        GetPrivateProfileStringW(sec, L"pinned", L"", buf, LIST_CCH, g_ini);
+        n = split_list(buf, parts, MAX_LIST_PARTS);
+        for (i = 0; i < n && total < max; i++)
+            if (paths_copy(out[total].rule, ARRAYSIZE(out[total].rule), rname) &&
+                pinned_entry_exe(parts[i], out[total].path))
+                total++;
     }
     return total;
 }

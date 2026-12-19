@@ -43,26 +43,7 @@ BOOL autostart_same_path(const wchar_t *action, const wchar_t *exe)
 
 BOOL autostart_final_path(const wchar_t *path, wchar_t *out, size_t cch)
 {
-    wchar_t buf[MAX_PATH + 8];
-    DWORD n;
-    HANDLE h = CreateFileW(path, FILE_READ_ATTRIBUTES,
-                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
-                           OPEN_EXISTING, 0, NULL);
-    if (h == INVALID_HANDLE_VALUE)
-        return FALSE;
-    n = GetFinalPathNameByHandleW(h, buf, ARRAYSIZE(buf), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
-    CloseHandle(h);
-    if (n == 0 || n >= ARRAYSIZE(buf)) {
-        if (n)
-            SetLastError(ERROR_FILENAME_EXCED_RANGE);
-        return FALSE;
-    }
-    /* A local drive letter only; a share comes back as \\?\UNC\... */
-    if (wcsncmp(buf, L"\\\\?\\", 4) != 0 || !iswalpha(buf[4]) || buf[5] != L':' || buf[6] != L'\\') {
-        SetLastError(ERROR_BAD_PATHNAME);
-        return FALSE;
-    }
-    return paths_copy(out, cch, buf + 4);
+    return paths_final_path(path, 0, out, cch);
 }
 
 BOOL autostart_self(wchar_t *exe, size_t cch)

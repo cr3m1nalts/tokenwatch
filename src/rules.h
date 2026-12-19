@@ -5,7 +5,8 @@
 
 #include <windows.h>
 
-#define RULE_MAX_ALLOW 8
+#define RULE_MAX_ALLOW 16
+#define RULE_MAX_ALIAS 3
 #define RULE_MAX_LEAVES 16
 #define RULE_MAX_EXCLUDE 4
 #define RULE_MAX_DLL 32
@@ -32,9 +33,16 @@ typedef struct {
     const wchar_t *name;
     const rule_guide *guide;              /* NULL for the decoy rule */
     wchar_t prefix[MAX_PATH];             /* expanded, normalized; empty for the decoy rule */
+    /* Other names of the same folder: its place when AppData is not redirected, and where a
+       junction or symlink on the way leads (events carry the real path). */
+    wchar_t alias[RULE_MAX_ALIAS][MAX_PATH];
+    int alias_count;
     const wchar_t *const *leaves;         /* NULL-terminated; NULL = every file */
     wchar_t allow[RULE_MAX_ALLOW][MAX_PATH]; /* expanded allowed exe directory prefixes */
     int allow_count;
+    /* The first own_allow entries are the app itself (built-in or [rule X]): an exact exe
+       among them is a protected app. Later ones ([allow X]) only get access. */
+    int own_allow;
     wchar_t exclude[RULE_MAX_EXCLUDE][MAX_PATH]; /* exes under these never belong to the rule */
     int exclude_count;
     wchar_t dll_ok[RULE_MAX_DLL][RULE_SHA256_CCH]; /* user-approved DLL digests */
@@ -46,7 +54,9 @@ typedef struct {
        CN and O only: the full DN changes on certificate renewal. Empty = any valid signature. */
     wchar_t pins[RULE_MAX_SIGNER][256];
     int pin_count;
-    rule_pinned_exe pinned[RULE_MAX_PINNED]; /* built-in only, measured false alarms */
+    /* Built-in ones (measured false alarms) come first and cover files only; the user's own
+       (pinned=, pin == pin_buf) cover the rule's processes too. */
+    rule_pinned_exe pinned[RULE_MAX_PINNED];
     int pinned_count;
     /* A process this app started (or its starter...) taking its handles is ORTA, not
        YÜKSEK. Only for apps that start their own programs (a game launcher), never for one
@@ -80,6 +90,10 @@ void rules_add_decoy(const wchar_t *path);
 void rules_add_pinned(const wchar_t *exe, const wchar_t *pin, BOOL orta);
 /* Test hook: sets deleted_dll_orta on the last rule added. */
 void rules_set_deleted_dll_orta(BOOL on);
+
+/* TRUE if AppData or LocalAppData is redirected (HKCU "User Shell Folders"). Rules then watch
+   both places. A user may have moved it; malware may have, to blind a path-based tool. */
+BOOL rules_appdata_redirected(void);
 
 int rules_count(void);
 const rule *rules_get(int i);
@@ -122,7 +136,7 @@ BOOL rules_allowed(const rule *r, DWORD pid, const wchar_t *exe);
 /* TRUE if exe is one of r's ORTA pinned exes and its signer matches the entry's pin. */
 BOOL rules_orta_reader(const rule *r, DWORD pid, const wchar_t *exe);
 
-/* rules_allowed (without pinned exes: those are for files only) plus System32 processes
+/* rules_allowed (without the built-in pinned exes: those are for files only) plus System32 processes
    that routinely open others (csrss, lsass, services, svchost, taskmgr). For foreign
    access to protected processes only. */
 BOOL rules_proc_access_allowed(const rule *r, DWORD pid, const wchar_t *exe);
@@ -170,7 +184,7 @@ void rules_set_self_pid(DWORD pid);
 /* rules.ini location. rules_init sets it; rules_clear keeps it. */
 void rules_set_ini_path(const wchar_t *path);
 
-/* Lets exe touch the files of rule_name: [allow <rule_name>] allow= when admin_only is TRUE,
+/* Lets exe touch the files and processes of rule_name: [allow <rule_name>] allow= when admin_only is TRUE,
    or pinned=<exe>|<CN, O pin> when admin_only is FALSE (requires a verified signer with CN and O). */
 DWORD rules_allow_app(const wchar_t *rule_name, const wchar_t *exe, const wchar_t *signer,
                       BOOL admin_only);
@@ -197,12 +211,13 @@ BOOL rules_pin_ok(const rule *r, const wchar_t *dn);
 /* TRUE if sha256 (lowercase hex) is approved for r. */
 BOOL rules_dll_allowed(const rule *r, const wchar_t *sha256);
 
-/* Removes every copy of such an entry from rules.ini and memory. rule_name NULL = [global]
+/* Removes every copy of such an entry (allow= and pinned=, whatever its pin) from rules.ini
+   and memory. rule_name NULL = [global]
    allow=. Works for an [allow X] whose rule is not loaded (file only). ERROR_NOT_FOUND when
    rules.ini has no such entry. */
 DWORD rules_unallow(const wchar_t *rule_name, const wchar_t *exe);
 
-/* rules.ini allow entries, as written. rule[0] == 0: global. Returns the count. */
+/* rules.ini allow= entries, as written, and the exes of pinned= entries. rule[0] == 0: global. Returns the count. */
 typedef struct {
     wchar_t rule[64];
     wchar_t path[MAX_PATH];

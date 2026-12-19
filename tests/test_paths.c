@@ -333,6 +333,32 @@ out:
 }
 
 /* S1: %VAR% comes from known folders, never from the (user-writable) environment. */
+static void test_admin_share(void)
+{
+    wchar_t out[MAX_PATH], prof[MAX_PATH];
+    CHECK(paths_admin_share_to_dos(L"\\Device\\Mup\\localhost\\C$\\Users\\a\\x.txt", out, MAX_PATH) &&
+          wcscmp(out, L"C:\\Users\\a\\x.txt") == 0);
+    CHECK(paths_admin_share_to_dos(L"\\Device\\Mup\\;LanmanRedirector\\;Z\\::1\\d$\\x", out, MAX_PATH) &&
+          wcscmp(out, L"d:\\x") == 0);
+    CHECK(!paths_admin_share_to_dos(L"\\Device\\Mup\\localhost\\Users\\a\\x.txt", out, MAX_PATH));
+    CHECK(!paths_admin_share_to_dos(L"\\Device\\Mup\\localhost", out, MAX_PATH));
+    CHECK(!paths_admin_share_to_dos(L"\\Device\\Mup\\localhost\\C$", out, MAX_PATH));
+    CHECK(!paths_admin_share_to_dos(L"\\Device\\Mup\\localhost\\C$\\Users", out, 4));
+    CHECK(!paths_nt_to_dos(L"\\Device\\Mup\\localhost\\C$\\Users\\a", out, MAX_PATH)); /* exe paths */
+
+    CHECK(paths_expand_profile(L"%LOCALAPPDATA%\\x", out, MAX_PATH) &&
+          paths_expand_vars(L"%USERPROFILE%\\AppData\\Local\\x", prof, MAX_PATH) && wcscmp(out, prof) == 0);
+    CHECK(paths_expand_profile(L"%appdata%", out, MAX_PATH) &&
+          paths_expand_vars(L"%USERPROFILE%\\AppData\\Roaming", prof, MAX_PATH) && wcscmp(out, prof) == 0);
+
+    wcscpy_s(out, MAX_PATH, L"C:\\\\a//b\\\\");
+    paths_normalize(out);
+    CHECK(wcscmp(out, L"C:\\a\\b") == 0);
+    wcscpy_s(out, MAX_PATH, L"\\\\srv\\\\s");
+    paths_normalize(out);
+    CHECK(wcscmp(out, L"\\\\srv\\s") == 0);
+}
+
 static void test_expand_vars(void)
 {
     wchar_t out[MAX_PATH], want[MAX_PATH], win[MAX_PATH], old_pf[MAX_PATH], old_sr[MAX_PATH];
@@ -409,6 +435,7 @@ int main(void)
 {
     test_open_real_dir();
     test_expand_vars();
+    test_admin_share();
     test_alias_names();
     test_expand_short_fast();
     test_untrusted_rights();

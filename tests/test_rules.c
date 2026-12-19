@@ -1021,8 +1021,160 @@ static void test_ini_pinned_bad_entries_skipped(void)
     DeleteFileW(g_ini);
 }
 
+/* The user's own pinned entry covers the processes too, is listed, and can be removed. */
+static void test_user_pinned_full_cycle(void)
+{
+    static const wchar_t OLD_DN[] = L"C=US, O=Foo Inc., CN=Foo Inc.";
+    static const wchar_t NEW_DN[] = L"C=US, O=Foo Holding, CN=Foo Holding";
+    static const wchar_t USER_EXE[] = L"C:\\Users\\a\\AppData\\Local\\Foo\\foo.exe";
+    static const wchar_t STEAM_TOOL[] = L"C:\\PF\\Steam\\tool.exe";
+    rules_user_allow ua[8];
+    const rule *edge, *steam;
+
+    setup(FALSE);
+    rules_add(L"steam", L"C:\\PF\\Steam\\config", NULL, L"C:\\PF\\Steam");
+    rules_add_pinned(NV_EXE, L"CN=NVIDIA Corporation, O=NVIDIA Corporation", FALSE);
+    write_ini(L"[allow steam]\npin=CN=Valve Corp., O=Valve Corp.\n");
+    rules_load_ini(g_ini);
+    edge = find(L"edge");
+    steam = find(L"steam");
+    rules_set_signature_check(sig_stub);
+    g_sig_result = TRUE;
+    g_sig_dn = OLD_DN;
+    CHECK(rules_allow_app(L"edge", USER_EXE, OLD_DN, FALSE) == ERROR_SUCCESS);
+    CHECK(rules_proc_access_allowed(edge, 10, USER_EXE));
+    g_sig_dn = NEW_DN; /* signer changed: alerts again, and a second allow works */
+    CHECK(!rules_allowed(edge, 10, USER_EXE) && !rules_proc_access_allowed(edge, 10, USER_EXE));
+    CHECK(rules_allow_app(L"edge", USER_EXE, NEW_DN, FALSE) == ERROR_SUCCESS);
+    CHECK(rules_allowed(edge, 10, USER_EXE) && rules_proc_access_allowed(edge, 10, USER_EXE));
+
+    /* Inside the rule's own folder the folder's pin refuses it; the user's entry counts. */
+    CHECK(!rules_allowed(steam, 10, STEAM_TOOL));
+    CHECK(rules_allow_app(L"steam", STEAM_TOOL, NEW_DN, FALSE) == ERROR_SUCCESS);
+    CHECK(rules_allowed(steam, 10, STEAM_TOOL) && rules_proc_access_allowed(steam, 10, STEAM_TOOL));
+
+    CHECK(rules_user_allows(ua, 8) == 3);
+    CHECK(rules_unallow(L"edge", USER_EXE) == ERROR_SUCCESS); /* both signers */
+    CHECK(!rules_allowed(edge, 10, USER_EXE));
+    CHECK(rules_user_allows(ua, 8) == 1 && paths_equal(ua[0].path, STEAM_TOOL));
+    CHECK(rules_unallow(L"steam", NV_EXE) == ERROR_NOT_FOUND); /* built-in: stays */
+    CHECK(rules_unallow(L"steam", STEAM_TOOL) == ERROR_SUCCESS);
+    CHECK(steam->pinned_count == 1 && steam->pin_count == 1);
+    g_sig_dn = NV_DN;
+    CHECK(rules_allowed(steam, 10, NV_EXE) && !rules_proc_access_allowed(steam, 10, NV_EXE));
+    CHECK(rules_user_allows(ua, 8) == 0);
+    rules_set_signature_check(NULL);
+    g_sig_result = FALSE;
+    g_sig_dn = NULL;
+    DeleteFileW(g_ini);
+}
+
+/* An exact exe in the rule's own allow= is the protected app; one in [allow X] is a guest. */
+static void test_owner_exact_exe(void)
+{
+    wchar_t tmp[MAX_PATH], text[1024];
+    const rule *r;
+    setup(FALSE);
+    GetTempPathW(MAX_PATH, tmp);
+    swprintf_s(text, ARRAYSIZE(text),
+               L"[rule mine]\nprefix=%ls\nallow=C:\\Apps\\my.exe\n"
+               L"[allow mine]\nallow=C:\\Tools\\guest.exe\n", tmp);
+    write_ini(text);
+    rules_load_ini(g_ini);
+    r = find(L"mine");
+    CHECK(r && rules_owner(L"C:\\Apps\\my.exe") == r);
+    CHECK(!rules_owner(L"C:\\Apps\\my.exe2"));
+    CHECK(!rules_owner(L"C:\\Tools\\guest.exe") && r && rules_allowed(r, 10, L"C:\\Tools\\guest.exe"));
+    DeleteFileW(g_ini);
+}
+
+/* Lists longer than the table must not allow more or watch less than written. */
+static void test_overlong_lists(void)
+{
+    wchar_t tmp[MAX_PATH], text[1500];
+    const rule *r;
+    setup(FALSE);
+    write_ini(L"[allow edge]\nallow=C:\\A\nexclude=C:\\A\\1;C:\\A\\2;C:\\A\\3;C:\\A\\4;C:\\A\\5\n");
+    rules_load_ini(g_ini);
+    CHECK(!rules_allowed(find(L"edge"), 10, L"C:\\A\\5\\x.exe"));
+    CHECK(!rules_allowed(find(L"edge"), 10, L"C:\\A\\x.exe"));
+    GetTempPathW(MAX_PATH, tmp);
+    swprintf_s(text, ARRAYSIZE(text),
+               L"[rule many]\nprefix=%ls\nleaves=a;b;c;d;e;f;g;h;i;j;k;l;m;n;o;p;q\n", tmp);
+    write_ini(text);
+    rules_load_ini(g_ini);
+    r = find(L"many");
+    CHECK(r && r->leaves == NULL);
+    DeleteFileW(g_ini);
+}
+
+/* A rule folder reached through a junction is watched under its real path as well. */
+static void test_prefix_alias(void)
+{
+    wchar_t tmp[MAX_PATH], real[MAX_PATH], link[MAX_PATH], path[MAX_PATH], text[1024];
+    const rule *r;
+    setup(FALSE);
+    GetTempPathW(MAX_PATH, tmp);
+    CHECK(GetLongPathNameW(tmp, tmp, MAX_PATH) != 0);
+    swprintf_s(real, MAX_PATH, L"%lstw-alias-%lu", tmp, GetCurrentProcessId());
+    swprintf_s(link, MAX_PATH, L"%ls-link", real);
+    swprintf_s(text, ARRAYSIZE(text), L"mklink /J \"%ls\" \"%ls\" >NUL", link, real);
+    CHECK(CreateDirectoryW(real, NULL) && _wsystem(text) == 0);
+    /* The doubled separator is written by hand often enough; events never have it. */
+    swprintf_s(text, ARRAYSIZE(text), L"[rule moved]\nprefix=%ls\\\\\nleaves=s.txt\n", link);
+    write_ini(text);
+    rules_load_ini(g_ini);
+    r = find(L"moved");
+    CHECK(r && r->alias_count == 1);
+    swprintf_s(path, MAX_PATH, L"%ls\\sub\\s.txt", real);
+    CHECK(r && rules_match(path) == r && rules_match_shadow(path + 2) == r);
+    CHECK(r && rules_match_dir(real, 2) == r && rules_dir_relevant(real));
+    swprintf_s(path, MAX_PATH, L"%ls\\s.txt", link);
+    CHECK(r && rules_match(path) == r);
+    CHECK(rules_set_enabled(L"moved", FALSE) != ERROR_SUCCESS || !rules_match(path));
+    RemoveDirectoryW(link);
+    RemoveDirectoryW(real);
+    DeleteFileW(g_ini);
+}
+
+/* Per-user installs of the browsers are the browsers, with their maker's signature only. */
+static void test_per_user_browser(void)
+{
+    static const struct { const wchar_t *rule, *exe, *dn; } APPS[] = {
+        { L"chrome", L"%LOCALAPPDATA%\\Google\\Chrome\\Application\\chrome.exe",
+          L"C=US, L=Mountain View, O=Google LLC, CN=Google LLC" },
+        { L"brave", L"%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+          L"C=US, S=California, L=San Francisco, O=\"Brave Software, Inc.\", CN=\"Brave Software, Inc.\"" },
+        { L"firefox", L"%LOCALAPPDATA%\\Mozilla Firefox\\firefox.exe",
+          L"C=US, O=Mozilla Corporation, OU=Firefox Engineering Operations, CN=Mozilla Corporation" },
+    };
+    wchar_t exe[MAX_PATH];
+    size_t i;
+    rules_init();
+    rules_set_signature_check(sig_stub);
+    g_sig_result = TRUE;
+    for (i = 0; i < ARRAYSIZE(APPS); i++) {
+        const rule *r = find(APPS[i].rule);
+        if (!r) /* that browser has no profile on this machine */
+            continue;
+        CHECK(paths_expand_vars(APPS[i].exe, exe, MAX_PATH));
+        g_sig_dn = APPS[i].dn;
+        CHECK(rules_owner(exe) == r && rules_allowed(r, 10, exe));
+        g_sig_dn = L"C=US, O=Evil LLC, CN=Evil LLC";
+        CHECK(!rules_allowed(r, 10, exe));
+    }
+    rules_set_signature_check(NULL);
+    g_sig_result = FALSE;
+    g_sig_dn = NULL;
+}
+
 int main(void)
 {
+    test_user_pinned_full_cycle();
+    test_owner_exact_exe();
+    test_overlong_lists();
+    test_prefix_alias();
+    test_per_user_browser();
     test_dir_relevant();
     test_valid_sha256();
     test_allow_dll_roundtrip();
