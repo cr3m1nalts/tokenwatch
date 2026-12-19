@@ -156,6 +156,8 @@ static BOOL has_switch(wchar_t **argv, int argc, const wchar_t *name)
     int i;
     for (i = 0; i < argc; i++) {
         q = argv[i];
+        while (iswspace(*q)) /* Chromium trims each argument before looking at it */
+            q++;
         if (*q != L'-' && *q != L'/')
             continue;
         q = *q == L'/' ? q + 1 : q + (q[1] == L'-' ? 2 : 1);

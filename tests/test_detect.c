@@ -457,6 +457,13 @@ static void test_debug_port_start(void)
     setup();
     CHECK(send_proc(EV_PROC_START, 20, STEALER, CHROME, 0,
                     L"chrome.exe --remote-\"debugging\"-port=9222") == SEV_YUKSEK);
+    /* Chromium trims white space around an argument. */
+    setup();
+    CHECK(send_proc(EV_PROC_START, 20, STEALER, CHROME, 0,
+                    L"chrome.exe \" --remote-debugging-port=9222\"") == SEV_YUKSEK);
+    setup();
+    CHECK(send_proc(EV_PROC_START, 20, STEALER, CHROME, 0,
+                    L"chrome.exe \"\t--remote-debugging-port=9222\"") == SEV_YUKSEK);
     /* Firefox's debugger server and Marionette, in both spellings. */
     setup();
     CHECK(send_proc(EV_PROC_START, 20, STEALER, CHROME, 0, L"firefox.exe -start-debugger-server 6000") ==
