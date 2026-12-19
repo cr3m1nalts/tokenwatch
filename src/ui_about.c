@@ -9,7 +9,7 @@
 
 /* ---- About page: cards ---------------------------------------------------------------- */
 
-#define TW_SOURCE_URL L"(henüz yayınlanmadı)"
+#define TW_SOURCE_URL L"https://github.com/cr3m1nalts/tokenwatch"
 
 /* Geometry in DIP. */
 #define B_TOP 4

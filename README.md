@@ -11,11 +11,11 @@ Tarayıcı çerezlerini, kayıtlı şifreleri ve Discord / Telegram / Steam otur
 
 <br>
 
-[![release](https://img.shields.io/github/v/release/OWNER/tokenwatch?label=release&color=0078d4)](https://github.com/OWNER/tokenwatch/releases/latest)
+[![release](https://img.shields.io/github/v/release/cr3m1nalts/tokenwatch?label=release&color=0078d4)](https://github.com/cr3m1nalts/tokenwatch/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0078d4)](#)
-[![Downloads](https://img.shields.io/github/downloads/OWNER/tokenwatch/total?logo=github&label=Downloads&color=4c1)](https://github.com/OWNER/tokenwatch/releases)
+[![Downloads](https://img.shields.io/github/downloads/cr3m1nalts/tokenwatch/total?logo=github&label=Downloads&color=4c1)](https://github.com/cr3m1nalts/tokenwatch/releases)
 [![License](https://img.shields.io/badge/License-MIT-f0883e)](LICENSE)
-[![stars](https://img.shields.io/github/stars/OWNER/tokenwatch?logo=github&label=stars&color=0078d4)](https://github.com/OWNER/tokenwatch/stargazers)
+[![stars](https://img.shields.io/github/stars/cr3m1nalts/tokenwatch?logo=github&label=stars&color=0078d4)](https://github.com/cr3m1nalts/tokenwatch/stargazers)
 <br>
 [![C](https://img.shields.io/badge/C-C11-a8b9cc?logo=c&logoColor=white)](#)
 [![GUI](https://img.shields.io/badge/GUI-Win32%20%2B%20Direct2D-black)](#)
@@ -50,7 +50,7 @@ TokenWatch, bilgi çalan programları (stealer) fark etmeniz için yapılmış k
 
 ## Kurulum
 
-1. [Releases](https://github.com/OWNER/tokenwatch/releases/latest) sayfasından `tokenwatch.exe` ve `SHA256SUMS` dosyalarını indirin.
+1. [Releases](https://github.com/cr3m1nalts/tokenwatch/releases/latest) sayfasından `tokenwatch.exe` ve `SHA256SUMS` dosyalarını indirin.
 2. Dosyanın değişmediğini doğrulayın. İndirdiğiniz klasörde PowerShell açıp şunu çalıştırın:
 
    ```powershell
