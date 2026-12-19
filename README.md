@@ -154,7 +154,7 @@ pin=CN=Discord Inc., O=Discord Inc.
 signer=C=US, S=California, L=San Jose, O=Example Ltd, CN=Example Ltd
 ```
 
-- `allow=`: tam exe yolu ya da klasör.
+- `allow=`: tam exe yolu ya da klasör. Yalnızca erişim verir: uygulamanın kendi koruması (süreç, DLL ve hata ayıklama portu denetimi) bu programları kapsamaz.
 - `exclude=`: bu klasörlerin altındaki programlar kurala ait sayılmaz (örnek: Steam'in `steamapps` klasöründeki oyunlar).
 - `pin=`: yalnızca yönetici olmayanların yazabildiği izin klasörleri için (Discord ve Telegram böyledir). O klasördeki exe'nin imza sertifikasındaki ad, pin'deki her parçayı içermelidir. Pin yoksa geçerli herhangi bir imza yeter. Chrome, Brave, Firefox, Discord, Telegram ve Steam için yerleşik pin vardır.
 - `pinned=`: tek bir exe ve imzalayanı, `C:\yol\tool.exe|CN=Example Ltd, O=Example Ltd` biçiminde. "Bu programa izin ver…" düğmesi, yönetici olmayanların yazabildiği klasördeki bir program için bunu yazar. İzin, uygulamanın dosyalarını ve süreçlerini kapsar. Programın imzalayanı değişirse yine uyarı gelir. Burada `%VAR%` kullanılamaz.

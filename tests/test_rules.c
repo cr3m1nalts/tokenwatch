@@ -534,7 +534,7 @@ static void test_explicit_allow_beats_exclude(void)
               L"[allow oyun]\nallow=C:\\PF\\Steam\\steamapps\\common\\G\n");
     r = find(L"oyun");
     CHECK(r != NULL);
-    CHECK(rules_owner(L"C:\\PF\\Steam\\steamapps\\common\\G\\g.exe") == r);
+    CHECK(rules_owner(L"C:\\PF\\Steam\\steamapps\\common\\G\\g.exe") == NULL); /* access, not the app itself */
     CHECK(r && rules_allowed(r, 10, L"C:\\PF\\Steam\\steamapps\\common\\G\\g.exe"));
     /* Only the listed folder: its neighbours stay excluded. */
     CHECK(rules_owner(L"C:\\PF\\Steam\\steamapps\\common\\H\\h.exe") == NULL);
@@ -1078,12 +1078,13 @@ static void test_owner_exact_exe(void)
     GetTempPathW(MAX_PATH, tmp);
     swprintf_s(text, ARRAYSIZE(text),
                L"[rule mine]\nprefix=%ls\nallow=C:\\Apps\\my.exe\n"
-               L"[allow mine]\nallow=C:\\Tools\\guest.exe\n", tmp);
+               L"[allow mine]\nallow=C:\\Tools\\guest.exe;C:\\Backup\n", tmp);
     write_ini(text);
     rules_load_ini(g_ini);
     r = find(L"mine");
     CHECK(r && rules_owner(L"C:\\Apps\\my.exe") == r);
     CHECK(!rules_owner(L"C:\\Apps\\my.exe2"));
+    CHECK(!rules_owner(L"C:\\Backup\\b.exe") && r && rules_allowed(r, 10, L"C:\\Backup\\b.exe"));
     CHECK(!rules_owner(L"C:\\Tools\\guest.exe") && r && rules_allowed(r, 10, L"C:\\Tools\\guest.exe"));
     DeleteFileW(g_ini);
 }

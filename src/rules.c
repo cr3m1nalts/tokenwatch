@@ -433,11 +433,12 @@ static BOOL set_prefix(rule *r, const wchar_t *tmpl)
 {
     wchar_t at[2][MAX_PATH], real[2][MAX_PATH];
     int i, n = 0;
-    if (expand(tmpl, at[0]))
+    /* AppData may be redirected to a share or too long a path; the profile's own still counts. */
+    if (expand(tmpl, at[0]) && is_absolute(at[0]))
         n++;
     if (paths_expand_profile(tmpl, at[n], MAX_PATH)) {
         paths_normalize(at[n]);
-        n++;
+        n += is_absolute(at[n]);
     }
     for (i = 0; i < n; i++)
         if (!r->prefix[0] && GetFileAttributesW(at[i]) != INVALID_FILE_ATTRIBUTES)
@@ -454,7 +455,7 @@ static BOOL set_prefix(rule *r, const wchar_t *tmpl)
 
 static BOOL apply_rule_section(const wchar_t *section, const wchar_t *name, const wchar_t *path)
 {
-    wchar_t prefix[MAX_PATH], shown[MAX_PATH];
+    wchar_t prefix[MAX_PATH];
     wchar_t *parts[RULE_MAX_LEAVES + 1];
     rule *r;
     int i, n;
@@ -467,10 +468,8 @@ static BOOL apply_rule_section(const wchar_t *section, const wchar_t *name, cons
         return FALSE;
     r = &g_rules[g_rule_count];
     ZeroMemory(r, sizeof(*r));
-    if (!expand_absolute(prefix, shown, section))
-        return FALSE;
     if (!set_prefix(r, prefix)) {
-        fwprintf(stderr, L"rules.ini [%ls]: klasör yok, atlandı: %ls\n", section, shown);
+        fwprintf(stderr, L"rules.ini [%ls]: klasör yok ya da geçersiz yol, atlandı: %ls\n", section, prefix);
         return FALSE;
     }
     if (!paths_copy(r->name_buf, ARRAYSIZE(r->name_buf), name))
@@ -966,9 +965,8 @@ static const rule *owner_locked(const wchar_t *exe)
         return NULL;
     for (i = 0; i < g_rule_count; i++)
         if (!g_rules[i].disabled)
-            for (j = 0; j < g_rules[i].allow_count; j++)
-                if ((j < g_rules[i].own_allow ? paths_under_dir(exe, g_rules[i].allow[j])
-                                              : paths_match(exe, g_rules[i].allow[j], NULL)) &&
+            for (j = 0; j < g_rules[i].own_allow; j++)
+                if (paths_under_dir(exe, g_rules[i].allow[j]) &&
                     !excluded_for(&g_rules[i], exe, g_rules[i].allow[j]))
                     return &g_rules[i];
     return NULL;
@@ -1140,22 +1138,21 @@ static BOOL pinned_signed(DWORD pid, const wchar_t *exe, const wchar_t *pin)
    the user allowed it again after its signer changed. */
 static BOOL pinned_ok(const rule *r, DWORD pid, const wchar_t *exe, BOOL orta, BOOL user_only)
 {
-    wchar_t pin[ARRAYSIZE(r->pinned[0].pin_buf)]; /* a copy: rules_unallow may move entries */
-    int i = 0;
-    BOOL found = exe != NULL;
-    while (found) {
-        found = FALSE;
-        AcquireSRWLockShared(&g_lock);
-        for (; i < r->pinned_count && !found; i++) {
-            const rule_pinned_exe *pe = &r->pinned[i];
-            found = !pe->orta == !orta && (!user_only || from_user(pe)) &&
-                    paths_equal(exe, pe->exe) && paths_copy(pin, ARRAYSIZE(pin), pe->pin);
-        }
-        ReleaseSRWLockShared(&g_lock);
-        if (found && pinned_signed(pid, exe, pin))
-            return TRUE;
+    /* Copies: rules_unallow may move entries while a signature is checked outside the lock. */
+    wchar_t pins[RULE_MAX_PINNED][ARRAYSIZE(r->pinned[0].pin_buf)];
+    int i, n = 0;
+    BOOL ok = FALSE;
+    AcquireSRWLockShared(&g_lock);
+    for (i = 0; exe && i < r->pinned_count; i++) {
+        const rule_pinned_exe *pe = &r->pinned[i];
+        if (!pe->orta == !orta && (!user_only || from_user(pe)) && paths_equal(exe, pe->exe) &&
+            paths_copy(pins[n], ARRAYSIZE(pins[n]), pe->pin))
+            n++;
     }
-    return FALSE;
+    ReleaseSRWLockShared(&g_lock);
+    for (i = 0; i < n && !ok; i++)
+        ok = pinned_signed(pid, exe, pins[i]);
+    return ok;
 }
 
 static BOOL allowed(const rule *r, DWORD pid, const wchar_t *exe, BOOL user_pins_only)

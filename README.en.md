@@ -156,7 +156,7 @@ pin=CN=Discord Inc., O=Discord Inc.
 signer=C=US, S=California, L=San Jose, O=Example Ltd, CN=Example Ltd
 ```
 
-- `allow=`: an exact exe path or a folder.
+- `allow=`: an exact exe path or a folder. It gives access only: the app's own protection (process, DLL and debugging port checks) does not extend to these programs.
 - `exclude=`: programs under these folders never belong to the rule (example: games in Steam's `steamapps` folder).
 - `pin=`: only for allow folders that non-administrators can write to (Discord and Telegram are like this). The name in the exe's signing certificate must contain every part of the pin. Without a pin, any valid signature is enough. Chrome, Brave, Firefox, Discord, Telegram and Steam have built-in pins.
 - `pinned=`: one exact exe and its signer, as `C:\path\tool.exe|CN=Example Ltd, O=Example Ltd`. "Bu programa izin ver…" writes this for a program in a folder non-administrators can write to. It covers the app's files and processes. If the program's signer changes, it alerts again. `%VAR%` is not accepted here.

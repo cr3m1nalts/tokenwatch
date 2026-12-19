@@ -146,6 +146,11 @@ static BOOL suppressed(const tw_event *ev, const rule *r, severity sev)
     return FALSE;
 }
 
+/* base::kWhitespaceUTF16 */
+static const wchar_t CHROMIUM_SPACE[] =
+    L"\x09\x0A\x0B\x0C\x0D\x20\x85\xA0\x1680\x2000\x2001\x2002\x2003\x2004\x2005\x2006\x2007"
+    L"\x2008\x2009\x200A\x2028\x2029\x202F\x205F\x3000";
+
 /* Chromium and Firefox accept any case and "-", "--" or "/" before a switch. argv comes from
    CommandLineToArgvW, as the apps split it, so quotes inside a switch ("--remote-"debugging"-port")
    are gone. The same text inside a URL ("?q=remote-debugging-port", "#--type=") is no switch. */
@@ -156,7 +161,7 @@ static BOOL has_switch(wchar_t **argv, int argc, const wchar_t *name)
     int i;
     for (i = 0; i < argc; i++) {
         q = argv[i];
-        while (iswspace(*q)) /* Chromium trims each argument before looking at it */
+        while (*q && wcschr(CHROMIUM_SPACE, *q)) /* it trims each argument first */
             q++;
         if (*q != L'-' && *q != L'/')
             continue;
