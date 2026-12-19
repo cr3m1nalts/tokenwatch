@@ -88,7 +88,7 @@ Program başlayınca bildirim alanında (saatin yanında) simgesi görünür. Si
 ### YÜKSEK ve ORTA
 
 - **YÜKSEK:** büyük olasılıkla hırsızlık. Balon bildirimi çıkar, tepsi simgesi değişir, uyarı "Uyarılar" sayfasına düşer. Örnekler: izinsiz bir program korunan dosyayı okudu, tuzak dosyası açıldı, korunan dosya taşındı ya da gölge kopyadan açıldı, bir program tarayıcının belleğini okudu ya da içine kod sokmaya çalıştı, tarayıcı hata ayıklama portuyla başlatıldı, korunan uygulamaya şüpheli bir DLL yüklendi.
-- **ORTA:** dikkat çekici ama tek başına hırsızlık sayılmaz. Bildirim çıkmaz, sadece "Güvenlik Geçmişi"ne yazılır. Örnekler: bir program korunan dosyayı açtı ama okumadı, ham disk açıldı (bu ayar açıksa), Windows yoğunlukta olay düşürdü.
+- **ORTA:** dikkat çekici ama tek başına hırsızlık sayılmaz. Bildirim çıkmadan "Güvenlik Geçmişi"ne yazılır. Örnekler: bir program korunan dosyayı açtı ama okumadı, ham disk açıldı (bu ayar açıksa). TokenWatch'ın kendi izlemesindeki boşluklar (örneğin Windows'un yoğunlukta olay düşürmesi) bunun dışındadır: onlar için dakikada en fazla bir balon çıkar.
 
 ### YÜKSEK uyarıda ne yapmalı
 
@@ -156,7 +156,8 @@ signer=C=US, S=California, L=San Jose, O=Example Ltd, CN=Example Ltd
 
 - `allow=`: tam exe yolu ya da klasör.
 - `exclude=`: bu klasörlerin altındaki programlar kurala ait sayılmaz (örnek: Steam'in `steamapps` klasöründeki oyunlar).
-- `pin=`: yalnızca yönetici olmayanların yazabildiği izin klasörleri için (Discord ve Telegram böyledir). O klasördeki exe'nin imza sertifikasındaki ad, pin'deki her parçayı içermelidir. Pin yoksa geçerli herhangi bir imza yeter. Discord ve Telegram için yerleşik pin vardır.
+- `pin=`: yalnızca yönetici olmayanların yazabildiği izin klasörleri için (Discord ve Telegram böyledir). O klasördeki exe'nin imza sertifikasındaki ad, pin'deki her parçayı içermelidir. Pin yoksa geçerli herhangi bir imza yeter. Chrome, Brave, Firefox, Discord, Telegram ve Steam için yerleşik pin vardır.
+- `pinned=`: tek bir exe ve imzalayanı, `C:\yol\tool.exe|CN=Example Ltd, O=Example Ltd` biçiminde. "Bu programa izin ver…" düğmesi, yönetici olmayanların yazabildiği klasördeki bir program için bunu yazar. İzin, uygulamanın dosyalarını ve süreçlerini kapsar. Programın imzalayanı değişirse yine uyarı gelir. Burada `%VAR%` kullanılamaz.
 - `signer=`: sertifika adı, "Ayrıca bu imzalayana güven" kutusunun yazdığı biçimde, harfi harfine.
 
 ### `[dll <kural>]`: tek bir DLL'e izin
@@ -177,7 +178,7 @@ leaves=token.dat;cookies.db
 allow=%LOCALAPPDATA%\Programs\MyApp
 ```
 
-`prefix=` korunacak klasör; klasör yoksa kural atlanır. `leaves=` izlenecek dosya adları; boş bırakılırsa ya da `*` yazılırsa klasördeki her dosya izlenir. `allow=`, `exclude=`, `pin=` ve `signer=` burada da kullanılabilir.
+`prefix=` korunacak klasör; klasör yoksa kural atlanır. `leaves=` izlenecek dosya adları; boş bırakılırsa ya da `*` yazılırsa klasördeki her dosya izlenir. `allow=`, `exclude=`, `pin=`, `pinned=` ve `signer=` burada da kullanılabilir. Bu bölümün `allow=` satırındaki programlar uygulamanın kendisidir: süreçleri de korunur. En fazla 16 `leaves=` adı (fazlası varsa her dosya izlenir) ve 4 `exclude=` klasörü (fazlası varsa bölümün izinleri uygulanmaz) yazılabilir.
 
 ### `[rule-off]`: kural kapatma
 
@@ -220,6 +221,9 @@ TokenWatch sürücü kullanmayan, dosya ve süreç erişimini izleyen bir araçt
 - **Discord'un Node hata ayıklama yolları.** TokenWatch tarayıcılarda hata ayıklama portunu denetler. Discord için `--inspect` anahtarları ile `ELECTRON_RUN_AS_NODE` ve `NODE_OPTIONS` ortam değişkenleri denetlenmez.
 - **Ayrı yönetici hesabıyla başlatma.** Standart bir hesapta oturum açıp UAC'de başka bir yönetici hesabının şifresini girerseniz TokenWatch, sizin profilinizi değil yönetici hesabının profilini izler ve tuzakları oraya kurar. Bu durumda sizin tarayıcı ve uygulama dosyalarınız izlenmez. TokenWatch'ı oturum açtığınız hesap yöneticiyse kullanın.
 - **TokenWatch'tan önce açılmış konsol.** TokenWatch başlamadan önce açılmış bir terminalden, korunan bir uygulamanın klasöründeki (örneğin Steam) bir konsol programını çalıştırırsanız, YÜKSEK "tam erişim isteği" yanlış alarmı görebilirsiniz. Sebebi şu: TokenWatch'tan önce başlamış bir sürecin kimin tarafından başlatıldığı bilinmez, bu yüzden terminalin konsol penceresi programın kendi konsolu olarak tanınamaz. TokenWatch Windows açılınca başlıyorsa bu durum seyrek görülür.
+- **Program Files'taki imzalı programlar.** `C:\Program Files` altındaki geçerli imzalı bir program, tarayıcının belleğini uyarı çıkmadan okuyabilir, çünkü birçok meşru araç bunu yapar. Zararlı yazılım böyle bir programı (örneğin `node.exe` ya da `python.exe`) kendi betiğiyle kullanabilir. Bu programların korunan dosyaları okuması yine uyarı verir.
+- **Bağlantıyla taşınmış klasörler.** Korunan klasör bir junction ya da sembolik bağlantının arkasındaysa veya AppData yönlendirilmişse TokenWatch gerçek konumu da izler, ama buna yalnızca başlarken bakar. Klasör taşıdıktan sonra TokenWatch'ı yeniden başlatın. Uygulamanın program klasörü bir bağlantının arkasındaysa uygulama kendi dosyalarını okuduğu için uyarı verebilir.
+- **Birden fazla açık oturum.** TokenWatch, kendisini başlatan hesabı izler. İkinci bir oturumda başka bir kullanıcı başlatırsa (hızlı kullanıcı değiştirme) bir mesaj gösterir ve o hesabı izlemez.
 - **Sonradan takılan sürücüler.** TokenWatch başladıktan sonra takılan ya da harfi değiştirilen bir sürücüdeki (USB, VHD) yollar doğru çözülmeyebilir. Bu durumda TokenWatch'ı yeniden başlatın.
 
 ## Kaynaktan derleme

@@ -90,7 +90,7 @@ The window is in Turkish. Page names and what they show:
 ### YÜKSEK and ORTA
 
 - **YÜKSEK** (high): probably theft. A balloon notification appears, the tray icon changes, and the alert goes to the "Uyarılar" page. Examples: a program that is not allowed read a protected file, a decoy file was opened, a protected file was moved or opened from a shadow copy, a program read the browser's memory or tried to inject code into it, the browser was started with a debugging port, a suspicious DLL was loaded into a protected app.
-- **ORTA** (medium): worth a look, but not theft on its own. No notification; it is only written to "Güvenlik Geçmişi". Examples: a program opened a protected file but did not read it, a raw disk was opened (if that setting is on), Windows dropped events under load.
+- **ORTA** (medium): worth a look, but not theft on its own. It is written to "Güvenlik Geçmişi" without a notification. Examples: a program opened a protected file but did not read it, a raw disk was opened (if that setting is on). The exception is a gap in TokenWatch's own monitoring (for example Windows dropped events under load): that shows a balloon, at most one a minute.
 
 ### What to do on a YÜKSEK alert
 
@@ -158,7 +158,8 @@ signer=C=US, S=California, L=San Jose, O=Example Ltd, CN=Example Ltd
 
 - `allow=`: an exact exe path or a folder.
 - `exclude=`: programs under these folders never belong to the rule (example: games in Steam's `steamapps` folder).
-- `pin=`: only for allow folders that non-administrators can write to (Discord and Telegram are like this). The name in the exe's signing certificate must contain every part of the pin. Without a pin, any valid signature is enough. Discord and Telegram have built-in pins.
+- `pin=`: only for allow folders that non-administrators can write to (Discord and Telegram are like this). The name in the exe's signing certificate must contain every part of the pin. Without a pin, any valid signature is enough. Chrome, Brave, Firefox, Discord, Telegram and Steam have built-in pins.
+- `pinned=`: one exact exe and its signer, as `C:\path\tool.exe|CN=Example Ltd, O=Example Ltd`. "Bu programa izin ver…" writes this for a program in a folder non-administrators can write to. It covers the app's files and processes. If the program's signer changes, it alerts again. `%VAR%` is not accepted here.
 - `signer=`: the certificate name, exactly as the "Ayrıca bu imzalayana güven" (also trust this signer) box shows it.
 
 ### `[dll <rule>]`: allow one DLL
@@ -179,7 +180,7 @@ leaves=token.dat;cookies.db
 allow=%LOCALAPPDATA%\Programs\MyApp
 ```
 
-`prefix=` is the folder to protect; if the folder does not exist, the rule is skipped. `leaves=` are the file names to watch; empty or `*` means every file in the folder. `allow=`, `exclude=`, `pin=` and `signer=` work here too.
+`prefix=` is the folder to protect; if the folder does not exist, the rule is skipped. `leaves=` are the file names to watch; empty or `*` means every file in the folder. `allow=`, `exclude=`, `pin=`, `pinned=` and `signer=` work here too. Programs in this section's `allow=` are the app itself: their processes are protected as well. At most 16 `leaves=` names (with more, every file is watched) and 4 `exclude=` folders (with more, the section's permissions are not applied).
 
 ### `[rule-off]`: turn rules off
 
@@ -222,6 +223,9 @@ TokenWatch is a tool without a driver that watches file and process access. It d
 - **Discord's Node debug entry points.** TokenWatch checks browsers for a debug port. For Discord, the `--inspect` switches and the `ELECTRON_RUN_AS_NODE` and `NODE_OPTIONS` environment variables are not checked.
 - **Starting with a separate administrator account.** If you sign in with a standard account and type another administrator account's password at the UAC prompt, TokenWatch watches the administrator's profile, not yours, and installs the decoys there. Your browser and app files are then not watched. Use TokenWatch from an account that is itself an administrator.
 - **A console opened before TokenWatch.** If you run a console program from a protected app's folder (for example Steam) in a terminal opened before TokenWatch started, you may see a false YÜKSEK "tam erişim isteği" (full access request). The reason: TokenWatch does not know who started a process that was already running before it, so the terminal's console window cannot be recognized as the program's own console. This is rare when TokenWatch starts with Windows.
+- **Signed programs under Program Files.** A validly signed program under `C:\Program Files` can read the browser's memory without an alert, because many legitimate tools do this. Malware can use such a program, for example `node.exe` or `python.exe` with its own script. Reads of the protected files by these programs still alert.
+- **Folders moved with a link.** If a protected folder is behind a junction or symbolic link, or AppData is redirected, TokenWatch watches the real place too, but it looks only once, at start. Restart TokenWatch after you move a folder. If the app's program folder itself is behind a link, the app may be reported for reading its own files.
+- **More than one signed-in user.** TokenWatch watches the account that started it. If another user starts it in a second session (fast user switching), it shows a message and does not watch that account.
 - **Drives added later.** Paths on a drive (USB, VHD) that is mounted or gets a new letter after TokenWatch starts may not resolve correctly. Restart TokenWatch in that case.
 
 ## Building from source
