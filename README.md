@@ -69,6 +69,8 @@ TokenWatch, bilgi çalan programları (stealer) fark etmeniz için yapılmış k
 
 Exe kod imzalı değildir. Windows "Windows kişisel bilgisayarınızı korudu" (SmartScreen) ekranını gösterebilir. Özeti doğruladıysanız "Ek bilgi" ve ardından "Yine de çalıştır" seçin.
 
+Bazı antivirüsler (örneğin Norton) yeni ve imzasız bir exe'yi yanlışlıkla zararlı sayıp silebilir. Özet `SHA256SUMS` ile aynıysa dosya, GitHub'ın bu depodaki koddan derlediği dosyadır. Bu durumu antivirüsünüzün "yanlış tespit bildir" seçeneğiyle bildirebilirsiniz. Antivirüsü kapatmayın; ancak özeti doğrulanmış dosya için istisna ekleyin.
+
 TokenWatch kendini başlangıca eklemez. Windows açılınca başlaması için **Durum** sayfasındaki "Windows açılınca başlat" satırında "Aç" düğmesine basın (ya da yönetici terminalinde `.\tokenwatch.exe --autostart-on`; kapatmak için `--autostart-off`). Bu, Görev Zamanlayıcı'ya `TokenWatch` adlı bir görev ekler: yalnızca sizin oturumunuz açılınca, yönetici yetkisiyle ve UAC sormadan, pencere kapalı olarak tepside başlar.
 
 Bu ayar yalnızca exe ve üstündeki her klasör yalnızca yöneticilerin yazabildiği bir yerdeyse (örneğin `C:\Program Files\TokenWatch\`) açılır. Görev o yoldaki dosyayı her oturum açılışında yönetici olarak çalıştırır; İndirilenler gibi herkesin yazabildiği bir klasörde herhangi bir program exe'yi değiştirip yönetici yetkisi alabilirdi. TokenWatch her açılışta bunu yeniden denetler; klasör sonradan herkesin yazabildiği bir hale gelmişse görevi siler ve uyarır. Ayar kapalıyken bilgisayarı her açtığınızda TokenWatch'ı elle başlatın.

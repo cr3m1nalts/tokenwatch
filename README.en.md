@@ -69,6 +69,8 @@ TokenWatch is a small Windows tool that helps you notice information stealers.
 
 The exe is not code-signed. Windows may show "Windows protected your PC" (SmartScreen). If you checked the hash, choose "More info" and then "Run anyway".
 
+Some antivirus programs (Norton, for example) may wrongly flag a new, unsigned exe as malware and delete it. If the hash matches `SHA256SUMS`, the file is the one GitHub built from the code in this repository. You can report it with your antivirus's "report false positive" option. Do not turn the antivirus off; add an exception for the verified file only.
+
 TokenWatch does not add itself to startup. To start it with Windows, press "Aç" (turn on) on the "Windows açılınca başlat" (start with Windows) row of the **Durum** page (or, in a terminal opened as administrator, `.\tokenwatch.exe --autostart-on`; `--autostart-off` turns it off). This adds a Task Scheduler task named `TokenWatch`: when you (only you) sign in, it starts as administrator without a UAC prompt, in the tray with the window closed.
 
 The setting turns on only if the exe and every folder above it can be written by administrators only (for example `C:\Program Files\TokenWatch\`). The task runs whatever file is at that path as administrator at every sign-in; in a folder anyone can write to, such as Downloads, any program could replace the exe and get administrator rights. TokenWatch checks this again at every start; if the folder has become writable by everyone since, it deletes the task and warns you. With the setting off, start TokenWatch by hand each time you turn on the computer.
