@@ -68,12 +68,20 @@ TokenWatch is a small Windows tool that helps you notice information stealers.
    ```
 
    The value must match the one in `SHA256SUMS` (upper or lower case does not matter). If it does not match, do not run the file.
+
+   This only shows that the file is the one on the release page. To also check that it was built by GitHub Actions from the code in this repository, run this with the [GitHub CLI](https://cli.github.com/):
+
+   ```powershell
+   gh attestation verify .\tokenwatch.exe -R cr3m1nalts/tokenwatch
+   ```
+
+   The output must show `Verification succeeded!`. If it does not, do not run the file.
 3. Move `tokenwatch.exe` to a folder only administrators can write to, for example `C:\Program Files\TokenWatch\`. The program runs as administrator. In a folder anyone can write to, such as Downloads, another program could replace it.
 4. Run it. Windows asks for administrator permission; this is expected. TokenWatch reads file and process access from Windows kernel events (ETW), and only administrators can read them.
 
 The exe is not code-signed. Windows may show "Windows protected your PC" (SmartScreen). If you checked the hash, choose "More info" and then "Run anyway".
 
-Some antivirus programs (Norton, for example) may wrongly flag a new, unsigned exe as malware and delete it. If the hash matches `SHA256SUMS`, the file is the one GitHub built from the code in this repository. You can report it with your antivirus's "report false positive" option. Do not turn the antivirus off; add an exception for the verified file only.
+Some antivirus programs (Norton, for example) may wrongly flag a new, unsigned exe as malware and delete it. If `gh attestation verify` above succeeds, the file is the one GitHub built from the code in this repository. You can report it with your antivirus's "report false positive" option. Do not turn the antivirus off; add an exception for the verified file only.
 
 TokenWatch does not add itself to startup. To start it with Windows, press "Aç" (turn on) on the "Windows açılınca başlat" (start with Windows) row of the **Durum** page (or, in a terminal opened as administrator, `.\tokenwatch.exe --autostart-on`; `--autostart-off` turns it off). This adds a Task Scheduler task named `TokenWatch`: when you (only you) sign in, it starts as administrator without a UAC prompt, in the tray with the window closed.
 

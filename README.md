@@ -68,12 +68,20 @@ TokenWatch, bilgi çalan programları (stealer) fark etmeniz için yapılmış k
    ```
 
    Çıkan değer `SHA256SUMS` içindeki değerle aynı olmalıdır (büyük/küçük harf fark etmez). Aynı değilse dosyayı çalıştırmayın.
+
+   Bu kontrol yalnızca dosyanın sürüm sayfasındakiyle aynı olduğunu gösterir. Dosyanın bu depodaki koddan GitHub Actions'ta derlendiğini de doğrulamak için [GitHub CLI](https://cli.github.com/) ile şunu çalıştırın:
+
+   ```powershell
+   gh attestation verify .\tokenwatch.exe -R cr3m1nalts/tokenwatch
+   ```
+
+   Çıktıda `Verification succeeded!` görünmelidir. Görünmüyorsa dosyayı çalıştırmayın.
 3. `tokenwatch.exe` dosyasını yalnızca yöneticilerin yazabildiği bir klasöre taşıyın, örneğin `C:\Program Files\TokenWatch\`. Program yönetici yetkisiyle çalışır. İndirilenler gibi herkesin yazabildiği bir klasörde başka bir program onu değiştirebilir.
 4. Çalıştırın. Windows yönetici izni sorar; bu beklenen bir durumdur. TokenWatch, dosya ve süreç erişimini Windows'un çekirdek olaylarından (ETW) okur ve bu olaylar yalnızca yöneticiye açıktır.
 
 Exe kod imzalı değildir. Windows "Windows kişisel bilgisayarınızı korudu" (SmartScreen) ekranını gösterebilir. Özeti doğruladıysanız "Ek bilgi" ve ardından "Yine de çalıştır" seçin.
 
-Bazı antivirüsler (örneğin Norton) yeni ve imzasız bir exe'yi yanlışlıkla zararlı sayıp silebilir. Özet `SHA256SUMS` ile aynıysa dosya, GitHub'ın bu depodaki koddan derlediği dosyadır. Bu durumu antivirüsünüzün "yanlış tespit bildir" seçeneğiyle bildirebilirsiniz. Antivirüsü kapatmayın; ancak özeti doğrulanmış dosya için istisna ekleyin.
+Bazı antivirüsler (örneğin Norton) yeni ve imzasız bir exe'yi yanlışlıkla zararlı sayıp silebilir. Yukarıdaki `gh attestation verify` başarılıysa dosya, GitHub'ın bu depodaki koddan derlediği dosyadır. Bu durumu antivirüsünüzün "yanlış tespit bildir" seçeneğiyle bildirebilirsiniz. Antivirüsü kapatmayın; yalnızca doğrulanmış dosya için istisna ekleyin.
 
 TokenWatch kendini başlangıca eklemez. Windows açılınca başlaması için **Durum** sayfasındaki "Windows açılınca başlat" satırında "Aç" düğmesine basın (ya da yönetici terminalinde `.\tokenwatch.exe --autostart-on`; kapatmak için `--autostart-off`). Bu, Görev Zamanlayıcı'ya `TokenWatch` adlı bir görev ekler: yalnızca sizin oturumunuz açılınca, yönetici yetkisiyle ve UAC sormadan, pencere kapalı olarak tepside başlar.
 
