@@ -4,6 +4,7 @@
 
 #include "../src/proc.h"
 #include "../src/procguard.h"
+#include <winioctl.h>
 
 static int g_failed;
 
@@ -64,6 +65,24 @@ static DWORD start_suspended(const wchar_t *exe, HANDLE *proc)
     return pi.dwProcessId;
 }
 
+/* TRUE if path's volume keeps a USN journal (the same query dllcheck makes). Without one a
+   process in a user-writable folder cannot be proven unchanged and never counts as signed
+   (CI's D: drive has none). */
+static BOOL volume_has_usn(const wchar_t *path)
+{
+    USN_JOURNAL_DATA_V0 jd;
+    DWORD n = 0;
+    BOOL ok;
+    HANDLE h = CreateFileW(path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE |
+                           FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE)
+        return FALSE;
+    ok = DeviceIoControl(h, FSCTL_QUERY_USN_JOURNAL, NULL, 0, &jd, sizeof(jd), &n, NULL) &&
+         n >= sizeof(jd);
+    CloseHandle(h);
+    return ok;
+}
+
 /* C1: in a user-writable folder the verdict comes from the file the process started from.
    explorer.exe: embedded-signed on every Windows (most System32 exes are catalog-only).
    Copies keep their names and stay out of %TEMP%. Behavior-based antivirus (Norton
@@ -101,6 +120,10 @@ static void test_process_signed(const wchar_t *signed_src)
     CHECK(CopyFileW(signed_src, good, FALSE));
     CHECK(CopyFileW(unsigned_src, bad, FALSE));
     Sleep(100); /* changes within USN_SLACK of a process start count as after it */
+    if (!volume_has_usn(good)) {
+        printf("test_process_signed: no USN journal on this volume, skipped\n");
+        goto out;
+    }
 
     p1 = start_suspended(good, &h1);
     CHECK(p1 != 0);
@@ -140,6 +163,7 @@ static void test_process_signed(const wchar_t *signed_src)
         CloseHandle(h2);
         proc_remove(p2);
     }
+out:
     DeleteFileW(good);
     DeleteFileW(bad);
     DeleteFileW(moved);

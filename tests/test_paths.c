@@ -249,7 +249,7 @@ static void test_untrusted_rights(void)
 /* Other names for the same file must not slip past the leaf match. */
 static void test_alias_names(void)
 {
-    wchar_t p[MAX_PATH], dir[MAX_PATH], file[MAX_PATH], shortp[MAX_PATH];
+    wchar_t p[MAX_PATH], dir[MAX_PATH], file[MAX_PATH], shortp[MAX_PATH], longf[MAX_PATH];
     HANDLE h;
 
     wcscpy_s(p, MAX_PATH, L"\\Device\\HarddiskVolume1\\U\\Login Data::$DATA");
@@ -269,9 +269,12 @@ static void test_alias_names(void)
     CHECK(h != INVALID_HANDLE_VALUE);
     if (h != INVALID_HANDLE_VALUE)
         CloseHandle(h);
+    /* %TEMP% may itself be short (CI: C:\Users\RUNNER~1): compare with the long form. */
+    if (!GetLongPathNameW(file, longf, MAX_PATH))
+        wcscpy_s(longf, MAX_PATH, file);
     if (GetShortPathNameW(file, shortp, MAX_PATH) && wcschr(shortp, L'~')) {
         CHECK(paths_expand_short(shortp, MAX_PATH));
-        CHECK(_wcsicmp(shortp, file) == 0);
+        CHECK(_wcsicmp(shortp, longf) == 0);
     } else {
         printf("test_alias_names: no 8.3 names on this volume, short-name check skipped\n");
     }
@@ -287,7 +290,8 @@ static BOOL relevant_no(const wchar_t *dir) { (void)dir; return FALSE; }
 /* B3: '~' names under a flood: expand only where relevant, at most the budget per second. */
 static void test_expand_short_fast(void)
 {
-    wchar_t dir[MAX_PATH], sub[MAX_PATH], file[MAX_PATH], shortp[MAX_PATH], p[MAX_PATH];
+    wchar_t dir[MAX_PATH], sub[MAX_PATH], file[MAX_PATH], shortp[MAX_PATH], p[MAX_PATH],
+        longf[MAX_PATH];
     LONG skipped;
     HANDLE h;
     int i, unchanged = 0;
@@ -304,6 +308,8 @@ static void test_expand_short_fast(void)
     CHECK(h != INVALID_HANDLE_VALUE);
     if (h != INVALID_HANDLE_VALUE)
         CloseHandle(h);
+    if (!GetLongPathNameW(file, longf, MAX_PATH)) /* %TEMP% may itself be short */
+        wcscpy_s(longf, MAX_PATH, file);
     if (!GetShortPathNameW(file, shortp, MAX_PATH) || !wcschr(shortp, L'~')) {
         printf("test_expand_short_fast: no 8.3 names on this volume, skipped\n");
         goto out;
@@ -313,7 +319,7 @@ static void test_expand_short_fast(void)
     CHECK(wcscmp(p, shortp) == 0); /* not relevant: left as opened */
     wcscpy_s(p, MAX_PATH, shortp);
     paths_expand_short_fast(p, MAX_PATH, 10000, relevant_yes);
-    CHECK(_wcsicmp(p, file) == 0);
+    CHECK(_wcsicmp(p, longf) == 0);
 
     /* A fresh second: folder is cached, every file name costs one lookup. */
     skipped = paths_short_skipped();
@@ -326,7 +332,7 @@ static void test_expand_short_fast(void)
     CHECK(paths_short_skipped() - skipped == unchanged);
     wcscpy_s(p, MAX_PATH, shortp);
     paths_expand_short_fast(p, MAX_PATH, 21000, relevant_yes); /* next second: budget back */
-    CHECK(_wcsicmp(p, file) == 0);
+    CHECK(_wcsicmp(p, longf) == 0);
 out:
     DeleteFileW(file);
     RemoveDirectoryW(sub);
