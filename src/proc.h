@@ -53,7 +53,7 @@ BOOL proc_process_signed(DWORD pid, const wchar_t *exe, BOOL any_folder, const w
    link before each start defeats the cache. So uncached hashing draws on a bucket of
    PROC_HASH_BUCKET_MB that refills PROC_HASH_REFILL_MB per second; when it is empty the
    process counts as unsigned (not remembered) and proc_hash_skipped grows. */
-#define PROC_HASH_BUCKET_MB 512
+#define PROC_HASH_BUCKET_MB 1024
 #define PROC_HASH_REFILL_MB 50
 /* Takes bytes from the bucket at time now_ms; FALSE (nothing taken) if they are not there.
    ETW thread only; exposed for the tests. */

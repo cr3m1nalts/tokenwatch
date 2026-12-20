@@ -223,10 +223,11 @@ static void test_table_full_evicts_dead(void)
 static void test_hash_budget(void)
 {
     const ULONG64 mb = 1024 * 1024, t = GetTickCount64() + 1000000; /* bucket full */
-    CHECK(proc_hash_budget_take(225 * mb, t));
-    CHECK(!proc_hash_budget_take(300 * mb, t)); /* 287 left */
-    CHECK(proc_hash_budget_take(300 * mb, t + 1000)); /* +50 */
-    CHECK(!proc_hash_budget_take(600 * mb, t + 1000000)); /* bigger than the bucket */
+    /* Discord's 2.0 exe is 543 MB: one that never fits is a false alert on every start. */
+    CHECK(proc_hash_budget_take(543 * mb, t));
+    CHECK(!proc_hash_budget_take(500 * mb, t)); /* 481 left */
+    CHECK(proc_hash_budget_take(500 * mb, t + 1000)); /* +50 */
+    CHECK(!proc_hash_budget_take((PROC_HASH_BUCKET_MB + 1) * mb, t + 1000000)); /* bigger than the bucket */
     CHECK(proc_hash_budget_take(PROC_HASH_BUCKET_MB * mb, t + 1000000));
 }
 
