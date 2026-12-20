@@ -136,6 +136,7 @@ static void dispatch(tw_event *ev)
 static void check_start(DWORD pid, const wchar_t *exe, PEVENT_RECORD rec)
 {
     tw_event ev;
+    BOOL gone;
 
     if (!rules_owner(exe))
         return;
@@ -143,7 +144,12 @@ static void check_start(DWORD pid, const wchar_t *exe, PEVENT_RECORD rec)
     ev.type = EV_PROC_START;
     ev.time_ms = GetTickCount64();
     ev.path = exe;
-    ev.cmdline = procguard_cmdline(pid);
+    /* A process that already exited holds no debugging port: nothing to judge. Short-lived
+       helpers (Discord video-codec-probe, Steam gldriverquery, updaters) may end before the
+       event arrives (~0.1 s); each used to give an ORTA "komut satırı okunamadı". */
+    ev.cmdline = procguard_cmdline(pid, &gone);
+    if (!ev.cmdline && gone)
+        return;
     /* The alert names the creator: it chose the arguments. The header pid is the real
        creator; ParentProcessID can be spoofed (PROC_THREAD_ATTRIBUTE_PARENT_PROCESS). */
     ev.pid = rec->EventHeader.ProcessId;

@@ -189,15 +189,22 @@ static void test_long_cmdline(void)
         cmd[n] = L' ';
     cmd[n] = 0;
     wmemcpy(cmd + n - 9, L"--x=9222", 8);
-    CHECK(!procguard_cmdline(0xFFFFFFF0)); /* no such process */
+    BOOL gone = FALSE;
+    CHECK(!procguard_cmdline(0xFFFFFFF0, &gone) && gone); /* no such process */
     if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, NULL, &si, &pi)) {
         CHECK(!"CreateProcessW");
         return;
     }
-    got = procguard_cmdline(pi.dwProcessId);
+    gone = TRUE;
+    got = procguard_cmdline(pi.dwProcessId, &gone);
     CHECK(got && wcslen(got) == ARRAYSIZE(cmd) - 1 && wcsstr(got, L"--x=9222 "));
+    CHECK(!gone);
     TerminateProcess(pi.hProcess, 0);
     WaitForSingleObject(pi.hProcess, 5000);
+    /* Exited before the start event was handled (our handle keeps the pid): no port can
+       be open any more, so it is told apart from a refused read. */
+    gone = FALSE;
+    CHECK(!procguard_cmdline(pi.dwProcessId, &gone) && gone);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
 }
