@@ -25,6 +25,10 @@ Tarayıcı çerezlerini, kayıtlı şifreleri ve Discord / Telegram / Steam otur
 
 **Türkçe** | [English](README.en.md)
 
+<br>
+
+<img src="assets/demo.gif" width="800" alt="Tuzak bir cüzdan dosyasını okuyan test programı için TokenWatch bildirimi ve Uyarılar penceresi">
+
 </div>
 
 ---

@@ -25,6 +25,10 @@ If a program outside the allow list opens one, it alerts you with the process na
 
 [Türkçe](README.md) | **English**
 
+<br>
+
+<img src="assets/demo.gif" width="800" alt="TokenWatch notification and Alerts window for a test program reading a decoy wallet file">
+
 </div>
 
 ---
