@@ -1,4 +1,5 @@
 #include "procguard.h"
+#include "lang.h"
 
 #include <stdio.h>
 #include <winternl.h>
@@ -33,7 +34,7 @@ const wchar_t *procguard_cmdline(DWORD pid, BOOL *gone)
         err = GetLastError();
         *gone = err == ERROR_INVALID_PARAMETER; /* no such pid: exited and fully gone */
         if (!*gone)
-            wprintf(L"not: komut satırı için süreç açılamadı (pid %lu, hata %lu)\n", pid, err);
+            wprintf(T(S_PROCGUARD_NO_OPEN), pid, err);
         return NULL;
     }
     st = query(h, TW_PROCESS_COMMAND_LINE_INFORMATION, buf, sizeof(buf) - sizeof(wchar_t), &got);
@@ -41,7 +42,7 @@ const wchar_t *procguard_cmdline(DWORD pid, BOOL *gone)
         /* An exit code of STILL_ACTIVE (259) on purpose only keeps the alert. */
         *gone = GetExitCodeProcess(h, &code) && code != STILL_ACTIVE;
         if (!*gone)
-            wprintf(L"not: komut satırı okunamadı (pid %lu, durum 0x%08lx)\n", pid, (unsigned long)st);
+            wprintf(T(S_PROCGUARD_UNREAD), pid, (unsigned long)st);
         CloseHandle(h);
         return NULL;
     }

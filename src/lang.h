@@ -31,9 +31,21 @@ typedef enum { LANG_UNSET = 0, LANG_TR, LANG_EN } tw_lang;
       L"started (command line unreadable)") \
     X(S_ACT_START_DEBUG, L"hata ayıklama portuyla başlattı", L"started with a debugging port") \
     X(S_ACT_DLL_SUSPECT, L"şüpheli DLL yüklendi", L"suspicious DLL loaded") \
-    X(S_ACT_DLL_UNVERIFIED, L"DLL doğrulanamadı", L"DLL not verified")
+    X(S_ACT_DLL_UNVERIFIED, L"DLL doğrulanamadı", L"DLL not verified") \
+    X(S_ACT_LOST, \
+      L"olayları kaçırdı", \
+      L"missed events") \
+    X(S_ACT_APPDATA, \
+      L"AppData klasörü yönlendirilmiş", \
+      L"AppData folder is redirected") \
+    X(S_ACT_STOP_SQUATTED, \
+      L"durdurma nesnesi ele geçirilmiş", \
+      L"stop object was taken over") \
+    X(S_ACT_STOPPED, \
+      L"izleme durdu", \
+      L"monitoring stopped")
 
-/* Alert reasons: English never longer than Turkish (DECISION_WHY_CCH). */
+/* Alert reasons: English never longer than Turkish, very short words aside (DECISION_WHY_CCH). */
 #define LANG_REASONS(X) \
     X(S_WHY_OTHER_OPENER, \
       L"açan başka süreç: %ls pid %lu, %llu ms önce; okuma bayrakları 0x%lX", \
@@ -42,10 +54,40 @@ typedef enum { LANG_UNSET = 0, LANG_TR, LANG_EN } tw_lang;
     X(S_WHY_HOLD, L"tutma", L"hold") \
     X(S_WHY_NO_PATH, L"yol yok", L"no path") \
     X(S_WHY_WRITE_ACL, L"yazma izni", L"write ACL") \
-    X(S_WHY_SIGNATURE, L"imza", L"sig.") \
+    X(S_WHY_SIGNATURE, L"imza", L"signature") \
     X(S_WHY_CLEANED_UP, \
       L" (süreç kapandı, dosya silindi; exe imzalı)", \
-      L" (process exited, file deleted; exe signed)")
+      L" (process exited, file deleted; exe signed)") \
+    X(S_WHY_LOST_DLL, \
+      L"DLL denetim kuyruğu doldu: %ld yükleme denetlenmedi", \
+      L"DLL check queue full: %ld loads not checked") \
+    X(S_WHY_LOST_TABLE, \
+      L"izleme tablosu doldu: %ld açık dosya izlemeden çıktı; okumaları ve taşınmaları görülmeyecek", \
+      L"watch table full: %ld open files dropped; their reads and moves will not be seen") \
+    X(S_WHY_LOST_SHORT, \
+      L"kısa ad seli: %ld yol (~) çözülmeden geçti; bu yollardan okumalar görülmemiş olabilir", \
+      L"short name flood: %ld paths (~) not resolved; reads through them may be missed") \
+    X(S_WHY_LOST_HASH, \
+      L"imza denetimi seli: %ld süreç imzası denetlenmeden güvenilmez sayıldı", \
+      L"signature check flood: %ld processes untrusted without a check") \
+    X(S_WHY_LOST_PROCS, \
+      L"süreç tablosu doldu: %ld süreç kaydedilmedi; bunlar bilinmeyen sayıldı, DLL denetimleri atlandı", \
+      L"process table full: %ld processes not recorded; treated as unknown, DLL checks skipped") \
+    X(S_WHY_LOST_SIGNERS, \
+      L"imzacı tablosu doldu: %ld imzalı süreç imzasız sayıldı", \
+      L"signer table full: %ld signed treated as unsigned") \
+    X(S_WHY_LOST_ETW, \
+      L"ETW: son %d sn: %lu olay, %lu tampon kayboldu; bu sürede dosya okumaları görülmemiş olabilir", \
+      L"ETW: last %d s: %lu events, %lu buffers lost; file reads in that time may be missed") \
+    X(S_WHY_APPDATA, \
+      L"AppData bu hesapta başka bir klasöre yönlendirilmiş; iki konum da izleniyor. Bunu siz yapmadıysanız bir program izlemeyi atlatmaya çalışmış olabilir", \
+      L"AppData is redirected to another folder for this account; both places are monitored. If you did not do this, a program may be evading monitoring") \
+    X(S_WHY_STOP_SQUATTED, \
+      L"başka bir program Global\\TokenWatch-stop nesnesini önce oluşturdu; izleme sürüyor ama tokenwatch --stop bu oturumu durduramaz", \
+      L"another program created Global\\TokenWatch-stop first; monitoring continues, but tokenwatch --stop cannot stop it") \
+    X(S_WHY_ETW_STOPPED, \
+      L"ETW oturumu beklenmedik şekilde kapandı; TokenWatch artık izlemiyor", \
+      L"the ETW session closed unexpectedly; TokenWatch no longer monitors")
 
 /* Language choice */
 #define LANG_UI(X) \
@@ -248,7 +290,221 @@ typedef enum { LANG_UNSET = 0, LANG_TR, LANG_EN } tw_lang;
       L"uyarı: %ls yönetici olmayan biri tarafından hazırlanmıştı; kenara taşındı: %ls\n", \
       L"warning: %ls had been prepared by a non-administrator; moved aside: %ls\n")
 
-/* Later groups: one macro per source file. */
+/* main.c */
+#define LANG_MAIN(X) \
+    X(S_MAIN_WARN, \
+      L"uyarı: %ls\n", \
+      L"warning: %ls\n") \
+    X(S_MAIN_ERROR, \
+      L"hata: %ls\n", \
+      L"error: %ls\n") \
+    X(S_MAIN_USAGE, \
+      L"kullanım: tokenwatch [--version | --install-decoys | --remove-decoys | --no-audit | --stop | --autostart-on | --autostart-off]\nargümansız: izlemeyi başlatır (yönetici gerekir)\n--no-audit: süreç erişimi izlemesi kapalı başlatır (test için)\n--stop: çalışan TokenWatch'u düzgünce kapatır\n--autostart-on / --autostart-off: Windows açılınca başlatmayı açar / kapatır\n", \
+      L"usage: tokenwatch [--version | --install-decoys | --remove-decoys | --no-audit | --stop | --autostart-on | --autostart-off]\nno arguments: start monitoring (needs administrator)\n--no-audit: start with process access monitoring off (for testing)\n--stop: close the running TokenWatch cleanly\n--autostart-on / --autostart-off: turn start with Windows on / off\n") \
+    X(S_MAIN_NOT_RUNNING, \
+      L"çalışan TokenWatch bulunamadı (%lu)\n", \
+      L"no running TokenWatch found (%lu)\n") \
+    X(S_MAIN_NO_EXE_PATH, \
+      L"hata: exe yolu alınamadı (%lu)\n", \
+      L"error: could not get the exe path (%lu)\n") \
+    X(S_MAIN_TASK_FAILED, \
+      L"hata: Görev Zamanlayıcı görevi %ls (0x%08lX)\n", \
+      L"error: the Task Scheduler task %ls (0x%08lX)\n") \
+    X(S_MAIN_NOT_CREATED, \
+      L"oluşturulamadı", \
+      L"could not be created") \
+    X(S_MAIN_NOT_DELETED, \
+      L"silinemedi", \
+      L"could not be deleted") \
+    X(S_MAIN_AUTOSTART_SET, \
+      L"Windows açılınca başlatma %ls.\n", \
+      L"Start with Windows %ls.\n") \
+    X(S_MAIN_TURNED_ON, \
+      L"açıldı", \
+      L"turned on") \
+    X(S_MAIN_TURNED_OFF, \
+      L"kapatıldı", \
+      L"turned off") \
+    X(S_MAIN_NOT_TURNED_OFF, \
+      L"kapatılamadı", \
+      L"could not be turned off") \
+    X(S_MAIN_TASK_UNSAFE, \
+      L"uyarı: başlatma görevinin exe'si güvenli bir yerde değil; Windows açılınca başlatma %ls (0x%08lX)\n", \
+      L"warning: the exe of the startup task is not in a safe place; start with Windows %ls (0x%08lX)\n") \
+    X(S_MAIN_TASK_UNSAFE_OFF, \
+      L"Windows açılınca başlatma görevinin çalıştırdığı exe ya da üstündeki bir klasör artık yönetici olmayanlarca yazılabiliyor (ya da exe yerinde değil). Herhangi bir program exe'yi değiştirip bir sonraki oturum açılışında yönetici yetkisi alabileceği için Windows açılınca başlatma kapatıldı. Exe'yi C:\\Program Files\\TokenWatch gibi yalnızca yöneticilerin yazabildiği bir klasöre taşıyıp ayarı yeniden açın.", \
+      L"The exe run by the start with Windows task, or a folder above it, is now writable by non-administrators (or the exe is gone). Any program could replace the exe and get administrator rights at the next logon, so start with Windows was turned off. Move the exe to a folder only administrators can write, such as C:\\Program Files\\TokenWatch, and turn the setting on again.") \
+    X(S_MAIN_TASK_UNSAFE_STUCK, \
+      L"Windows açılınca başlatma görevinin çalıştırdığı exe ya da üstündeki bir klasör artık yönetici olmayanlarca yazılabiliyor, ama Windows açılınca başlatma kapatılamadı. Görev Zamanlayıcı'dan TokenWatch görevini silin ya da exe'yi yalnızca yöneticilerin yazabildiği bir klasöre taşıyın.", \
+      L"The exe run by the start with Windows task, or a folder above it, is now writable by non-administrators, but start with Windows could not be turned off. Delete the TokenWatch task in Task Scheduler, or move the exe to a folder only administrators can write.") \
+    X(S_MAIN_WATCHED_PROFILE, \
+      L"izlenen profil: %ls\n", \
+      L"monitored profile: %ls\n") \
+    X(S_MAIN_RULE, \
+      L"  kural %-9ls %ls\n", \
+      L"  rule %-9ls %ls\n") \
+    X(S_MAIN_DECOY_COUNT, \
+      L"  tuzak dosyası: %d\n", \
+      L"  decoy files: %d\n") \
+    X(S_MAIN_NO_TIMER, \
+      L"uyarı: kayıp denetimi zamanlayıcısı kurulamadı (%lu)\n", \
+      L"warning: could not set the loss check timer (%lu)\n") \
+    X(S_MAIN_ETW_CLOSED, \
+      L"uyarı: ETW oturumu beklenmedik şekilde kapandı\n", \
+      L"warning: the ETW session closed unexpectedly\n") \
+    X(S_MAIN_WAIT_FAILED, \
+      L"hata: bekleme başarısız (%lu)\n", \
+      L"error: wait failed (%lu)\n") \
+    X(S_MAIN_NO_MODULES, \
+      L"uyarı: %lu (%ls) modülleri okunamadı (%lu); DLL'leri denetlenmedi\n", \
+      L"warning: could not read the modules of %lu (%ls) (%lu); its DLLs were not checked\n") \
+    X(S_MAIN_NEED_ADMIN, \
+      L"yönetici yetkisi gerekli. Terminali yönetici olarak açın.", \
+      L"administrator rights required. Open the terminal as administrator.") \
+    X(S_MAIN_START_FAILED, \
+      L"başlatılamadı (%lu)", \
+      L"could not start (%lu)") \
+    X(S_MAIN_RUNNING_ELSEWHERE, \
+      L"TokenWatch zaten çalışıyor, ama penceresi bu oturumda değil (başka bir kullanıcı başlatmış olabilir). Bu hesabın dosyaları şu anda izlenmiyor.", \
+      L"TokenWatch is already running, but its window is not in this session (another user may have started it). This account's files are not being monitored now.") \
+    X(S_MAIN_NO_DEBUG_PRIV, \
+      L"uyarı: SeDebugPrivilege açılamadı (%lu); bazı sistem süreçleri 'bilinmiyor' görünebilir\n", \
+      L"warning: could not enable SeDebugPrivilege (%lu); some system processes may show as 'unknown'\n") \
+    X(S_MAIN_NO_DATA_DIR, \
+      L"%%ProgramData%%\\TokenWatch hazırlanamadı (%lu)", \
+      L"could not prepare %%ProgramData%%\\TokenWatch (%lu)") \
+    X(S_MAIN_NO_WINDOW, \
+      L"uyarı: pencere oluşturulamadı (%lu); tepsi simgesi pencere açmayacak\n", \
+      L"warning: could not create the window (%lu); the tray icon will not open one\n") \
+    X(S_MAIN_NO_DLL_CHECK, \
+      L"uyarı: DLL denetimi başlatılamadı (%lu); DLL yüklemeleri denetlenmeyecek\n", \
+      L"warning: could not start the DLL check (%lu); DLL loads will not be checked\n") \
+    X(S_MAIN_ETW_FAILED, \
+      L"ETW oturumu açılamadı (%lu)", \
+      L"could not open the ETW session (%lu)") \
+    X(S_MAIN_NO_SCAN, \
+      L"uyarı: açılış DLL taraması başlatılamadı (%lu)\n", \
+      L"warning: could not start the startup DLL scan (%lu)\n") \
+    X(S_MAIN_MONITORING, \
+      L"izleniyor (çıkmak için tepsi > Çıkış ya da tokenwatch --stop)\n", \
+      L"monitoring (to quit: tray > Exit, or tokenwatch --stop)\n") \
+    X(S_MAIN_ETW_ENDED_NOTICE, \
+      L"İzleme oturumu (ETW) beklenmedik şekilde kapandı; TokenWatch artık izlemiyor ve kapanacak. Başka bir yönetici aracı oturumu durdurmuş olabilir. TokenWatch'ı yeniden başlatın.", \
+      L"The monitoring session (ETW) closed unexpectedly; TokenWatch no longer monitors and will close. Another administrator tool may have stopped the session. Start TokenWatch again.") \
+    X(S_MAIN_SESSION_CLOSED, \
+      L"oturum kapatıldı\n", \
+      L"session closed\n") \
+    X(S_MAIN_LOG_STARTED, \
+      L"--- %04u-%02u-%02u %02u:%02u:%02u tokenwatch %ls başladı\n", \
+      L"--- %04u-%02u-%02u %02u:%02u:%02u tokenwatch %ls started\n") \
+    X(S_MAIN_NO_AUDIT, \
+      L"Süreç erişimi izleme kapalı (--no-audit).\n", \
+      L"Process access monitoring is off (--no-audit).\n")
+
+/* proc.c */
+#define LANG_PROC(X) \
+    X(S_PROC_BAD_SIGNATURE, \
+      L"not: imza geçersiz, izinli sayılmayacak: %ls\n", \
+      L"note: invalid signature, will not be allowed: %ls\n") \
+    X(S_PROC_UNVERIFIED, \
+      L"not: süreç imajı doğrulanamadı (%ls), izinli sayılmayacak: %ls\n", \
+      L"note: process image not verified (%ls), will not be allowed: %ls\n") \
+    X(S_PROC_NO_BUDGET, \
+      L"not: imza denetim bütçesi bitti, izinli sayılmayacak: %ls\n", \
+      L"note: signature check budget used up, will not be allowed: %ls\n") \
+    X(S_PROC_SIGNERS_FULL, \
+      L"not: imzacı tablosu dolu, izinli sayılmayacak: %ls\n", \
+      L"note: signer table full, will not be allowed: %ls\n")
+
+/* procguard.c */
+#define LANG_PROCGUARD(X) \
+    X(S_PROCGUARD_NO_OPEN, \
+      L"not: komut satırı için süreç açılamadı (pid %lu, hata %lu)\n", \
+      L"note: could not open the process for its command line (pid %lu, error %lu)\n") \
+    X(S_PROCGUARD_UNREAD, \
+      L"not: komut satırı okunamadı (pid %lu, durum 0x%08lx)\n", \
+      L"note: could not read the command line (pid %lu, status 0x%08lx)\n")
+
+/* dllcheck.c (S_DLL_* details end up inside the DECISION_WHY_CCH alert reason) */
+#define LANG_DLLCHECK(X) \
+    X(S_DLL_OPENPROCESS, \
+      L"OpenProcess hata %lu", \
+      L"OpenProcess error %lu") \
+    X(S_DLL_NT_PATH, \
+      L"NT yolu çevrilemedi", \
+      L"NT path not converted") \
+    X(S_DLL_EXITED, \
+      L"süreç çıktı", \
+      L"process exited") \
+    X(S_DLL_STATE, \
+      L"durum=0x%lX tür=0x%lX ayırma %ls, ad %lu", \
+      L"state=0x%lX type=0x%lX alloc %ls, name %lu") \
+    X(S_DLL_AT_BASE, \
+      L"tabanda", \
+      L"at base") \
+    X(S_DLL_ELSEWHERE, \
+      L"başka", \
+      L"elsewhere") \
+    X(S_DLL_VQUERY, \
+      L"VirtualQueryEx hata %lu", \
+      L"VirtualQueryEx error %lu") \
+    X(S_DLL_USN_NONE, \
+      L"USN seviye %d kaydı yok", \
+      L"no USN record at level %d") \
+    X(S_DLL_USN_REASON, \
+      L"USN seviye %d neden 0x%08lX %+lld ms", \
+      L"USN level %d reason 0x%08lX %+lld ms") \
+    X(S_DLL_NO_JOURNAL, \
+      L"USN günlüğü yok", \
+      L"no USN journal") \
+    X(S_DLL_NO_LOAD_TIME, \
+      L"yükleme zamanı yok", \
+      L"no load time") \
+    X(S_DLL_LEVEL_OPEN, \
+      L"seviye %d klasörü açılamadı", \
+      L"level %d folder not opened") \
+    X(S_DLL_FOLDER, \
+      L"klasör", \
+      L"folder") \
+    X(S_DLL_FILE, \
+      L"dosya", \
+      L"file") \
+    X(S_DLL_SHARING, \
+      L"%ls paylaşım ihlali", \
+      L"%ls sharing violation") \
+    X(S_DLL_OPEN_FAILED, \
+      L"açılamadı", \
+      L"not opened") \
+    X(S_DLL_NAME_CHANGED, \
+      L"eşlenen ad değişti", \
+      L"mapped name changed") \
+    X(S_DLL_NAME_MISMATCH, \
+      L"ad eşleşmedi (bağlantı ya da birim)", \
+      L"name mismatch (link or volume)") \
+    X(S_DLL_LOG_NO_USN, \
+      L"uyarı: DLL doğrulanamadı: %ls (seviye %d: USN kaydı yok)\n", \
+      L"warning: DLL not verified: %ls (level %d: no USN record)\n") \
+    X(S_DLL_LOG_CHANGED, \
+      L"uyarı: DLL doğrulanamadı: %ls (seviye %d, USN nedeni 0x%08lx, yüklemeye göre %lld ms)\n", \
+      L"warning: DLL not verified: %ls (level %d, USN reason 0x%08lx, %lld ms from load)\n") \
+    X(S_DLL_LOG_NOT_HELD, \
+      L"uyarı: DLL tutulamadı: %ls (%ls paylaşım ihlali)\n", \
+      L"warning: could not hold the DLL: %ls (%ls sharing violation)\n")
+
+/* etw.c */
+#define LANG_ETW(X) \
+    X(S_ETW_NO_AUDIT, \
+      L"uyarı: süreç erişim izleme açılamadı; enjeksiyon tespiti kapalı\n", \
+      L"warning: could not enable process access monitoring; injection detection is off\n")
+
+/* autostart.h */
+#define LANG_AUTOSTART(X) \
+    X(S_AUTOSTART_TITLE, \
+      L"Windows açılınca başlat", \
+      L"Start with Windows") \
+    X(S_AUTOSTART_UNSAFE, \
+      L"TokenWatch yalnızca yöneticilerin yazabildiği bir klasördeyse Windows açılınca başlatılabilir, örneğin C:\\Program Files\\TokenWatch. Başka bir klasörde herhangi bir program exe'yi değiştirip bir sonraki oturum açılışında yönetici yetkisi alabilir.", \
+      L"TokenWatch can start with Windows only from a folder that only administrators can write, such as C:\\Program Files\\TokenWatch. In any other folder, any program could replace the exe and get administrator rights at the next logon.")
 
 #define LANG_STRINGS(X) \
     LANG_SEVERITY(X)    \
@@ -261,7 +517,13 @@ typedef enum { LANG_UNSET = 0, LANG_TR, LANG_EN } tw_lang;
     LANG_ALERT(X)       \
     LANG_DECOY(X)       \
     LANG_STATUS(X)      \
-    LANG_PATHS(X)
+    LANG_PATHS(X)       \
+    LANG_MAIN(X) \
+    LANG_PROC(X) \
+    LANG_PROCGUARD(X) \
+    LANG_DLLCHECK(X) \
+    LANG_ETW(X) \
+    LANG_AUTOSTART(X)
 
 #define LANG_ID(id, tr, en) id,
 typedef enum {
@@ -287,6 +549,12 @@ typedef enum {
     LANG_DECOY(LANG_ID)
     LANG_STATUS(LANG_ID)
     LANG_PATHS(LANG_ID)
+    LANG_MAIN(LANG_ID)
+    LANG_PROC(LANG_ID)
+    LANG_PROCGUARD(LANG_ID)
+    LANG_DLLCHECK(LANG_ID)
+    LANG_ETW(LANG_ID)
+    LANG_AUTOSTART(LANG_ID)
     S_COUNT
 } str_id;
 #undef LANG_ID

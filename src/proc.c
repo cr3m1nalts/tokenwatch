@@ -1,4 +1,5 @@
 #include "proc.h"
+#include "lang.h"
 
 #include <wchar.h>
 
@@ -67,7 +68,7 @@ BOOL proc_signature_ok(const wchar_t *exe)
     }
     ReleaseSRWLockExclusive(&g_sig_lock);
     if (!ok && inserted)
-        wprintf(L"not: imza geçersiz, izinli sayılmayacak: %ls\n", exe);
+        wprintf(T(S_PROC_BAD_SIGNATURE), exe);
     return ok;
 }
 
@@ -350,7 +351,7 @@ static int image_signed(DWORD pid, const wchar_t *exe, int *dn)
     t.LowPart = created.dwLowDateTime;
     t.HighPart = created.dwHighDateTime;
     if (dllcheck_hold(pid, 0, 0, exe, t.QuadPart, &file) != DLLGUARD_MAP_OK) {
-        wprintf(L"not: süreç imajı doğrulanamadı (%ls), izinli sayılmayacak: %ls\n",
+        wprintf(T(S_PROC_UNVERIFIED),
                 dllcheck_why(), exe);
         return IMAGE_UNSIGNED;
     }
@@ -359,18 +360,18 @@ static int image_signed(DWORD pid, const wchar_t *exe, int *dn)
          !proc_hash_budget_take((ULONG64)size.QuadPart, GetTickCount64()))) {
         dllcheck_release(file);
         InterlockedIncrement(&g_hash_skipped);
-        wprintf(L"not: imza denetim bütçesi bitti, izinli sayılmayacak: %ls\n", exe);
+        wprintf(T(S_PROC_NO_BUDGET), exe);
         return IMAGE_NO_BUDGET;
     }
     ok = dllcheck_signer(exe, file, &is_signed, &microsoft, signer, ARRAYSIZE(signer)) &&
          is_signed;
     dllcheck_release(file);
     if (!ok) {
-        wprintf(L"not: imza geçersiz, izinli sayılmayacak: %ls\n", exe);
+        wprintf(T(S_PROC_BAD_SIGNATURE), exe);
         return IMAGE_UNSIGNED;
     }
     if ((*dn = dn_intern(signer)) < 0) {
-        wprintf(L"not: imzacı tablosu dolu, izinli sayılmayacak: %ls\n", exe);
+        wprintf(T(S_PROC_SIGNERS_FULL), exe);
         return IMAGE_NO_ROOM;
     }
     return IMAGE_SIGNED;

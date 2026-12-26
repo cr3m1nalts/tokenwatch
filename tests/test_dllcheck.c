@@ -7,6 +7,7 @@
 #include <winioctl.h>
 
 #include "../src/dllcheck.h"
+#include "../src/lang.h"
 #include "../src/paths.h"
 #include "../src/trustroot.h"
 
@@ -1050,6 +1051,7 @@ int main(void)
         return 1;
     }
     paths_init();
+    lang_set(LANG_TR);
 
     test_sha256_abc();
     test_cache_follows_content();

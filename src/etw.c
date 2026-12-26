@@ -1,4 +1,5 @@
 #include "etw.h"
+#include "lang.h"
 
 #include <limits.h>
 #include <stddef.h>
@@ -150,7 +151,7 @@ DWORD etw_start(etw_callback cb, void *ctx)
         g_audit = !g_audit_disabled && enable_filtered(&KERNEL_AUDIT_API_PROVIDER, 0, audit_ids,
                                                        ARRAYSIZE(audit_ids)) == ERROR_SUCCESS;
         if (!g_audit && !g_audit_disabled)
-            fwprintf(stderr, L"uyarı: süreç erişim izleme açılamadı; enjeksiyon tespiti kapalı\n");
+            fwprintf(stderr, T(S_ETW_NO_AUDIT));
     }
 
     ZeroMemory(&log, sizeof(log));

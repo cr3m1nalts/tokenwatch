@@ -1,4 +1,5 @@
 #include "dllcheck.h"
+#include "lang.h"
 
 #include <aclapi.h>
 #include <bcrypt.h>
@@ -512,7 +513,7 @@ int dllcheck_mapped_path(DWORD pid, ULONG64 base, ULONG64 size, wchar_t *path, s
     h = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, pid);
     if (!h) {
         err = GetLastError();
-        paths_format(g_why, ARRAYSIZE(g_why), L"OpenProcess hata %lu", err);
+        paths_format(g_why, ARRAYSIZE(g_why), T(S_DLL_OPENPROCESS), err);
         return err == ERROR_INVALID_PARAMETER ? DLLGUARD_MAP_GONE : DLLGUARD_MAP_FAIL;
     }
     /* A DLL can unload itself and map another file at its base: only an image starting at
@@ -527,14 +528,14 @@ int dllcheck_mapped_path(DWORD pid, ULONG64 base, ULONG64 size, wchar_t *path, s
         if (paths_nt_to_dos(nt, path, cch))
             r = DLLGUARD_MAP_OK;
         else
-            paths_format(g_why, ARRAYSIZE(g_why), L"NT yolu çevrilemedi");
+            paths_format(g_why, ARRAYSIZE(g_why), T(S_DLL_NT_PATH));
     } else if (GetExitCodeProcess(h, &code) && code != STILL_ACTIVE) {
-        paths_format(g_why, ARRAYSIZE(g_why), L"süreç çıktı");
+        paths_format(g_why, ARRAYSIZE(g_why), T(S_DLL_EXITED));
         r = DLLGUARD_MAP_GONE;
     } else if (VirtualQueryEx(h, (LPCVOID)(ULONG_PTR)base, &mbi, sizeof(mbi)) == sizeof(mbi)) {
-        paths_format(g_why, ARRAYSIZE(g_why), L"durum=0x%lX tür=0x%lX ayırma %ls, ad %lu",
+        paths_format(g_why, ARRAYSIZE(g_why), T(S_DLL_STATE),
                      mbi.State, mbi.Type,
-                     (ULONG64)(ULONG_PTR)mbi.AllocationBase == base ? L"tabanda" : L"başka",
+                     (ULONG64)(ULONG_PTR)mbi.AllocationBase == base ? T(S_DLL_AT_BASE) : T(S_DLL_ELSEWHERE),
                      n);
         /* Exited, or freed right after the load (Steam does this at startup), the address
            maybe already reused by a heap (steamwebhelper's SDL3.dll, live): like an exit,
@@ -544,7 +545,7 @@ int dllcheck_mapped_path(DWORD pid, ULONG64 base, ULONG64 size, wchar_t *path, s
         if (mbi.State == MEM_FREE || mbi.Type == MEM_PRIVATE || mbi.Type == MEM_MAPPED)
             r = DLLGUARD_MAP_GONE;
     } else {
-        paths_format(g_why, ARRAYSIZE(g_why), L"VirtualQueryEx hata %lu", GetLastError());
+        paths_format(g_why, ARRAYSIZE(g_why), T(S_DLL_VQUERY), GetLastError());
     }
     CloseHandle(h);
     return r;
@@ -618,19 +619,18 @@ static BOOL unchanged_since(HANDLE h, const USN_JOURNAL_DATA_V0 *jd, ULONG64 loa
     DWORD reason = 0;
 
     if (!usn_of(h, u)) {
-        fwprintf(stderr, L"uyarı: DLL doğrulanamadı: %ls (seviye %d: USN kaydı yok)\n", path,
+        fwprintf(stderr, T(S_DLL_LOG_NO_USN), path,
                  level);
-        paths_format(g_why, ARRAYSIZE(g_why), L"USN seviye %d kaydı yok", level);
+        paths_format(g_why, ARRAYSIZE(g_why), T(S_DLL_USN_NONE), level);
         return FALSE;
     }
     if (dllcheck_usn_time(h, jd, u->usn, &u->self, &ts, &reason) &&
         ts + USN_SLACK < (LONGLONG)loaded)
         return TRUE;
     /* For the live run: which level changed and how (USN_REASON_* bits). */
-    fwprintf(stderr, L"uyarı: DLL doğrulanamadı: %ls (seviye %d, USN nedeni 0x%08lx, "
-             L"yüklemeye göre %lld ms)\n", path, level, reason,
+    fwprintf(stderr, T(S_DLL_LOG_CHANGED), path, level, reason,
              ts ? (ts - (LONGLONG)loaded) / 10000 : 0);
-    paths_format(g_why, ARRAYSIZE(g_why), L"USN seviye %d neden 0x%08lX %+lld ms", level, reason,
+    paths_format(g_why, ARRAYSIZE(g_why), T(S_DLL_USN_REASON), level, reason,
                  ts ? (ts - (LONGLONG)loaded) / 10000 : 0);
     return FALSE;
 }
@@ -654,7 +654,7 @@ static BOOL chain_unchanged_since(HANDLE h, HANDLE dir, ULONG64 loaded, const wc
     if (!loaded ||
         !DeviceIoControl(h, FSCTL_QUERY_USN_JOURNAL, NULL, 0, &jd, sizeof(jd), &n, NULL) ||
         n < sizeof(jd)) {
-        paths_format(g_why, ARRAYSIZE(g_why), loaded ? L"USN günlüğü yok" : L"yükleme zamanı yok");
+        paths_format(g_why, ARRAYSIZE(g_why), T(loaded ? S_DLL_NO_JOURNAL : S_DLL_NO_LOAD_TIME));
         return FALSE;
     }
     if (!unchanged_since(h, &jd, loaded, path, 0, &u))
@@ -677,7 +677,7 @@ static BOOL chain_unchanged_since(HANDLE h, HANDLE dir, ULONG64 loaded, const wc
                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
                            FILE_FLAG_BACKUP_SEMANTICS);
         if (cur == INVALID_HANDLE_VALUE) {
-            paths_format(g_why, ARRAYSIZE(g_why), L"seviye %d klasörü açılamadı", level + 1);
+            paths_format(g_why, ARRAYSIZE(g_why), T(S_DLL_LEVEL_OPEN), level + 1);
             return FALSE;
         }
     }
@@ -740,7 +740,7 @@ static HANDLE open_in_dir(const wchar_t *path, HANDLE *dir, const wchar_t **what
                        FILE_FLAG_BACKUP_SEMANTICS, NULL);
     if (*dir == INVALID_HANDLE_VALUE) {
         if (GetLastError() == ERROR_SHARING_VIOLATION)
-            *what = L"klasör";
+            *what = T(S_DLL_FOLDER);
         return NULL;
     }
     name.Buffer = (PWSTR)(leaf + 1);
@@ -752,7 +752,7 @@ static HANDLE open_in_dir(const wchar_t *path, HANDLE *dir, const wchar_t **what
     if (st >= 0)
         return h;
     if (st == TW_STATUS_SHARING_VIOLATION)
-        *what = L"dosya";
+        *what = T(S_DLL_FILE);
     CloseHandle(*dir);
     *dir = INVALID_HANDLE_VALUE;
     return NULL;
@@ -783,22 +783,22 @@ int dllcheck_hold(DWORD pid, ULONG64 base, ULONG64 size, const wchar_t *path, UL
         Sleep(HOLD_WAIT_MS);
     }
     if (!h && what)
-        fwprintf(stderr, L"uyarı: DLL tutulamadı: %ls (%ls paylaşım ihlali)\n", path, what);
+        fwprintf(stderr, T(S_DLL_LOG_NOT_HELD), path, what);
     g_why[0] = 0;
     if (base)
         r = dllcheck_mapped_path(pid, base, size, now, ARRAYSIZE(now));
     if (!h) {
-        paths_format(g_why, ARRAYSIZE(g_why), what ? L"%ls paylaşım ihlali" : L"açılamadı",
+        paths_format(g_why, ARRAYSIZE(g_why), T(what ? S_DLL_SHARING : S_DLL_OPEN_FAILED),
                      what);
         return r == DLLGUARD_MAP_GONE ? r : DLLGUARD_MAP_FAIL;
     }
     /* Exact: both strings come from dllcheck_mapped_path. */
     if (r == DLLGUARD_MAP_OK && base && wcscmp(now, path) != 0) {
-        paths_format(g_why, ARRAYSIZE(g_why), L"eşlenen ad değişti");
+        paths_format(g_why, ARRAYSIZE(g_why), T(S_DLL_NAME_CHANGED));
         r = DLLGUARD_MAP_FAIL;
     }
     if (r == DLLGUARD_MAP_OK && !named(h, path)) {
-        paths_format(g_why, ARRAYSIZE(g_why), L"ad eşleşmedi (bağlantı ya da birim)");
+        paths_format(g_why, ARRAYSIZE(g_why), T(S_DLL_NAME_MISMATCH));
         r = DLLGUARD_MAP_FAIL;
     }
     if (r == DLLGUARD_MAP_OK && !chain_unchanged_since(h, dir, loaded, path))

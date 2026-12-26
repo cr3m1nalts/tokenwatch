@@ -392,7 +392,7 @@ static void two_lines(HDC dc, UINT dpi, const RECT *r, int left, int right, int 
 
 static void paint_status(HWND d, HDC dc)
 {
-    static const wchar_t *const mon_title[MON_ROWS] = { L"Süreç erişimi izleme", L"Kaybolan olay",
+    const wchar_t *const mon_title[MON_ROWS] = { L"Süreç erişimi izleme", L"Kaybolan olay",
                                                         L"Tuzak dosyası", AUTOSTART_TITLE };
     static const wchar_t *const mon_sub[MON_ROWS] = {
         L"Başka programların tarayıcı belleğine erişimini görür", L"Yoğunlukta Windows'un düşürdüğü olaylar",

@@ -12,6 +12,7 @@
 #include "dllcheck.h"
 #include "dllguard.h"
 #include "etw.h"
+#include "lang.h"
 #include "paths.h"
 #include "proc.h"
 #include "procguard.h"
@@ -49,12 +50,7 @@ static BOOL admin_owned(HANDLE h)
 
 static void print_usage(void)
 {
-    fwprintf(stderr, L"kullanım: tokenwatch [--version | --install-decoys | --remove-decoys | "
-                     L"--no-audit | --stop | --autostart-on | --autostart-off]\n"
-                     L"argümansız: izlemeyi başlatır (yönetici gerekir)\n"
-                     L"--no-audit: süreç erişimi izlemesi kapalı başlatır (test için)\n"
-                     L"--stop: çalışan TokenWatch'u düzgünce kapatır\n"
-                     L"--autostart-on / --autostart-off: Windows açılınca başlatmayı açar / kapatır\n");
+    fputws(T(S_MAIN_USAGE), stderr);
 }
 
 static int stop_running(void)
@@ -64,7 +60,7 @@ static int stop_running(void)
     if (e)
         CloseHandle(e);
     if (!ok)
-        fwprintf(stderr, L"çalışan TokenWatch bulunamadı (%lu)\n", GetLastError());
+        fwprintf(stderr, T(S_MAIN_NOT_RUNNING), GetLastError());
     return ok ? 0 : 1;
 }
 
@@ -75,17 +71,17 @@ static int set_autostart(BOOL on)
     HRESULT hr;
 
     if (!autostart_self(exe, MAX_PATH)) {
-        fwprintf(stderr, L"hata: exe yolu alınamadı (%lu)\n", GetLastError());
+        fwprintf(stderr, T(S_MAIN_NO_EXE_PATH), GetLastError());
         return 1;
     }
     hr = on ? autostart_enable(exe) : autostart_disable();
     if (hr == AUTOSTART_E_UNSAFE)
-        fwprintf(stderr, L"hata: %ls\n", AUTOSTART_UNSAFE_TEXT);
+        fwprintf(stderr, T(S_MAIN_ERROR), AUTOSTART_UNSAFE_TEXT);
     else if (FAILED(hr))
-        fwprintf(stderr, L"hata: Görev Zamanlayıcı görevi %ls (0x%08lX)\n",
-                 on ? L"oluşturulamadı" : L"silinemedi", (unsigned long)hr);
+        fwprintf(stderr, T(S_MAIN_TASK_FAILED),
+                 T(on ? S_MAIN_NOT_CREATED : S_MAIN_NOT_DELETED), (unsigned long)hr);
     else
-        wprintf(L"Windows açılınca başlatma %ls.\n", on ? L"açıldı" : L"kapatıldı");
+        wprintf(T(S_MAIN_AUTOSTART_SET), T(on ? S_MAIN_TURNED_ON : S_MAIN_TURNED_OFF));
     return FAILED(hr) ? 1 : 0;
 }
 
@@ -102,19 +98,10 @@ static void check_autostart(void)
     if (FAILED(autostart_check_task(&exists, &safe)) || safe)
         return;
     hr = autostart_disable();
-    fwprintf(stderr, L"uyarı: başlatma görevinin exe'si güvenli bir yerde değil; Windows açılınca başlatma "
-                     L"%ls (0x%08lX)\n", SUCCEEDED(hr) ? L"kapatıldı" : L"kapatılamadı", (unsigned long)hr);
+    fwprintf(stderr, T(S_MAIN_TASK_UNSAFE),
+             T(SUCCEEDED(hr) ? S_MAIN_TURNED_OFF : S_MAIN_NOT_TURNED_OFF), (unsigned long)hr);
     ui_notice(AUTOSTART_TITLE,
-              SUCCEEDED(hr) ? L"Windows açılınca başlatma görevinin çalıştırdığı exe ya da üstündeki bir klasör "
-                              L"artık yönetici olmayanlarca yazılabiliyor (ya da exe yerinde değil). Herhangi "
-                              L"bir program exe'yi değiştirip bir sonraki oturum açılışında yönetici yetkisi "
-                              L"alabileceği için Windows açılınca başlatma kapatıldı. Exe'yi C:\\Program Files\\TokenWatch "
-                              L"gibi yalnızca yöneticilerin yazabildiği bir klasöre taşıyıp ayarı yeniden açın."
-                            : L"Windows açılınca başlatma görevinin çalıştırdığı exe ya da üstündeki bir klasör "
-                              L"artık yönetici olmayanlarca yazılabiliyor, ama Windows açılınca başlatma kapatılamadı. Görev "
-                              L"Zamanlayıcı'dan TokenWatch görevini silin ya da exe'yi yalnızca yöneticilerin "
-                              L"yazabildiği bir klasöre taşıyın.",
-              TRUE);
+              T(SUCCEEDED(hr) ? S_MAIN_TASK_UNSAFE_OFF : S_MAIN_TASK_UNSAFE_STUCK), TRUE);
 }
 
 static void dispatch(tw_event *ev)
@@ -342,10 +329,10 @@ static void print_rules(void)
     int i;
 
     if (paths_expand_vars(L"%USERPROFILE%", profile, MAX_PATH))
-        wprintf(L"izlenen profil: %ls\n", profile);
+        wprintf(T(S_MAIN_WATCHED_PROFILE), profile);
     for (i = 0; i < rules_count(); i++)
-        wprintf(L"  kural %-9ls %ls\n", rules_get(i)->name, rules_get(i)->prefix);
-    wprintf(L"  tuzak dosyası: %d\n", rules_decoy_count());
+        wprintf(T(S_MAIN_RULE), rules_get(i)->name, rules_get(i)->prefix);
+    wprintf(T(S_MAIN_DECOY_COUNT), rules_decoy_count());
 }
 
 /* Main thread: waits for stop, unexpected session end, queued alerts and tray messages. */
@@ -355,8 +342,8 @@ static void print_rules(void)
    events, decoy reads included. So any silent loss is itself an ORTA alert. */
 static void emit_loss(const wchar_t *why)
 {
-    decision d = { SEV_ORTA, L"olayları kaçırdı", rules_etw_lost(), NULL, NULL, 0, why };
-    fwprintf(stderr, L"uyarı: %ls\n", why);
+    decision d = { SEV_ORTA, T(S_ACT_LOST), rules_etw_lost(), NULL, NULL, 0, why };
+    fwprintf(stderr, T(S_MAIN_WARN), why);
     alert_emit(&d, 0, NULL);
 }
 
@@ -370,25 +357,25 @@ static void check_lost(void)
     LONG short_skip = paths_short_skipped(), hash_skip = proc_hash_skipped();
     static LONG last_hash;
     if (dropped > last_dropped &&
-        paths_format(why, ARRAYSIZE(why), L"DLL denetim kuyruğu doldu: %ld yükleme denetlenmedi",
+        paths_format(why, ARRAYSIZE(why), T(S_WHY_LOST_DLL),
                      dropped - last_dropped))
         emit_loss(why);
     last_dropped = dropped;
     if (evicted > last_evicted &&
         paths_format(why, ARRAYSIZE(why),
-                     L"izleme tablosu doldu: %ld açık dosya izlemeden çıktı; okumaları ve taşınmaları görülmeyecek",
+                     T(S_WHY_LOST_TABLE),
                      evicted - last_evicted))
         emit_loss(why);
     last_evicted = evicted;
     if (short_skip > last_short &&
         paths_format(why, ARRAYSIZE(why),
-                     L"kısa ad seli: %ld yol (~) çözülmeden geçti; bu yollardan okumalar görülmemiş olabilir",
+                     T(S_WHY_LOST_SHORT),
                      short_skip - last_short))
         emit_loss(why);
     last_short = short_skip;
     if (hash_skip > last_hash &&
         paths_format(why, ARRAYSIZE(why),
-                     L"imza denetimi seli: %ld süreç imzası denetlenmeden güvenilmez sayıldı",
+                     T(S_WHY_LOST_HASH),
                      hash_skip - last_hash))
         emit_loss(why);
     last_hash = hash_skip;
@@ -397,13 +384,13 @@ static void check_lost(void)
         LONG procs = proc_table_lost(), dns = proc_signer_table_lost();
         if (procs > last_procs &&
             paths_format(why, ARRAYSIZE(why),
-                         L"süreç tablosu doldu: %ld süreç kaydedilmedi; bunlar bilinmeyen sayıldı, DLL denetimleri atlandı",
+                         T(S_WHY_LOST_PROCS),
                          procs - last_procs))
             emit_loss(why);
         last_procs = procs;
         if (dns > last_dns &&
             paths_format(why, ARRAYSIZE(why),
-                         L"imzacı tablosu doldu: %ld imzalı süreç imzasız sayıldı", dns - last_dns))
+                         T(S_WHY_LOST_SIGNERS), dns - last_dns))
             emit_loss(why);
         last_dns = dns;
     }
@@ -411,7 +398,7 @@ static void check_lost(void)
         return;
     if ((events > last_events || buffers > last_buffers) &&
         paths_format(why, ARRAYSIZE(why),
-                     L"ETW: son %d sn: %lu olay, %lu tampon kayboldu; bu sürede dosya okumaları görülmemiş olabilir",
+                     T(S_WHY_LOST_ETW),
                      LOST_CHECK_MS / 1000, events - last_events, buffers - last_buffers))
         emit_loss(why);
     last_events = events;
@@ -438,7 +425,7 @@ static BOOL main_loop(void)
     UINT_PTR timer = SetTimer(NULL, 0, LOST_CHECK_MS, lost_timer);
 
     if (!timer)
-        fwprintf(stderr, L"uyarı: kayıp denetimi zamanlayıcısı kurulamadı (%lu)\n", GetLastError());
+        fwprintf(stderr, T(S_MAIN_NO_TIMER), GetLastError());
     waits[0] = g_stop_event;
     waits[1] = etw_thread();
     waits[2] = alert_queue_event();
@@ -452,14 +439,14 @@ static BOOL main_loop(void)
         if (r == WAIT_OBJECT_0)
             break;
         if (r == WAIT_OBJECT_0 + 1) {
-            fwprintf(stderr, L"uyarı: ETW oturumu beklenmedik şekilde kapandı\n");
+            fwprintf(stderr, T(S_MAIN_ETW_CLOSED));
             etw_ended = TRUE;
             break;
         }
         if (r == WAIT_OBJECT_0 + 2) {
             alert_drain();
         } else if (r != WAIT_OBJECT_0 + 3) {
-            fwprintf(stderr, L"hata: bekleme başarısız (%lu)\n", GetLastError());
+            fwprintf(stderr, T(S_MAIN_WAIT_FAILED), GetLastError());
             break;
         }
         /* After every wake: a steady alert stream (lowest index wins) must not starve them. */
@@ -558,7 +545,7 @@ static DWORD WINAPI scan_running(LPVOID arg)
             wchar_t shown[MAX_PATH];
             if (err != ERROR_ACCESS_DENIED) {
                 paths_display(shown, ARRAYSIZE(shown), exe);
-                fwprintf(stderr, L"uyarı: %lu (%ls) modülleri okunamadı (%lu); DLL'leri denetlenmedi\n",
+                fwprintf(stderr, T(S_MAIN_NO_MODULES),
                          pe.th32ProcessID, shown, err);
             }
             continue;
@@ -585,7 +572,7 @@ static void fail(const wchar_t *fmt, ...)
     va_start(ap, fmt);
     _vsnwprintf_s(text, ARRAYSIZE(text), _TRUNCATE, fmt, ap);
     va_end(ap);
-    fwprintf(stderr, L"hata: %ls\n", text);
+    fwprintf(stderr, T(S_MAIN_ERROR), text);
     if (g_windowed)
         MessageBoxW(NULL, text, L"TokenWatch", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
 }
@@ -599,7 +586,7 @@ static int run(void)
 
     /* Check first, so a non-elevated run creates nothing under %ProgramData%. */
     if (!is_elevated()) {
-        fail(L"yönetici yetkisi gerekli. Terminali yönetici olarak açın.");
+        fail(T(S_MAIN_NEED_ADMIN));
         return 1;
     }
     {
@@ -607,7 +594,7 @@ static int run(void)
         DWORD err;
         if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(STOP_EVENT_SDDL, SDDL_REVISION_1,
                                                                   &sa.lpSecurityDescriptor, NULL)) {
-            fail(L"başlatılamadı (%lu)", GetLastError());
+            fail(T(S_MAIN_START_FAILED), GetLastError());
             return 1;
         }
         g_stop_event = CreateEventW(&sa, TRUE, FALSE, STOP_EVENT_NAME);
@@ -619,8 +606,7 @@ static int run(void)
             if (tray)
                 PostMessageW(tray, RegisterWindowMessageW(ALERT_SHOW_MESSAGE), 0, 0);
             else
-                fail(L"TokenWatch zaten çalışıyor, ama penceresi bu oturumda değil (başka bir kullanıcı "
-                     L"başlatmış olabilir). Bu hesabın dosyaları şu anda izlenmiyor.");
+                fail(T(S_MAIN_RUNNING_ELSEWHERE));
             CloseHandle(g_stop_event);
             return 0;
         }
@@ -636,36 +622,38 @@ static int run(void)
         }
     }
     if (!g_stop_event) {
-        fail(L"başlatılamadı (%lu)", GetLastError());
+        fail(T(S_MAIN_START_FAILED), GetLastError());
         return 1;
     }
     /* Fail closed: without it, unreadable callers keep exe=NULL and still alert. */
     if (!enable_debug_privilege())
-        fwprintf(stderr, L"uyarı: SeDebugPrivilege açılamadı (%lu); bazı sistem süreçleri 'bilinmiyor' görünebilir\n",
+        fwprintf(stderr, T(S_MAIN_NO_DEBUG_PRIV),
                  GetLastError());
     paths_init();
     /* Before rules_init: config_trusted relies on the folder being admin-only. */
     if (!paths_expand_vars(L"%ProgramData%\\TokenWatch", twdir, MAX_PATH) ||
         !paths_ensure_private_dir(twdir)) {
-        fail(L"%%ProgramData%%\\TokenWatch hazırlanamadı (%lu)", GetLastError());
+        fail(T(S_MAIN_NO_DATA_DIR), GetLastError());
         return 1;
     }
     rules_init();
+    if (rules_lang() != LANG_UNSET)
+        lang_set(rules_lang());
     rules_set_signature_check(proc_process_signed);
     print_rules();
     if (!alert_init()) {
-        fail(L"%%ProgramData%%\\TokenWatch hazırlanamadı (%lu)", GetLastError());
+        fail(T(S_MAIN_NO_DATA_DIR), GetLastError());
         return 1;
     }
 
     if (!ui_init(g_stop_event))
-        fwprintf(stderr, L"uyarı: pencere oluşturulamadı (%lu); tepsi simgesi pencere açmayacak\n",
+        fwprintf(stderr, T(S_MAIN_NO_WINDOW),
                  GetLastError());
 
     dllguard_set_os(dllcheck_os());
     dll_ok = dllguard_start(alert_emit);
     if (!dll_ok)
-        fwprintf(stderr, L"uyarı: DLL denetimi başlatılamadı (%lu); DLL yüklemeleri denetlenmeyecek\n",
+        fwprintf(stderr, T(S_MAIN_NO_DLL_CHECK),
                  GetLastError());
 
     rc = etw_start(on_event, NULL);
@@ -674,9 +662,9 @@ static int run(void)
         ui_shutdown(); /* no icon that says "izliyor" behind the box */
         alert_shutdown();
         if (rc == ERROR_ACCESS_DENIED)
-            fail(L"yönetici yetkisi gerekli. Terminali yönetici olarak açın.");
+            fail(T(S_MAIN_NEED_ADMIN));
         else
-            fail(L"ETW oturumu açılamadı (%lu)", rc);
+            fail(T(S_MAIN_ETW_FAILED), rc);
         return 1;
     }
     {
@@ -686,17 +674,15 @@ static int run(void)
     }
     check_autostart();
     if (rules_appdata_redirected()) {
-        decision d = { SEV_ORTA, L"AppData klasörü yönlendirilmiş", rules_etw_lost(), NULL, NULL, 0,
-                       L"AppData bu hesapta başka bir klasöre yönlendirilmiş; iki konum da izleniyor. "
-                       L"Bunu siz yapmadıysanız bir program izlemeyi atlatmaya çalışmış olabilir" };
-        fwprintf(stderr, L"uyarı: %ls\n", d.why);
+        decision d = { SEV_ORTA, T(S_ACT_APPDATA), rules_etw_lost(), NULL, NULL, 0,
+                       T(S_WHY_APPDATA) };
+        fwprintf(stderr, T(S_MAIN_WARN), d.why);
         alert_emit(&d, 0, NULL);
     }
     if (stop_squatted) {
-        decision d = { SEV_YUKSEK, L"durdurma nesnesi ele geçirilmiş", rules_etw_lost(), NULL, NULL, 0,
-                       L"başka bir program Global\\TokenWatch-stop nesnesini önce oluşturdu; izleme sürüyor "
-                       L"ama tokenwatch --stop bu oturumu durduramaz" };
-        fwprintf(stderr, L"uyarı: %ls\n", d.why);
+        decision d = { SEV_YUKSEK, T(S_ACT_STOP_SQUATTED), rules_etw_lost(), NULL, NULL, 0,
+                       T(S_WHY_STOP_SQUATTED) };
+        fwprintf(stderr, T(S_MAIN_WARN), d.why);
         alert_emit(&d, 0, NULL);
     }
     /* Own thread: main_loop keeps draining alerts while the scan fills the queue. Not
@@ -704,8 +690,8 @@ static int run(void)
     if (dll_ok)
         scan = CreateThread(NULL, 0, scan_running, NULL, 0, NULL);
     if (dll_ok && !scan)
-        fwprintf(stderr, L"uyarı: açılış DLL taraması başlatılamadı (%lu)\n", GetLastError());
-    wprintf(L"izleniyor (çıkmak için tepsi > Çıkış ya da tokenwatch --stop)\n");
+        fwprintf(stderr, T(S_MAIN_NO_SCAN), GetLastError());
+    fputws(T(S_MAIN_MONITORING), stdout);
     fflush(stdout);
 
     etw_ended = main_loop();
@@ -718,18 +704,16 @@ static int run(void)
     }
     if (etw_ended) {
         /* Stopped from outside (another admin tool) or failed: monitoring is off, say so. */
-        decision d = { SEV_YUKSEK, L"izleme durdu", rules_etw_lost(), NULL, NULL, 0,
-                       L"ETW oturumu beklenmedik şekilde kapandı; TokenWatch artık izlemiyor" };
+        decision d = { SEV_YUKSEK, T(S_ACT_STOPPED), rules_etw_lost(), NULL, NULL, 0,
+                       T(S_WHY_ETW_STOPPED) };
         alert_emit(&d, 0, NULL);
     }
     alert_drain();
     if (etw_ended)
-        ui_notice(L"TokenWatch", L"İzleme oturumu (ETW) beklenmedik şekilde kapandı; TokenWatch artık "
-                                 L"izlemiyor ve kapanacak. Başka bir yönetici aracı oturumu durdurmuş "
-                                 L"olabilir. TokenWatch'ı yeniden başlatın.", TRUE);
+        ui_notice(L"TokenWatch", T(S_MAIN_ETW_ENDED_NOTICE), TRUE);
     ui_shutdown();
     alert_shutdown();
-    wprintf(L"oturum kapatıldı\n");
+    fputws(T(S_MAIN_SESSION_CLOSED), stdout);
     return etw_ended ? 1 : 0;
 }
 
@@ -784,13 +768,14 @@ static void open_log(BOOL rotate)
     {
         SYSTEMTIME st;
         GetLocalTime(&st);
-        fwprintf(stderr, L"--- %04u-%02u-%02u %02u:%02u:%02u tokenwatch %ls başladı\n", st.wYear,
+        fwprintf(stderr, T(S_MAIN_LOG_STARTED), st.wYear,
                  st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, TW_VERSION);
     }
 }
 
 int wmain(int argc, wchar_t **argv)
 {
+    lang_set(lang_from_ui(GetUserDefaultUILanguage()));
     /* Later loads (COM, the shell) also skip the exe's folder; see /DEPENDENTLOADFLAG. */
     SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (GetStdHandle(STD_ERROR_HANDLE)) {
@@ -811,13 +796,13 @@ int wmain(int argc, wchar_t **argv)
         return stop_running();
     if (argc == 2 && wcscmp(argv[1], L"--no-audit") == 0) {
         etw_disable_audit();
-        wprintf(L"Süreç erişimi izleme kapalı (--no-audit).\n");
+        fputws(T(S_MAIN_NO_AUDIT), stdout);
         return run();
     }
     if (argc == 2 && (wcscmp(argv[1], L"--autostart-on") == 0 ||
                       wcscmp(argv[1], L"--autostart-off") == 0)) {
         if (!is_elevated()) {
-            fwprintf(stderr, L"hata: yönetici yetkisi gerekli. Terminali yönetici olarak açın.\n");
+            fwprintf(stderr, T(S_MAIN_ERROR), T(S_MAIN_NEED_ADMIN));
             return 1;
         }
         return set_autostart(wcscmp(argv[1], L"--autostart-on") == 0);
@@ -825,7 +810,7 @@ int wmain(int argc, wchar_t **argv)
     if (argc == 2 && (wcscmp(argv[1], L"--install-decoys") == 0 ||
                       wcscmp(argv[1], L"--remove-decoys") == 0)) {
         if (!is_elevated()) {
-            fwprintf(stderr, L"hata: yönetici yetkisi gerekli. Terminali yönetici olarak açın.\n");
+            fwprintf(stderr, T(S_MAIN_ERROR), T(S_MAIN_NEED_ADMIN));
             return 1;
         }
         return argv[1][2] == L'i' ? decoy_install() : decoy_remove();

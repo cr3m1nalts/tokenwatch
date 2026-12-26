@@ -82,9 +82,29 @@ static void test_lang_lengths(void)
     for (i = S_WHY_FIRST; i <= S_WHY_LAST; i++) {
         size_t tr = wcslen(lang_text(LANG_TR, (str_id)i));
         size_t en = wcslen(lang_text(LANG_EN, (str_id)i));
-        CHECK(en <= tr);
+        CHECK(en <= (tr > 16 ? tr : 16)); /* very short words may grow */
+        CHECK(en < DECISION_WHY_CCH);
         CHECK(tr < DECISION_WHY_CCH);
     }
+}
+
+/* A DLL alert's reason is "stage: dllcheck detail" plus a note, cut at DECISION_WHY_CCH.
+   32: room for the numbers and words the detail's conversions expand to. */
+static void test_lang_dll_reason_fits(void)
+{
+    static const tw_lang LANGS[] = { LANG_TR, LANG_EN };
+    static const str_id DETAILS[] = { S_DLL_OPENPROCESS, S_DLL_NT_PATH, S_DLL_EXITED,
+                                      S_DLL_STATE, S_DLL_VQUERY, S_DLL_USN_NONE,
+                                      S_DLL_USN_REASON, S_DLL_NO_JOURNAL, S_DLL_NO_LOAD_TIME,
+                                      S_DLL_LEVEL_OPEN, S_DLL_SHARING, S_DLL_OPEN_FAILED,
+                                      S_DLL_NAME_CHANGED, S_DLL_NAME_MISMATCH };
+    size_t i, j;
+    for (i = 0; i < 2; i++)
+        for (j = 0; j < ARRAYSIZE(DETAILS); j++)
+            CHECK(wcslen(lang_text(LANGS[i], S_WHY_HOLD)) + 2 +
+                      wcslen(lang_text(LANGS[i], DETAILS[j])) + 32 +
+                      wcslen(lang_text(LANGS[i], S_WHY_CLEANED_UP)) <
+                  DECISION_WHY_CCH);
 }
 
 /* The UI decides by action (lang_is): no text may belong to two actions. */
@@ -159,6 +179,7 @@ int main(void)
     test_lang_complete();
     test_lang_specifiers();
     test_lang_lengths();
+    test_lang_dll_reason_fits();
     test_lang_actions_distinct();
     test_lang_tray_lengths();
     test_lang_parse();
