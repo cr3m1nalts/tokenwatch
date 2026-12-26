@@ -23,7 +23,7 @@ Hepsi `%ProgramData%\TokenWatch\` klasöründedir. Bu klasörü yalnızca yönet
 
 | Dosya | İçerik |
 |---|---|
-| `events.jsonl` | Her uyarı için: zaman, önem, eylem, kural, dosya yolu, süreç kimliği, program yolu; varsa erişim hakları, DLL özeti ve nedeni |
+| `events.jsonl` | Her uyarı için: zaman, önem, eylem, kural, dosya yolu, süreç kimliği, program yolu; varsa erişim hakları, DLL özeti ve nedeni. Eylem ve neden, uygulamanın o anki dilinde yazılır |
 | `tokenwatch.log`, `tokenwatch.log.old` | Tanılama kaydı: başlatma ve hata mesajları, uyarıların kısa satırları (dosya ve program yolları dahil) |
 | `rules.ini` | Verdiğiniz izinler ve ayarlar |
 | `decoys.txt` | Kurulan tuzak dosyalarının yolları |
@@ -60,7 +60,7 @@ Everything is in the `%ProgramData%\TokenWatch\` folder. Only administrators and
 
 | File | Content |
 |---|---|
-| `events.jsonl` | For each alert: time, severity, action, rule, file path, process ID, program path; if present, access rights, DLL hash and reason. Its keys and severity values are Turkish, whatever language the app is in |
+| `events.jsonl` | For each alert: time, severity, action, rule, file path, process ID, program path; if present, access rights, DLL hash and reason. Its keys, its severity values and a few fixed names (the decoy, raw disk and event loss rules, an unknown program) are always Turkish; action and reason are in the language the app had at that time |
 | `tokenwatch.log`, `tokenwatch.log.old` | Diagnostics log: start and error messages, short alert lines (with file and program paths) |
 | `rules.ini` | Permissions and settings you gave |
 | `decoys.txt` | Paths of the installed decoy files |

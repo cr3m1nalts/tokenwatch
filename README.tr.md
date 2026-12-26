@@ -139,7 +139,7 @@ Diğer komut satırı seçenekleri: `--version` sürümü tanılama kaydına yaz
 Her şey `%ProgramData%\TokenWatch\` klasöründedir. Bu klasörü yalnızca yöneticiler ve SYSTEM okuyabilir.
 
 - `tokenwatch.log`: tanılama kaydı. Başlangıçta 1 MB'ı geçmişse `tokenwatch.log.old` adını alır.
-- `events.jsonl`: her uyarı için bir JSON satırı (zaman, önem, eylem, kural, dosya yolu, süreç kimliği, program yolu).
+- `events.jsonl`: her uyarı için bir JSON satırı (zaman, önem, eylem, kural, dosya yolu, süreç kimliği, program yolu). Eylem ve neden, uygulamanın o anki dilinde yazılır.
 - `rules.ini`: ayarlarınız (aşağıda).
 - `decoys.txt`: kurulan tuzak dosyalarının listesi.
 

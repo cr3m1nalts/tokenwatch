@@ -141,7 +141,7 @@ Other command-line options: `--version` writes the version to the diagnostics lo
 Everything is in the `%ProgramData%\TokenWatch\` folder. Only administrators and SYSTEM can read this folder.
 
 - `tokenwatch.log`: diagnostics log. If it is over 1 MB at start, it is renamed to `tokenwatch.log.old`.
-- `events.jsonl`: one JSON line per alert (time, severity, action, rule, file path, process ID, program path). Its keys and severity values are Turkish, whatever language the app is in.
+- `events.jsonl`: one JSON line per alert (time, severity, action, rule, file path, process ID, program path). Its keys, its severity values and a few fixed names (the decoy, raw disk and event loss rules, an unknown program) are always Turkish; action and reason are in the language the app had at that time.
 - `rules.ini`: your settings (below).
 - `decoys.txt`: list of the installed decoy files.
 
