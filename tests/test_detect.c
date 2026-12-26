@@ -249,6 +249,46 @@ static void test_detect_english_action(void)
     CHECK(severity_parse(L"HIGH") == SEV_NONE && severity_parse(L"") == SEV_NONE);
 }
 
+/* Raised in one language, judged in the other. */
+static void test_never_allowed_action(void)
+{
+    static const tw_lang LANGS[] = { LANG_TR, LANG_EN };
+    int i, k;
+    for (i = 0; i < 2; i++) {
+        tw_event ev;
+        decision debug, shadow, open;
+
+        lang_set(LANGS[i]);
+        setup();
+        ZeroMemory(&ev, sizeof(ev));
+        ev.pid = 20;
+        ev.exe = STEALER;
+        ev.time_ms = 1000;
+        ev.type = EV_PROC_START;
+        ev.path = CHROME;
+        ev.cmdline = L"chrome.exe --remote-debugging-port=9222";
+        debug = detect_event(&ev);
+        ev.exe = L"C:\\Users\\a\\Downloads\\b.exe"; /* the same program again would be suppressed */
+        ev.type = EV_SHADOW_OPEN;
+        ev.path = COOKIES + 2;
+        shadow = detect_event(&ev);
+        ev.type = EV_CREATE;
+        ev.path = COOKIES;
+        ev.file_object = 0x5;
+        open = detect_event(&ev);
+        CHECK(debug.sev != SEV_NONE && shadow.sev != SEV_NONE && open.sev != SEV_NONE);
+        lang_set(LANGS[!i]);
+        CHECK(detect_never_allowed(debug.action));
+        CHECK(detect_never_allowed(shadow.action));
+        CHECK(!detect_never_allowed(open.action));
+        for (k = S_ACT_FIRST; k <= S_ACT_LAST; k++)
+            CHECK(detect_never_allowed(lang_text(LANGS[i], (str_id)k)) ==
+                  (k == S_ACT_START_DEBUG || k == S_ACT_SHADOW_OPEN));
+    }
+    CHECK(!detect_never_allowed(NULL));
+    lang_set(LANG_TR);
+}
+
 static void test_directory_ignored(void)
 {
     tw_event ev;
@@ -607,6 +647,7 @@ int main(void)
     test_suppression();
     test_decoy_open_is_high();
     test_detect_english_action();
+    test_never_allowed_action();
     test_directory_ignored();
     test_folder_like_read();
     test_aging();

@@ -86,6 +86,9 @@ void dllguard_post_exit(DWORD pid);          /* queued behind earlier loads of p
 void dllguard_flush(void);                   /* waits until the queue is empty and processed */
 LONG dllguard_dropped(void);
 
+/* TRUE if action (raised in either language) is that of a DLL alert, suspect or unverified. */
+BOOL dllguard_is_dll_action(const wchar_t *action);
+
 /* Batch approval: TRUE if a DLL alert still names the same file from the same signer.
    alert_sha: the digest that alerted; now_sha: the file's digest now, NULL when it cannot be
    read (deleted: nothing proves it is the same file); dn / now_dn: subject DNs, L"" = unsigned. */

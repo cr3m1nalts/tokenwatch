@@ -23,13 +23,6 @@
 #define B_BTN_H 32
 #define LOG_TAIL_BYTES (32 * 1024)
 
-static const wchar_t *const ABOUT_DESC =
-    L"TokenWatch, tarayıcı ve uygulama kimlik bilgisi dosyalarına yetkisiz erişimi izleyen ve haber veren "
-    L"yerel bir araçtır. Erişimi engellemez.";
-static const wchar_t *const ABOUT_PRIVACY =
-    L"Tamamen yerel çalışır: ağ kodu, sunucu ve telemetri yoktur. Kayıtlar yalnızca %ProgramData%\\TokenWatch "
-    L"klasöründe tutulur.";
-
 static RECT g_top, g_desc, g_priv, g_src, g_log; /* from layout_about (page client pixels) */
 static wchar_t g_ver[64];
 static HICON g_app;
@@ -71,7 +64,7 @@ static void load_log_tail(HWND edit)
         text[k++] = wide[i];
     }
     text[k] = L'\0';
-    SetWindowTextW(edit, k ? text : L"Henüz kayıt yok.");
+    SetWindowTextW(edit, k ? text : T(S_AB_NO_LOG));
     SendMessageW(edit, EM_SETSEL, (WPARAM)k, (LPARAM)k); /* newest at the bottom, in view */
     SendMessageW(edit, EM_SCROLLCARET, 0, 0);
 }
@@ -82,11 +75,11 @@ void update_about(void)
 
     if (!d)
         return;
-    if (!paths_format(g_ver, ARRAYSIZE(g_ver), L"Sürüm %ls", TW_VERSION))
+    if (!paths_format(g_ver, ARRAYSIZE(g_ver), T(S_AB_VERSION), TW_VERSION))
         g_ver[0] = 0;
     /* Selectable and copyable: read-only edits on the source card. */
     SetDlgItemTextW(d, IDC_ABOUT_SOURCE, TW_SOURCE_URL);
-    SetDlgItemTextW(d, IDC_ABOUT_LICENSE, L"Lisans: MIT");
+    SetDlgItemTextW(d, IDC_ABOUT_LICENSE, T(S_AB_LICENSE));
     load_log_tail(GetDlgItem(d, IDC_ABOUT_LOG));
     InvalidateRect(d, NULL, FALSE);
 }
@@ -113,9 +106,9 @@ void layout_about(HWND d)
         return;
     SetRect(&g_top, m, y, w - m, y + dpx(d, B_TOP_H));
     y = g_top.bottom + gap;
-    SetRect(&g_desc, m, y, w - m, y + text_height(d, ABOUT_DESC, w - 2 * m - 2 * pad) + 2 * dpx(d, 14));
+    SetRect(&g_desc, m, y, w - m, y + text_height(d, T(S_AB_DESC), w - 2 * m - 2 * pad) + 2 * dpx(d, 14));
     y = g_desc.bottom + gap;
-    SetRect(&g_priv, m, y, w - m, y + text_height(d, ABOUT_PRIVACY, w - 2 * m - 2 * pad) + 2 * dpx(d, 14));
+    SetRect(&g_priv, m, y, w - m, y + text_height(d, T(S_AB_PRIVACY), w - 2 * m - 2 * pad) + 2 * dpx(d, 14));
     y = g_priv.bottom + gap;
     SetRect(&g_src, m, y, w - m, y + dpx(d, B_SRC_H));
     /* Title is drawn in the upper half; the URL edit sits in the lower half, the license edit at the right. */
@@ -181,22 +174,30 @@ static void paint_about(HWND d, HDC dc)
 
     t = g_desc;
     InflateRect(&t, -pad, -dpx(d, 14));
-    draw_text(dc, TW_FONT_BODY, dpi, c->text, ABOUT_DESC, &t, DT_WORDBREAK);
+    draw_text(dc, TW_FONT_BODY, dpi, c->text, T(S_AB_DESC), &t, DT_WORDBREAK);
     t = g_priv;
     InflateRect(&t, -pad, -dpx(d, 14));
-    draw_text(dc, TW_FONT_BODY, dpi, c->text, ABOUT_PRIVACY, &t, DT_WORDBREAK);
+    draw_text(dc, TW_FONT_BODY, dpi, c->text, T(S_AB_PRIVACY), &t, DT_WORDBREAK);
 
     SetRect(&t, g_src.left + pad, g_src.top, g_src.right - pad, g_src.top + dpx(d, B_SRC_H) / 2 + dpx(d, 2));
-    draw_text(dc, TW_FONT_BODY, dpi, c->text, L"Kaynak kod", &t, DT_SINGLELINE | DT_BOTTOM | DT_LEFT | DT_END_ELLIPSIS);
+    draw_text(dc, TW_FONT_BODY, dpi, c->text, T(S_AB_SOURCE), &t, DT_SINGLELINE | DT_BOTTOM | DT_LEFT | DT_END_ELLIPSIS);
 
     SetRect(&t, g_log.left + pad, g_log.top, g_log.right - pad, g_log.top + dpx(d, B_LOG_HEAD));
-    draw_text(dc, TW_FONT_BODY, dpi, c->text, L"Tanılama kaydı (hata bildirirken kopyalayın)", &t,
+    draw_text(dc, TW_FONT_BODY, dpi, c->text, T(S_AB_LOG), &t,
               DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+}
+
+void about_relang(HWND dlg)
+{
+    SetDlgItemTextW(dlg, IDC_ABOUT_COPY, T(S_AB_COPY));
 }
 
 INT_PTR CALLBACK about_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
+    case WM_INITDIALOG:
+        about_relang(dlg);
+        return TRUE;
     case WM_SIZE:
         layout_about(dlg);
         return TRUE;

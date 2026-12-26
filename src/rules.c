@@ -180,6 +180,7 @@ static BOOL g_raw_disk; /* rules.ini [global] raw_disk=1 */
 static tw_lang g_lang;  /* rules.ini [global] lang= */
 static DWORD g_self_pid;
 static rules_sig_check g_sig_check;
+#define DEFAULT_INI L"%ProgramData%\\TokenWatch\\rules.ini"
 static wchar_t g_ini[MAX_PATH];
 /* Readers (ETW thread) share it, the runtime writers below take it exclusively. Startup and
    test hooks (rules_init, rules_clear, rules_add*, rules_load_ini) run before any reader. */
@@ -794,7 +795,7 @@ void rules_init(void)
     }
     {
         wchar_t ini[MAX_PATH];
-        if (expand(L"%ProgramData%\\TokenWatch\\rules.ini", ini)) {
+        if (expand(DEFAULT_INI, ini)) {
             BOOL trusted = config_trusted(ini);
             /* An untrusted file that could not be moved aside is never edited or listed. */
             if (trusted || GetFileAttributesW(ini) == INVALID_FILE_ATTRIBUTES)
@@ -1733,6 +1734,18 @@ DWORD rules_set_raw_disk(BOOL on)
         g_raw_disk = on != FALSE;
     ReleaseSRWLockExclusive(&g_lock);
     return e;
+}
+
+tw_lang rules_read_lang(const wchar_t *path)
+{
+    wchar_t def[MAX_PATH], buf[16];
+    if (!path) {
+        if (!expand(DEFAULT_INI, def))
+            return LANG_UNSET;
+        path = def;
+    }
+    GetPrivateProfileStringW(L"global", L"lang", L"", buf, ARRAYSIZE(buf), path);
+    return lang_parse(buf);
 }
 
 tw_lang rules_lang(void)

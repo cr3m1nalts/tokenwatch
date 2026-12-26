@@ -369,6 +369,11 @@ decision detect_event(const tw_event *ev)
     return none;
 }
 
+BOOL detect_never_allowed(const wchar_t *action)
+{
+    return lang_is(action, S_ACT_START_DEBUG) || lang_is(action, S_ACT_SHADOW_OPEN);
+}
+
 const wchar_t *severity_name(severity s)
 {
     switch (s) {

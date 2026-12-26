@@ -279,7 +279,7 @@ static void apply_tray_icon(void)
 }
 
 /* Tray tip follows the unread count. */
-static void update_tip(void)
+void alert_update_tip(void)
 {
     if (!g_tray)
         return;
@@ -350,7 +350,7 @@ static void drain_once(void)
             g_high_count--;
         }
         g_high[g_high_count++] = a;
-        update_tip();
+        alert_update_tip();
         apply_tray_icon();
         print_guide_console(&a);
         show_balloon(&a);
@@ -396,7 +396,7 @@ void alert_mark_read(int i)
         return;
     MoveMemory(g_high + j, g_high + j + 1, sizeof(g_high[0]) * (size_t)(g_high_count - 1 - j));
     g_high_count--;
-    update_tip();
+    alert_update_tip();
     apply_tray_icon();
 }
 
@@ -465,7 +465,7 @@ static void add_tray(void)
     KillTimer(g_wnd, TRAY_RETRY_TIMER);
     g_nid.uVersion = NOTIFYICON_VERSION_4;
     Shell_NotifyIconW(NIM_SETVERSION, &g_nid);
-    update_tip();
+    alert_update_tip();
     apply_tray_icon();
 }
 

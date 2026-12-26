@@ -79,6 +79,10 @@ LONG detect_evicted(void);
    file_object. Read: alert if the reader is not allowed. Close: forget the file_object. */
 decision detect_event(const tw_event *ev);
 
+/* TRUE if an alert with this action (raised in either language) can never be allowed from the
+   window: a debugging port or a shadow copy open. */
+BOOL detect_never_allowed(const wchar_t *action);
+
 /* The token written to events.jsonl, never translated. */
 const wchar_t *severity_name(severity s);
 /* The same for display, in the current language. */

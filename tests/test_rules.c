@@ -1196,6 +1196,26 @@ static void test_rules_lang_read(void)
     DeleteFileW(g_ini);
 }
 
+/* The command line reads the language alone, before any rule is loaded. */
+static void test_rules_read_lang(void)
+{
+    setup(FALSE);
+    CHECK(rules_read_lang(g_ini) == LANG_UNSET); /* no file */
+    write_ini(L"[global]\nraw_disk=1\nlang=en\n");
+    CHECK(rules_read_lang(g_ini) == LANG_EN);
+    CHECK(rules_lang() == LANG_UNSET && !rules_raw_disk_enabled()); /* nothing else applied */
+    write_ini(L"[global]\nlang=TR\n");
+    CHECK(rules_read_lang(g_ini) == LANG_TR);
+    write_ini(L"[global]\nlang=english-and-more-than-the-buffer\n");
+    CHECK(rules_read_lang(g_ini) == LANG_UNSET);
+    write_ini(L"[rule-off]\nlang=en\n");
+    CHECK(rules_read_lang(g_ini) == LANG_UNSET);
+    DeleteFileW(g_ini);
+    CHECK(rules_set_lang(LANG_EN)); /* UTF-16, as the window writes it */
+    CHECK(rules_read_lang(g_ini) == LANG_EN);
+    DeleteFileW(g_ini);
+}
+
 static size_t read_bytes(BYTE *out, size_t cap)
 {
     FILE *f;
@@ -1270,6 +1290,7 @@ int main(void)
     lang_set(LANG_TR);
     test_guides_both_languages();
     test_rules_lang_read();
+    test_rules_read_lang();
     test_rules_set_lang_keeps_sections();
     test_user_pinned_full_cycle();
     test_owner_exact_exe();

@@ -637,8 +637,16 @@ static int run(void)
         return 1;
     }
     rules_init();
-    if (rules_lang() != LANG_UNSET)
+    if (rules_lang() != LANG_UNSET) {
         lang_set(rules_lang());
+    } else {
+        tw_lang chosen = ui_ask_language(lang_get());
+        if (chosen != LANG_UNSET) { /* closed: keep the default, ask again next time */
+            lang_set(chosen);
+            if (!rules_set_lang(chosen))
+                fwprintf(stderr, T(S_MAIN_LANG_NOT_SAVED));
+        }
+    }
     rules_set_signature_check(proc_process_signed);
     print_rules();
     if (!alert_init()) {
@@ -778,6 +786,11 @@ int wmain(int argc, wchar_t **argv)
     lang_set(lang_from_ui(GetUserDefaultUILanguage()));
     /* Later loads (COM, the shell) also skip the exe's folder; see /DEPENDENTLOADFLAG. */
     SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
+    { /* after it: finding %ProgramData% loads shell DLLs */
+        tw_lang saved = rules_read_lang(NULL);
+        if (saved != LANG_UNSET)
+            lang_set(saved);
+    }
     if (GetStdHandle(STD_ERROR_HANDLE)) {
         _setmode(_fileno(stdout), _O_U16TEXT);
         _setmode(_fileno(stderr), _O_U16TEXT);

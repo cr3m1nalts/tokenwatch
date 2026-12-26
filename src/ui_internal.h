@@ -37,6 +37,8 @@ const wchar_t *base_name(const wchar_t *path);
 void set_cell(HWND list, int row, int col, const wchar_t *text);
 /* Program column cell: base name, or "bilinmiyor" for an empty exe. */
 void set_program_cell(HWND list, int row, int col, const wchar_t *exe);
+/* Header texts of a report list. */
+void set_columns(HWND list, const str_id *ids, int n);
 /* Appends s to buf (capacity cap), turning lone \n into \r\n. Truncates silently. */
 void append_text(wchar_t *buf, size_t cap, const wchar_t *s);
 void error_box(HWND owner, const wchar_t *title, DWORD err);
@@ -59,6 +61,7 @@ void draw_button_face(HDC dc, UINT dpi, const RECT *r, COLORREF backdrop, const 
 void draw_button(const DRAWITEMSTRUCT *di, BOOL primary);
 /* Button width that fits its window text. */
 int button_width(HWND btn);
+#define SEV_COL_DIP 80 /* severity column: the tag fits in both languages */
 /* "YÜKSEK" (high_bg / high) or "ORTA" (sel / text2) pill at the left of cell, on backdrop. */
 void draw_sev_tag(HDC dc, UINT dpi, const RECT *cell, severity sev, COLORREF backdrop);
 /* LVS_OWNERDRAWFIXED report row: cells with an ellipsis; column sev_col as a tag (SEV_NONE:
@@ -87,6 +90,9 @@ int find_unread(const alert_rec *k);
 BOOL append_detail(wchar_t *text, size_t cap, const wchar_t *exe, DWORD pid, const wchar_t *file,
                    BOOL check_sig);
 void layout_alerts(HWND d);
+/* These set a page's fixed texts, at creation and by ui_relang. The Status and Allow pages have
+   none: refresh_status and refresh_rules set all of theirs. */
+void alerts_relang(HWND dlg);
 INT_PTR CALLBACK alerts_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp);
 
 /* ---- ui_history.c ---- */
@@ -94,6 +100,7 @@ INT_PTR CALLBACK alerts_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp);
 void refresh_history(BOOL reload);
 BOOL history_visible(void);
 void layout_history(HWND d);
+void history_relang(HWND dlg);
 INT_PTR CALLBACK history_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp);
 
 /* ---- ui_rules.c ---- */
@@ -112,6 +119,7 @@ INT_PTR CALLBACK status_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp);
 /* ---- ui_about.c ---- */
 void update_about(void);
 void layout_about(HWND d);
+void about_relang(HWND dlg);
 INT_PTR CALLBACK about_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp);
 
 #endif

@@ -81,7 +81,7 @@ static void paint_alerts(HWND d, HDC dc)
     t = g_sec;
     t.top += dpx(d, A_SEC_ABOVE);
     t.bottom = t.top + dpx(d, A_SEC_TEXT);
-    draw_text(dc, TW_FONT_SECTION, GetDpiForWindow(d), c->text, L"Ayrıntı", &t,
+    draw_text(dc, TW_FONT_SECTION, GetDpiForWindow(d), c->text, T(S_AL_DETAILS), &t,
               DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 }
 
@@ -132,17 +132,12 @@ static void alert_signer_text(const wchar_t *signer, wchar_t *out, size_t cch)
 {
     wchar_t signer_d[DLLGUARD_SIGNER_CCH];
     if (!signer || !signer[0]) {
-        paths_copy(out, cch, L"doğrulanamadı");
+        paths_copy(out, cch, T(S_AL_NOT_VERIFIED));
         return;
     }
     paths_display(signer_d, ARRAYSIZE(signer_d), signer);
-    if (!paths_format(out, cch, L"imzacı %ls", signer_d[0] ? signer_d : L"bilinmiyor"))
-        paths_copy(out, cch, L"imzacı bilinmiyor");
-}
-
-static BOOL is_dll_alert(const alert_rec *a)
-{
-    return lang_is(a->action, S_ACT_DLL_SUSPECT) || lang_is(a->action, S_ACT_DLL_UNVERIFIED);
+    if (!signer_d[0] || !paths_format(out, cch, T(S_AL_SIGNER), signer_d))
+        paths_copy(out, cch, T(S_AL_SIGNER_UNKNOWN));
 }
 
 /* "imzasız", "imzacı <name>" or "doğrulanamadı" for a DLL (file I/O + WinVerifyTrust: call
@@ -153,13 +148,13 @@ static void dll_signer_text(const wchar_t *path, wchar_t *out, size_t cch)
     BOOL is_signed, microsoft;
 
     if (!dllcheck_signer(path, NULL, &is_signed, &microsoft, signer, ARRAYSIZE(signer))) {
-        paths_copy(out, cch, L"doğrulanamadı");
+        paths_copy(out, cch, T(S_AL_NOT_VERIFIED));
     } else if (!is_signed) {
-        paths_copy(out, cch, L"imzasız");
+        paths_copy(out, cch, T(S_AL_UNSIGNED));
     } else {
         paths_display(signer_d, ARRAYSIZE(signer_d), signer);
-        if (!paths_format(out, cch, L"imzacı %ls", signer_d[0] ? signer_d : L"bilinmiyor"))
-            paths_copy(out, cch, L"imzacı bilinmiyor");
+        if (!signer_d[0] || !paths_format(out, cch, T(S_AL_SIGNER), signer_d))
+            paths_copy(out, cch, T(S_AL_SIGNER_UNKNOWN));
     }
 }
 
@@ -168,9 +163,9 @@ static BOOL allow_blocked(const alert_rec *a)
     if (!a->exe[0] || !a->rule || a->rule->is_decoy || a->rule == rules_raw_disk())
         return TRUE;
     /* A DLL is approved by its digest, so the exe signature does not matter here. */
-    if (is_dll_alert(a))
+    if (dllguard_is_dll_action(a->action))
         return lang_is(a->action, S_ACT_DLL_UNVERIFIED) || !a->sha256[0];
-    if (lang_is(a->action, S_ACT_START_DEBUG) || lang_is(a->action, S_ACT_SHADOW_OPEN))
+    if (detect_never_allowed(a->action))
         return TRUE;
     return !a->signer[0];
 }
@@ -186,19 +181,19 @@ static BOOL append_detail_signer(wchar_t *text, size_t cap, const wchar_t *exe, 
     paths_display(exe_d, ARRAYSIZE(exe_d), exe);
     paths_display(file_d, ARRAYSIZE(file_d), file);
     if (!exe[0]) {
-        append_text(text, cap, L"Program: bilinmiyor\r\n");
+        append_text(text, cap, T(S_AL_PROGRAM_UNKNOWN));
     } else if (show_sig) {
         wchar_t st[DLLGUARD_SIGNER_CCH + 16];
         unsigned_exe = !signer || !signer[0];
         alert_signer_text(signer, st, ARRAYSIZE(st));
-        if (paths_format(line, ARRAYSIZE(line), L"Program: %ls\r\nPID: %lu\r\nİmza: %ls\r\n", exe_d,
+        if (paths_format(line, ARRAYSIZE(line), T(S_AL_PROGRAM_SIG), exe_d,
                          (unsigned long)pid, st))
             append_text(text, cap, line);
-    } else if (paths_format(line, ARRAYSIZE(line), L"Program: %ls\r\nPID: %lu\r\n", exe_d,
+    } else if (paths_format(line, ARRAYSIZE(line), T(S_AL_PROGRAM), exe_d,
                             (unsigned long)pid)) {
         append_text(text, cap, line);
     }
-    if (file[0] && paths_format(line, ARRAYSIZE(line), L"Dosya/hedef: %ls\r\n", file_d))
+    if (file[0] && paths_format(line, ARRAYSIZE(line), T(S_AL_TARGET), file_d))
         append_text(text, cap, line);
     return unsigned_exe;
 }
@@ -241,7 +236,7 @@ static void update_alert_detail(void)
         g_shown = a;
     text[0] = 0;
     if (sel && a.rule == rules_etw_lost()) { /* TokenWatch's own notice: no program, nothing stolen */
-        if (!paths_format(text, ARRAYSIZE(text), L"TokenWatch'ın kendi uyarısı: %ls\r\n\r\nNeden: %ls\r\n",
+        if (!paths_format(text, ARRAYSIZE(text), T(S_AL_OWN_NOTICE),
                           a.action, a.why))
             text[0] = 0;
     } else if (sel) {
@@ -249,20 +244,19 @@ static void update_alert_detail(void)
         int n = 0, k;
 
         unsigned_exe = append_detail_signer(text, ARRAYSIZE(text), a.exe, a.pid, a.file,
-                                            !is_dll_alert(&a), a.signer);
-        if (is_dll_alert(&a)) {
+                                            !dllguard_is_dll_action(a.action), a.signer);
+        if (dllguard_is_dll_action(a.action)) {
             wchar_t st[DLLGUARD_SIGNER_CCH + 16];
             unsigned_exe = FALSE; /* the exe-only hint below does not apply to a DLL */
             dll_signer_text(a.file, st, ARRAYSIZE(st));
-            if (paths_format(line, ARRAYSIZE(line), L"DLL imzası: %ls\r\n", st))
+            if (paths_format(line, ARRAYSIZE(line), T(S_AL_DLL_SIG), st))
                 append_text(text, ARRAYSIZE(text), line);
             if (a.sha256[0] && paths_format(line, ARRAYSIZE(line), L"SHA-256: %ls\r\n", a.sha256))
                 append_text(text, ARRAYSIZE(text), line);
-            if (a.why[0] && paths_format(line, ARRAYSIZE(line), L"Neden: %ls\r\n", a.why))
+            if (a.why[0] && paths_format(line, ARRAYSIZE(line), T(S_AL_WHY), a.why))
                 append_text(text, ARRAYSIZE(text), line);
         }
-        append_text(text, ARRAYSIZE(text),
-                    L"\r\nBu adımları mümkünse telefondan yapın: zararlı hâlâ çalışıyor olabilir.\r\n");
+        append_text(text, ARRAYSIZE(text), T(S_AL_USE_PHONE));
         if (a.sev == SEV_YUKSEK)
             gl[n++] = rules_general_guide();
         if (a.rule && rules_guide(a.rule))
@@ -273,16 +267,14 @@ static void update_alert_detail(void)
             if (paths_format(line, ARRAYSIZE(line), L"\r\n%ls\r\n%ls\r\n", T(gl[k]->title), T(gl[k]->text)))
                 append_text(text, ARRAYSIZE(text), line);
         if (unsigned_exe)
-            append_text(text, ARRAYSIZE(text),
-                        L"\r\nİmzasız program: pencereden izin verilemez. Gerçekten gerekiyorsa "
-                        L"rules.ini'yi yönetici olarak elle düzenleyin.\r\n");
+            append_text(text, ARRAYSIZE(text), T(S_AL_UNSIGNED_HINT));
     }
     SetDlgItemTextW(d, IDC_ALERT_DETAIL, text);
     EnableWindow(GetDlgItem(d, IDC_ALERT_OPEN), sel && a.exe[0]);
     EnableWindow(GetDlgItem(d, IDC_ALERT_READ), sel);
     EnableWindow(GetDlgItem(d, IDC_ALERT_ALLOW), sel && !allow_blocked(&a));
     {
-        const wchar_t *want = sel && is_dll_alert(&a) ? L"Bu DLL'e izin ver…" : L"Bu programa izin ver…";
+        const wchar_t *want = T(sel && dllguard_is_dll_action(a.action) ? S_AL_ALLOW_DLL : S_AL_ALLOW);
         wchar_t cur[64];
         if (!GetDlgItemTextW(d, IDC_ALERT_ALLOW, cur, ARRAYSIZE(cur)) || wcscmp(cur, want) != 0) {
             SetDlgItemTextW(d, IDC_ALERT_ALLOW, want);
@@ -315,7 +307,7 @@ void refresh_alerts(const alert_rec *keep)
         FileTimeToSystemTime(&lt, &st);
         if (!paths_format(t, ARRAYSIZE(t), L"%02u:%02u:%02u", st.wHour, st.wMinute, st.wSecond))
             t[0] = 0;
-        if (!paths_format(what, ARRAYSIZE(what), L"%ls: %ls", a->rule ? a->rule->name : L"",
+        if (!paths_format(what, ARRAYSIZE(what), L"%ls: %ls", a->rule ? rules_display_name(a->rule->name) : L"",
                           a->action ? a->action : L""))
             what[0] = 0;
         ZeroMemory(&it, sizeof(it));
@@ -324,7 +316,7 @@ void refresh_alerts(const alert_rec *keep)
         it.pszText = t;
         it.lParam = (LPARAM)a->sev;
         SendMessageW(list, LVM_INSERTITEMW, 0, (LPARAM)&it);
-        ListView_SetItemText(list, i, 1, (LPWSTR)severity_name(a->sev));
+        ListView_SetItemText(list, i, 1, (LPWSTR)severity_label(a->sev));
         ListView_SetItemText(list, i, 2, what);
         set_program_cell(list, i, 3, a->exe);
     }
@@ -392,35 +384,26 @@ static INT_PTR CALLBACK confirm_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         /* The full path(s) in a wrapping, scrollable box: a long path must never be cut off.
            The caller already made them displayable. */
         SetDlgItemTextW(dlg, IDC_CONFIRM_EXE, c->exe);
+        SetWindowTextW(dlg, T(S_AL_CONFIRM_TITLE));
+        SetDlgItemTextW(dlg, IDC_CONFIRM_LABEL, T(S_AL_LABEL_APP));
+        SetDlgItemTextW(dlg, IDOK, T(S_AL_CONFIRM_YES));
+        SetDlgItemTextW(dlg, IDCANCEL, T(S_AL_CONFIRM_NO));
         if (c->sha256 && c->count > 1) {
-            if (paths_format(t, ARRAYSIZE(t), L"İzin verilecek DLL'ler (%d, aynı programdan):",
-                             c->count))
+            if (paths_format(t, ARRAYSIZE(t), T(S_AL_LABEL_DLLS), c->count))
                 SetDlgItemTextW(dlg, IDC_CONFIRM_LABEL, t);
-            if (paths_format(t, ARRAYSIZE(t),
-                             L"Seçili DLL'in imzası: %ls\n\nBu DLL'ler yalnızca şu anki içerikleriyle "
-                             L"%ls için sessize alınır. Biri değişirse yine uyarı gelir.\n\nBu "
-                             L"dosyaları tanımıyorsanız izin vermeyin.",
-                             c->signer_text, c->rule))
+            if (paths_format(t, ARRAYSIZE(t), T(S_AL_CONFIRM_DLLS), c->signer_text, c->rule))
                 SetDlgItemTextW(dlg, IDC_CONFIRM_TEXT, t);
         } else if (c->sha256) {
-            SetDlgItemTextW(dlg, IDC_CONFIRM_LABEL, L"İzin verilecek DLL:");
-            if (paths_format(t, ARRAYSIZE(t),
-                             L"İmza: %ls\nSHA-256: %ls\n\nBu DLL yalnızca bu içerikle %ls için "
-                             L"sessize alınır. Dosya değişirse yine uyarı gelir.\n\nBu dosyayı "
-                             L"tanımıyorsanız izin vermeyin.",
-                             c->signer_text, c->sha256, c->rule))
+            SetDlgItemTextW(dlg, IDC_CONFIRM_LABEL, T(S_AL_LABEL_DLL));
+            if (paths_format(t, ARRAYSIZE(t), T(S_AL_CONFIRM_DLL), c->signer_text, c->sha256, c->rule))
                 SetDlgItemTextW(dlg, IDC_CONFIRM_TEXT, t);
         } else if (paths_format(t, ARRAYSIZE(t), /* only signed exes get here (allow_blocked) */
-                                L"İmza: %ls\n\nBu program sadece %ls dosyalarına ve süreçlerine "
-                                L"erişebilecek. Diğer uygulamalara dokunursa yine uyarı gelir.\n\nBu "
-                                L"programı ya da imzalayanı tanımıyorsanız izin vermeyin.",
-                                c->signer_text, c->rule)) {
+                                T(S_AL_CONFIRM_APP), c->signer_text, c->rule)) {
             SetDlgItemTextW(dlg, IDC_CONFIRM_TEXT, t);
         }
         /* Off by default: a signer covers every DLL that firm signs, now and after updates. */
         if (c->signer_name &&
-            paths_format(t, ARRAYSIZE(t), L"Ayrıca bu imzalayana güven: %ls (imzaladığı her DLL "
-                         L"%ls için sessize alınır, güncellemeler dahil)", c->signer_name, c->rule)) {
+            paths_format(t, ARRAYSIZE(t), T(S_AL_TRUST_SIGNER), c->signer_name, c->rule)) {
             SetDlgItemTextW(dlg, IDC_CONFIRM_SIGNER, t);
             ShowWindow(GetDlgItem(dlg, IDC_CONFIRM_SIGNER), SW_SHOW);
         }
@@ -492,7 +475,7 @@ static alert_rec g_group[GROUP_MAX];
 
 static BOOL group_candidate(const alert_rec *a, const alert_rec *k)
 {
-    return k->rule == a->rule && is_dll_alert(k) && lang_is(k->action, S_ACT_DLL_SUSPECT) &&
+    return k->rule == a->rule && lang_is(k->action, S_ACT_DLL_SUSPECT) &&
            k->sha256[0] && paths_equal(k->exe, a->exe);
 }
 
@@ -533,7 +516,7 @@ static void mark_approved_read(const alert_rec *a, BOOL by_signer, const wchar_t
     int i;
     for (i = alert_unread_count() - 1; i >= 0; i--) {
         const alert_rec *k = alert_unread_get(i);
-        if (k->rule != a->rule || !is_dll_alert(k) || !k->sha256[0])
+        if (k->rule != a->rule || !dllguard_is_dll_action(k->action) || !k->sha256[0])
             continue;
         if (rules_dll_allowed(a->rule, k->sha256) ||
             (by_signer && !group_candidate(a, k) && still_same_dll(k, dn)))
@@ -597,11 +580,9 @@ static void allow_dlls(const alert_rec *a)
     if (err == ERROR_SUCCESS && c.trust_signer)
         err = rules_allow_signer(a->rule->name, dn);
     if (err != ERROR_SUCCESS)
-        error_box(g_main, L"İzin verilemedi", err);
+        error_box(g_main, T(S_AL_NOT_ALLOWED), err);
     else if (changed)
-        ui_message(g_main, L"Bazılarına izin verilmedi",
-                   L"Bir ya da daha fazla dosya uyarıdan sonra değişti ya da okunamadı; onlara "
-                   L"izin verilmedi.", TRUE);
+        ui_message(g_main, T(S_AL_SOME_NOT_ALLOWED), T(S_AL_SOME_CHANGED), TRUE);
     mark_approved_read(a, err == ERROR_SUCCESS && c.trust_signer, dn);
 }
 
@@ -615,7 +596,7 @@ static void on_allow(void)
 
     if (!selected_alert(&a) || allow_blocked(&a))
         return;
-    if (is_dll_alert(&a)) {
+    if (dllguard_is_dll_action(a.action)) {
         allow_dlls(&a);
         refresh_alerts(NULL);
         return;
@@ -632,7 +613,7 @@ static void on_allow(void)
         BOOL writable = TRUE, admin_only = dllcheck_writable_fresh(a.exe, &writable) && !writable;
         err = rules_allow_app(a.rule->name, a.exe, a.signer[0] ? a.signer : NULL, admin_only);
         if (err != ERROR_SUCCESS) {
-            error_box(g_main, L"İzin verilemedi", err);
+            error_box(g_main, T(S_AL_NOT_ALLOWED), err);
         } else {
             i = find_unread(&a); /* indices shift if alerts arrived meanwhile */
             if (i >= 0)
@@ -640,6 +621,20 @@ static void on_allow(void)
         }
     }
     refresh_alerts(NULL); /* also shows alerts that queued while the dialog was open */
+}
+
+#define ALERT_COLS 4
+
+/* Header and buttons. The next update_alert_detail rebuilds the pane, though the selected alert
+   is the same, and sets the allow button's text for it. */
+void alerts_relang(HWND dlg)
+{
+    static const str_id cols[ALERT_COLS] = { S_COL_TIME, S_COL_SEVERITY, S_COL_WHAT, S_COL_PROGRAM };
+    set_columns(GetDlgItem(dlg, IDC_ALERT_LIST), cols, ALERT_COLS);
+    SetDlgItemTextW(dlg, IDC_ALERT_OPEN, T(S_AL_OPEN));
+    SetDlgItemTextW(dlg, IDC_ALERT_ALLOW, T(S_AL_ALLOW));
+    SetDlgItemTextW(dlg, IDC_ALERT_READ, T(S_AL_READ));
+    g_shown_valid = FALSE;
 }
 
 INT_PTR CALLBACK alerts_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
@@ -653,20 +648,19 @@ INT_PTR CALLBACK alerts_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         return TRUE;
     case WM_INITDIALOG: {
         HWND list = GetDlgItem(dlg, IDC_ALERT_LIST);
-        static const wchar_t *const cols[4] = { L"Zaman", L"Önem", L"Ne oldu", L"Program" };
-        static const int widths[4] = { 70, 64, 230, 120 };
+        static const int widths[ALERT_COLS] = { 70, SEV_COL_DIP, 230, 120 };
         int k, dpi = (int)GetDpiForWindow(dlg);
 
         ListView_SetExtendedListViewStyle(list, LVS_EX_FULLROWSELECT);
         theme_list_header(list);
-        for (k = 0; k < 4; k++) {
+        for (k = 0; k < ALERT_COLS; k++) {
             LVCOLUMNW col;
             ZeroMemory(&col, sizeof(col));
-            col.mask = LVCF_TEXT | LVCF_WIDTH;
-            col.pszText = (LPWSTR)cols[k];
+            col.mask = LVCF_WIDTH;
             col.cx = MulDiv(widths[k], dpi, 96);
             SendMessageW(list, LVM_INSERTCOLUMNW, (WPARAM)k, (LPARAM)&col);
         }
+        alerts_relang(dlg);
         return TRUE;
     }
     case WM_PAINT: {
@@ -716,7 +710,7 @@ INT_PTR CALLBACK alerts_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         case IDC_ALERT_OPEN:
             if (selected_alert(&a))
                 if (!open_location(&a))
-                    error_box(g_main, L"Dosya konumu açılamadı", GetLastError());
+                    error_box(g_main, T(S_AL_OPEN_FAILED), GetLastError());
             return TRUE;
         case IDC_ALERT_ALLOW:
             on_allow();

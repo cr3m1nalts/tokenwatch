@@ -32,8 +32,7 @@
 #define RULES_ALLOW_MAX 64
 #define RULES_PROT_MAX 64
 
-static const wchar_t *const SEC_NAMES[3] = { L"İzin verdiğiniz programlar", L"Korunan uygulamalar",
-                                              L"Gelişmiş" };
+static const str_id SEC_NAMES[3] = { S_RU_ALLOWED, S_RU_PROTECTED, S_RU_ADVANCED };
 
 /* Placement from layout_rules, used by paint_rules (page client pixels). */
 static RECT g_sec[3], g_rcard[2];
@@ -100,7 +99,7 @@ static void paint_rules(HWND d, HDC dc)
         t = g_sec[k];
         t.top += dpx(d, R_SEC_ABOVE);
         t.bottom = t.top + dpx(d, R_SEC_TEXT);
-        draw_text(dc, TW_FONT_SECTION, GetDpiForWindow(d), c->text, SEC_NAMES[k], &t,
+        draw_text(dc, TW_FONT_SECTION, GetDpiForWindow(d), c->text, T(SEC_NAMES[k]), &t,
                   DT_SINGLELINE | DT_VCENTER | DT_LEFT);
     }
 }
@@ -116,7 +115,7 @@ static void set_prot_text(HWND list, int row, BOOL installed)
     wchar_t name_d[128], t[192];
     paths_display(name_d, ARRAYSIZE(name_d), g_prot_name[row]);
     if (!paths_format(t, ARRAYSIZE(t), L"%ls, %ls", name_d,
-                      !installed ? L"Kurulu değil" : g_prot_on[row] ? L"Açık" : L"Kapalı"))
+                      T(!installed ? S_RU_NOT_INSTALLED : g_prot_on[row] ? S_UI_ON : S_UI_OFF)))
         paths_copy(t, ARRAYSIZE(t), name_d);
     ListView_SetItemText(list, row, 0, t);
 }
@@ -152,7 +151,7 @@ static void sync_raw(void)
 {
     HWND raw = rules_item(IDC_RULES_RAWDISK);
     wchar_t acc[96];
-    if (raw && paths_format(acc, ARRAYSIZE(acc), L"Ham disk erişimini kaydet, %ls", g_raw ? L"Açık" : L"Kapalı"))
+    if (raw && paths_format(acc, ARRAYSIZE(acc), L"%ls, %ls", T(S_RU_RAW), T(g_raw ? S_UI_ON : S_UI_OFF)))
         SetWindowTextW(raw, acc);
     if (raw)
         InvalidateRect(raw, NULL, FALSE);
@@ -172,10 +171,11 @@ void refresh_rules(void)
     g_allow_n = rules_user_allows(g_allow, RULES_ALLOW_MAX);
     for (i = 0; i < g_allow_n; i++) {
         LVITEMW it;
-        wchar_t path_d[MAX_PATH], app_d[64], t[MAX_PATH + 96];
+        wchar_t path_d[MAX_PATH], app_d[64], app[96], t[MAX_PATH + 96];
         paths_display(path_d, ARRAYSIZE(path_d), g_allow[i].path); /* g_allow keeps the original */
-        paths_display(app_d, ARRAYSIZE(app_d), g_allow[i].rule[0] ? g_allow[i].rule : L"tümü");
-        if (!paths_format(t, ARRAYSIZE(t), L"%ls, Uygulama: %ls", path_d, app_d)) /* for screen readers */
+        paths_display(app_d, ARRAYSIZE(app_d), g_allow[i].rule[0] ? g_allow[i].rule : T(S_RU_ALL_APPS));
+        if (!paths_format(app, ARRAYSIZE(app), T(S_RU_APP), app_d) ||
+            !paths_format(t, ARRAYSIZE(t), L"%ls, %ls", path_d, app)) /* for screen readers */
             paths_copy(t, ARRAYSIZE(t), path_d);
         ZeroMemory(&it, sizeof(it));
         it.mask = LVIF_TEXT;
@@ -219,7 +219,7 @@ static void on_remove_allow(void)
         return;
     err = rules_unallow(g_allow[i].rule[0] ? g_allow[i].rule : NULL, g_allow[i].path);
     if (err != ERROR_SUCCESS)
-        error_box(g_main, L"İzin kaldırılamadı", err);
+        error_box(g_main, T(S_RU_NOT_REMOVED), err);
     refresh_rules();
 }
 
@@ -240,7 +240,7 @@ static void toggle_rule(HWND list, int i)
     on = !g_prot_on[i];
     err = rules_set_enabled(g_prot_name[i], on);
     if (err != ERROR_SUCCESS) {
-        error_box(g_main, L"Ayar kaydedilemedi", err);
+        error_box(g_main, T(S_ERR_NOT_SAVED), err);
         PostMessageW(g_child[TAB_RULES], WM_RULES_REFRESH, 0, 0); /* back to the real state */
         return;
     }
@@ -254,7 +254,7 @@ static void on_raw_disk(void)
     BOOL on = !g_raw;
     DWORD err = rules_set_raw_disk(on);
     if (err != ERROR_SUCCESS) {
-        error_box(g_main, L"Ayar kaydedilemedi", err);
+        error_box(g_main, T(S_ERR_NOT_SAVED), err);
         refresh_rules();
         return;
     }
@@ -355,12 +355,12 @@ static void draw_allow_row(const DRAWITEMSTRUCT *di)
     theme_paint_begin(di->hDC, &r);
     row_back(&r, selected, dpi, &sel);
     theme_paint_end();
-    draw_button_face(di->hDC, dpi, &btn, selected ? c->sel : c->card, L"Kaldır", TW_FONT_SMALL, FALSE, TRUE,
+    draw_button_face(di->hDC, dpi, &btn, selected ? c->sel : c->card, T(S_UI_REMOVE), TW_FONT_SMALL, FALSE, TRUE,
                      FALSE);
 
     paths_display(path_d, ARRAYSIZE(path_d), g_allow[i].path);
-    paths_display(app_d, ARRAYSIZE(app_d), g_allow[i].rule[0] ? g_allow[i].rule : L"tümü");
-    if (!paths_format(sub, ARRAYSIZE(sub), L"Uygulama: %ls", app_d))
+    paths_display(app_d, ARRAYSIZE(app_d), g_allow[i].rule[0] ? g_allow[i].rule : T(S_RU_ALL_APPS));
+    if (!paths_format(sub, ARRAYSIZE(sub), T(S_RU_APP), app_d))
         sub[0] = 0;
     row_text(di->hDC, dpi, &r, r.left + dpx(list, R_PAD), btn.left - dpx(list, R_PAD), path_d, sub, fg, fg2);
     draw_focus_row(di, &sel);
@@ -374,7 +374,7 @@ static void draw_toggle_label(HDC dc, UINT dpi, const RECT *tg, BOOL on, COLORRE
     t.left = t.right - w;
     t.top = r->top;
     t.bottom = r->bottom;
-    draw_text(dc, TW_FONT_BODY, dpi, fg2, on ? L"Açık" : L"Kapalı", &t, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
+    draw_text(dc, TW_FONT_BODY, dpi, fg2, T(on ? S_UI_ON : S_UI_OFF), &t, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
 }
 
 static void draw_prot_row(const DRAWITEMSTRUCT *di)
@@ -404,7 +404,7 @@ static void draw_prot_row(const DRAWITEMSTRUCT *di)
 
     paths_display(name_d, ARRAYSIZE(name_d), g_prot_name[i]);
     row_text(di->hDC, dpi, &r, r.left + dpx(list, R_PAD), area.left - dpx(list, R_PAD), name_d,
-             installed ? NULL : L"Kurulu değil", fg, fg2);
+             installed ? NULL : T(S_RU_NOT_INSTALLED), fg, fg2);
     draw_focus_row(di, &sel);
 }
 
@@ -425,8 +425,8 @@ static void draw_raw_row(const DRAWITEMSTRUCT *di)
     theme_draw_toggle(&tg, g_raw, TRUE);
     theme_paint_end();
     draw_toggle_label(dc, dpi, &tg, g_raw, c->text2, &r);
-    row_text(dc, dpi, &r, r.left + dpx(b, 16), area.left - dpx(b, R_PAD), L"Ham disk erişimini kaydet",
-             L"Gürültülü: diski doğrudan okuyan her programı kaydeder", c->text, c->text2);
+    row_text(dc, dpi, &r, r.left + dpx(b, 16), area.left - dpx(b, R_PAD), T(S_RU_RAW),
+             T(S_RU_RAW_SUB), c->text, c->text2);
     if ((di->itemState & ODS_FOCUS) && !(di->itemState & ODS_NOFOCUSRECT))
         theme_draw_focus(dc, &r);
 }

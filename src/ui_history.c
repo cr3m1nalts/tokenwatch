@@ -19,8 +19,6 @@
 #define H_NOTE_GAP 8
 #define H_NOTE_H 20
 
-static const wchar_t *const HIST_NOTE = L"Ayrıntı için satıra çift tıklayın.";
-
 /* Placement from layout_history, used by paint_history (page client pixels). */
 static RECT g_hist_card, g_note;
 
@@ -57,11 +55,12 @@ static void paint_history(HWND d, HDC dc)
     theme_fill_round(&rc, 0.0f, c->bg, CLR_INVALID);
     fill_card(d, &g_hist_card);
     theme_paint_end();
-    draw_text(dc, TW_FONT_SMALL, GetDpiForWindow(d), c->text2, HIST_NOTE, &t,
+    draw_text(dc, TW_FONT_SMALL, GetDpiForWindow(d), c->text2, T(S_HI_NOTE), &t,
               DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
 }
 
 #define HIST_MAX 1000
+#define HIST_COLS 6
 #define HIST_WEEK_100NS (7ULL * 24 * 3600 * 10000000ULL)
 
 static history_entry g_hist[HIST_MAX]; /* main thread only */
@@ -76,6 +75,13 @@ static HWND hist_item(int id)
 BOOL history_visible(void)
 {
     return g_main && IsWindowVisible(g_main) && g_page == TAB_HISTORY;
+}
+
+/* The severity token of a history line for display; an unknown text as it is. */
+static const wchar_t *stored_severity(const wchar_t *stored)
+{
+    severity s = severity_parse(stored);
+    return s == SEV_NONE ? stored : severity_label(s);
 }
 
 /* Rebuilds the list from g_hist with the current filters; reload re-reads events.jsonl first. */
@@ -131,10 +137,10 @@ void refresh_history(BOOL reload)
         it.pszText = t;
         it.lParam = (LPARAM)i;
         SendMessageW(list, LVM_INSERTITEMW, 0, (LPARAM)&it);
-        set_cell(list, row, 1, e->sev);
+        set_cell(list, row, 1, stored_severity(e->sev));
         set_cell(list, row, 2, e->action);
         set_program_cell(list, row, 3, e->exe);
-        set_cell(list, row, 4, e->rule);
+        set_cell(list, row, 4, rules_display_name(e->rule));
         set_cell(list, row, 5, e->file);
         row++;
     }
@@ -158,14 +164,14 @@ static void show_history_detail(void)
     if (!SendMessageW(list, LVM_GETITEMW, 0, (LPARAM)&it) || it.lParam < 0 || it.lParam >= g_hist_n)
         return;
     e = &g_hist[it.lParam];
-    paths_display(sev, ARRAYSIZE(sev), e->sev);
+    paths_display(sev, ARRAYSIZE(sev), stored_severity(e->sev));
     paths_display(action, ARRAYSIZE(action), e->action);
-    paths_display(rule, ARRAYSIZE(rule), e->rule);
+    paths_display(rule, ARRAYSIZE(rule), rules_display_name(e->rule));
     text[0] = 0;
-    if (paths_format(line, ARRAYSIZE(line), L"%ls: %ls\r\nKural: %ls\r\n", sev, action, rule))
+    if (paths_format(line, ARRAYSIZE(line), T(S_HI_LINE), sev, action, rule))
         append_text(text, ARRAYSIZE(text), line);
     append_detail(text, ARRAYSIZE(text), e->exe, e->pid, e->file, FALSE); /* past event: no signature of today's binary */
-    ui_message(g_main, L"Olay ayrıntısı", text, FALSE);
+    ui_message(g_main, T(S_HI_DETAIL_TITLE), text, FALSE);
 }
 
 /* Severity of a list row (item lParam: index into g_hist); SEV_NONE for an unknown text,
@@ -174,11 +180,23 @@ static severity row_severity(LPARAM i)
 {
     if (i < 0 || i >= g_hist_n)
         return SEV_NONE;
-    if (wcscmp(g_hist[i].sev, severity_name(SEV_YUKSEK)) == 0)
-        return SEV_YUKSEK;
-    if (wcscmp(g_hist[i].sev, severity_name(SEV_ORTA)) == 0)
-        return SEV_ORTA;
-    return SEV_NONE;
+    return severity_parse(g_hist[i].sev);
+}
+
+/* Header, filter items (the chosen one stays) and check box. */
+void history_relang(HWND dlg)
+{
+    static const str_id cols[HIST_COLS] = { S_COL_TIME, S_COL_SEVERITY, S_COL_ACTION, S_COL_PROGRAM,
+                                            S_COL_RULE, S_COL_FILE };
+    HWND combo = GetDlgItem(dlg, IDC_HIST_FILTER);
+    LRESULT sel = SendMessageW(combo, CB_GETCURSEL, 0, 0);
+
+    set_columns(GetDlgItem(dlg, IDC_HIST_LIST), cols, HIST_COLS);
+    SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+    SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)T(S_HI_ALL));
+    SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)T(S_HI_HIGH));
+    SendMessageW(combo, CB_SETCURSEL, sel == 1 ? 1 : 0, 0);
+    SetDlgItemTextW(dlg, IDC_HIST_WEEK, T(S_HI_WEEK));
 }
 
 INT_PTR CALLBACK history_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
@@ -189,24 +207,19 @@ INT_PTR CALLBACK history_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         return TRUE;
     case WM_INITDIALOG: {
         HWND list = GetDlgItem(dlg, IDC_HIST_LIST);
-        static const wchar_t *const cols[6] = { L"Zaman", L"Önem", L"Eylem", L"Program", L"Kural",
-                                                L"Dosya" };
-        static const int widths[6] = { 90, 64, 130, 110, 90, 200 };
+        static const int widths[HIST_COLS] = { 90, SEV_COL_DIP, 130, 110, 90, 200 };
         int k, dpi = (int)GetDpiForWindow(dlg);
 
         ListView_SetExtendedListViewStyle(list, LVS_EX_FULLROWSELECT);
         theme_list_header(list);
-        for (k = 0; k < 6; k++) {
+        for (k = 0; k < HIST_COLS; k++) {
             LVCOLUMNW col;
             ZeroMemory(&col, sizeof(col));
-            col.mask = LVCF_TEXT | LVCF_WIDTH;
-            col.pszText = (LPWSTR)cols[k];
+            col.mask = LVCF_WIDTH;
             col.cx = MulDiv(widths[k], dpi, 96);
             SendMessageW(list, LVM_INSERTCOLUMNW, (WPARAM)k, (LPARAM)&col);
         }
-        SendDlgItemMessageW(dlg, IDC_HIST_FILTER, CB_ADDSTRING, 0, (LPARAM)L"Tümü");
-        SendDlgItemMessageW(dlg, IDC_HIST_FILTER, CB_ADDSTRING, 0, (LPARAM)L"Sadece YÜKSEK");
-        SendDlgItemMessageW(dlg, IDC_HIST_FILTER, CB_SETCURSEL, 0, 0);
+        history_relang(dlg);
         return TRUE;
     }
     case WM_PAINT: {

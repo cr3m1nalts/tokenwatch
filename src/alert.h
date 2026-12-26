@@ -77,6 +77,8 @@ void alert_mark_read(int i);
 /* Main thread. Tray icons per state (TW_TRAY_*); the caller owns the handles. A NULL handle
    falls back to IDI_APPLICATION. Applies the current state's icon right away. */
 void alert_set_tray_icons(HICON normal, HICON uyari, HICON kisitli);
+/* Main thread. Writes the tray tip again, after a language switch. */
+void alert_update_tip(void);
 /* Main thread. Restricted mode switches the tray icon when nothing is unread. */
 void alert_set_restricted(BOOL restricted);
 /* Main thread. Time of the last alert written to events.jsonl; FALSE if none yet. */

@@ -12,8 +12,8 @@
 
 static const int g_tab_ids[TAB_COUNT] = { IDD_TAB_STATUS, IDD_TAB_ALERTS, IDD_TAB_HISTORY, IDD_TAB_RULES,
                                           IDD_TAB_ABOUT };
-static const wchar_t *const g_tab_names[TAB_COUNT] = { L"Durum", L"Uyarılar", L"Güvenlik Geçmişi",
-                                                       L"İzin ve Filtreler", L"Hakkında" };
+static const str_id g_tab_names[TAB_COUNT] = { S_TAB_STATUS, S_TAB_ALERTS, S_TAB_HISTORY, S_TAB_RULES,
+                                               S_TAB_ABOUT };
 /* Segoe Fluent Icons; Segoe MDL2 Assets (the fallback) has the same code points. */
 static const wchar_t *const g_tab_icons[TAB_COUNT] = { L"\xE9D9", L"\xE7BA", L"\xE81C", L"\xE8D7", L"\xE946" };
 
@@ -229,7 +229,19 @@ void set_cell(HWND list, int row, int col, const wchar_t *text)
 /* Program cell: file name of exe, "bilinmiyor" when the program is unknown (empty). */
 void set_program_cell(HWND list, int row, int col, const wchar_t *exe)
 {
-    set_cell(list, row, col, exe[0] ? base_name(exe) : L"bilinmiyor");
+    set_cell(list, row, col, exe[0] ? base_name(exe) : T(S_UI_UNKNOWN));
+}
+
+void set_columns(HWND list, const str_id *ids, int n)
+{
+    LVCOLUMNW col;
+    int k;
+    ZeroMemory(&col, sizeof(col));
+    col.mask = LVCF_TEXT;
+    for (k = 0; k < n; k++) {
+        col.pszText = (LPWSTR)T(ids[k]);
+        SendMessageW(list, LVM_SETCOLUMNW, (WPARAM)k, (LPARAM)&col);
+    }
 }
 
 /* Appends s to buf (capacity cap), turning lone \n into \r\n. Truncates silently. */
@@ -250,17 +262,17 @@ void error_box(HWND owner, const wchar_t *title, DWORD err)
     const wchar_t *text = m;
 
     if (err == ERROR_NO_UNICODE_TRANSLATION)
-        text = L"rules.ini eski biçimde (ANSI). Türkçe karakterli yol yazılamıyor; dosyayı UTF-16 olarak kaydedin.";
+        text = T(S_ERR_INI_ANSI);
     else if (err == ERROR_NOT_FOUND)
-        text = L"Kural bulunamadı.";
+        text = T(S_ERR_NO_RULE);
     else if (err == ERROR_INSUFFICIENT_BUFFER)
-        text = L"Bu kural için izin listesi dolu.";
+        text = T(S_ERR_ALLOW_FULL);
     else if (err == ERROR_BUFFER_OVERFLOW)
-        text = L"rules.ini'deki liste çok uzun; dosyayı elle düzenleyin.";
+        text = T(S_ERR_LIST_LONG);
     else if (err == ERROR_INVALID_PARAMETER)
-        text = L"Geçersiz yol: tam bir dosya yolu olmalı ve % işareti içermemeli.";
-    else if (!paths_format(m, ARRAYSIZE(m), L"rules.ini yazılamadı (hata %lu).", (unsigned long)err))
-        text = L"rules.ini yazılamadı.";
+        text = T(S_ERR_BAD_PATH);
+    else if (!paths_format(m, ARRAYSIZE(m), T(S_ERR_INI_CODE), (unsigned long)err))
+        text = T(S_ERR_INI);
     ui_message(owner, title, text, TRUE);
 }
 
@@ -283,6 +295,7 @@ static INT_PTR CALLBACK message_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         theme_apply_control(edit);
         SetWindowTextW(dlg, m->title);
         SetWindowTextW(edit, m->text);
+        SetDlgItemTextW(dlg, IDOK, T(S_UI_OK));
         SendMessageW(dlg, DM_SETDEFID, IDOK, 0);
         SetFocus(GetDlgItem(dlg, IDOK));
         return FALSE;
@@ -312,6 +325,64 @@ void ui_message(HWND owner, const wchar_t *title, const wchar_t *text, BOOL erro
     if (DialogBoxParamW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_MESSAGE), owner, message_proc,
                         (LPARAM)&m) == -1)
         MessageBoxW(owner, text, title, MB_OK | (error ? MB_ICONERROR : MB_ICONINFORMATION));
+}
+
+/* ---- First start: Turkish or English --------------------------------------------------- */
+
+static INT_PTR CALLBACK lang_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
+{
+    INT_PTR res;
+    if (theme_message(dlg, msg, wp, &res))
+        return res;
+    switch (msg) {
+    case WM_INITDIALOG: {
+        HWND suggested = GetDlgItem(dlg, lp == LANG_EN ? IDC_LANG_EN : IDC_LANG_TR);
+        SetWindowLongPtrW(dlg, DWLP_USER, (LONG_PTR)GetDlgCtrlID(suggested));
+        theme_apply_window(dlg);
+        SendMessageW(dlg, WM_SETICON, ICON_BIG, (LPARAM)LoadIconW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDI_APP)));
+        SetDlgItemTextW(dlg, IDC_LANG_TEXT, T(S_LANG_PROMPT));
+        SetDlgItemTextW(dlg, IDC_LANG_TR, lang_text(LANG_TR, S_LANG_NAME));
+        SetDlgItemTextW(dlg, IDC_LANG_EN, lang_text(LANG_EN, S_LANG_NAME));
+        /* As in the allow dialog: a private default id, so Enter acts on the focused button. */
+        SendMessageW(dlg, DM_SETDEFID, IDC_CONFIRM_ENTER, 0);
+        SetFocus(suggested);
+        return FALSE;
+    }
+    case WM_DRAWITEM:
+        draw_button((const DRAWITEMSTRUCT *)lp, wp == (WPARAM)GetWindowLongPtrW(dlg, DWLP_USER));
+        return TRUE;
+    case WM_COMMAND: {
+        int id = LOWORD(wp);
+        if (id == IDC_CONFIRM_ENTER) {
+            HWND f = GetFocus();
+            id = f && GetParent(f) == dlg ? GetDlgCtrlID(f) : (int)GetWindowLongPtrW(dlg, DWLP_USER);
+        }
+        if (id == IDC_LANG_TR || id == IDC_LANG_EN || id == IDCANCEL) {
+            EndDialog(dlg, id == IDC_LANG_TR ? LANG_TR : id == IDC_LANG_EN ? LANG_EN : LANG_UNSET);
+            return TRUE;
+        }
+        break;
+    }
+    }
+    return FALSE;
+}
+
+/* Theme colors and their brushes: every themed dialog needs them, also before ui_init. */
+static void init_theme(void)
+{
+    if (g_bg)
+        return;
+    theme_refresh();
+    g_bg = CreateSolidBrush(theme_get()->bg); /* before the first WM_CTLCOLOR* */
+    g_card = CreateSolidBrush(theme_get()->card);
+}
+
+tw_lang ui_ask_language(tw_lang suggested)
+{
+    INT_PTR r;
+    init_theme();
+    r = DialogBoxParamW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_LANG), NULL, lang_proc, (LPARAM)suggested);
+    return r == LANG_TR || r == LANG_EN ? (tw_lang)r : LANG_UNSET; /* -1: could not open */
 }
 
 void ui_notice(const wchar_t *title, const wchar_t *text, BOOL error)
@@ -430,7 +501,7 @@ int button_width(HWND btn)
 void draw_sev_tag(HDC dc, UINT dpi, const RECT *cell, severity sev, COLORREF backdrop)
 {
     const theme_colors *c = theme_get();
-    const wchar_t *name = severity_name(sev);
+    const wchar_t *name = severity_label(sev);
     BOOL high = sev == SEV_YUKSEK;
     COLORREF fill = high ? c->high_bg : c->sel, fg = high ? c->high : c->text2, edge = CLR_INVALID;
     int h = MulDiv(20, (int)dpi, 96), pad = MulDiv(6, (int)dpi, 96);
@@ -676,7 +747,7 @@ static void draw_nav_item(const DRAWITEMSTRUCT *di)
     SelectObject(dc, theme_font(TW_FONT_BODY, (UINT)dpi));
     SetRect(&tr, r.left + MulDiv(46, dpi, 96), r.top,
             unread ? badge.left - MulDiv(6, dpi, 96) : r.right - MulDiv(8, dpi, 96), r.bottom);
-    DrawTextW(dc, g_tab_names[i], -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    DrawTextW(dc, T(g_tab_names[i]), -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
     if (unread) {
         /* High contrast: high is the window text color, so the window color reads on it. */
         SetTextColor(dc, c->high_contrast ? c->bg : (c->dark ? RGB(0, 0, 0) : RGB(0xFF, 0xFF, 0xFF)));
@@ -694,7 +765,7 @@ static void paint_title(HDC dc)
     RECT r = g_title_rc;
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, theme_get()->text);
-    DrawTextW(dc, g_tab_names[g_page], -1, &r, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    DrawTextW(dc, T(g_tab_names[g_page]), -1, &r, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
     SelectObject(dc, of);
 }
 
@@ -849,14 +920,47 @@ static void initial_size(HWND dlg)
                  SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
+/* The menu's strings (it draws T() itself; these are for screen readers) and the selection. */
+static void fill_nav(void)
+{
+    int k;
+    SendMessageW(g_nav, LB_RESETCONTENT, 0, 0);
+    for (k = 0; k < TAB_COUNT; k++)
+        SendMessageW(g_nav, LB_ADDSTRING, 0, (LPARAM)T(g_tab_names[k]));
+    SendMessageW(g_nav, LB_SETCURSEL, (WPARAM)g_page, 0);
+}
+
+void ui_relang(void)
+{
+    alert_rec keep;
+    BOOL sel;
+
+    if (!g_main)
+        return;
+    sel = selected_alert(&keep);
+    fill_nav();
+    alerts_relang(g_child[TAB_ALERTS]);
+    history_relang(g_child[TAB_HISTORY]);
+    about_relang(g_child[TAB_ABOUT]);
+    layout_page(g_child[TAB_ALERTS]); /* sizes there follow the texts */
+    layout_page(g_child[TAB_HISTORY]);
+    layout_page(g_child[TAB_ABOUT]);
+    refresh_alerts(sel ? &keep : NULL); /* the Status page too */
+    refresh_history(FALSE);
+    refresh_rules();
+    update_about();
+    alert_update_tip();
+    RedrawWindow(g_main, NULL, NULL, RDW_ALLCHILDREN | RDW_INVALIDATE | RDW_ERASE);
+}
+
 static void init_shell(HWND dlg)
 {
     HINSTANCE inst = GetModuleHandleW(NULL);
     int k;
 
     g_nav = GetDlgItem(dlg, IDC_NAV);
+    fill_nav();
     for (k = 0; k < TAB_COUNT; k++) {
-        SendMessageW(g_nav, LB_ADDSTRING, 0, (LPARAM)g_tab_names[k]);
         g_child[k] = CreateDialogParamW(inst, MAKEINTRESOURCEW(g_tab_ids[k]), dlg,
                                         k == TAB_STATUS    ? status_proc
                                         : k == TAB_ALERTS  ? alerts_proc
@@ -1033,9 +1137,7 @@ BOOL ui_init(HANDLE stop_event)
     g_com_ok = SUCCEEDED(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
 
     g_stop = stop_event;
-    theme_refresh();
-    g_bg = CreateSolidBrush(theme_get()->bg); /* before the first WM_CTLCOLOR* */
-    g_card = CreateSolidBrush(theme_get()->card);
+    init_theme();
     if (!CreateDialogParamW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_MAIN), NULL, main_proc, 0))
         return FALSE;
     alert_set_tray_callback(on_tray);

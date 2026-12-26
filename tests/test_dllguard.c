@@ -405,7 +405,11 @@ static void test_action_survives_language_switch(void)
         CHECK(!lang_is(suspect.action, S_ACT_DLL_UNVERIFIED));
         CHECK(lang_is(unverified.action, S_ACT_DLL_UNVERIFIED));
         CHECK(!lang_is(unverified.action, S_ACT_DLL_SUSPECT));
+        CHECK(dllguard_is_dll_action(suspect.action));
+        CHECK(dllguard_is_dll_action(unverified.action));
+        CHECK(!dllguard_is_dll_action(lang_text(LANGS[i], S_ACT_OPEN)));
     }
+    CHECK(!dllguard_is_dll_action(NULL));
     lang_set(LANG_TR);
 }
 

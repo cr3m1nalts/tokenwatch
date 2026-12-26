@@ -11,6 +11,7 @@
 #define IDD_ALLOW_CONFIRM 105
 #define IDD_TAB_STATUS   106
 #define IDD_MESSAGE      107
+#define IDD_LANG         108
 
 #define IDI_APP                1
 #define IDI_TRAY_NORMAL_LIGHT  10
@@ -40,6 +41,10 @@
 #define IDC_CONFIRM_SIGNER 415 /* DLL alert: also trust the DLL's signer for the rule */
 #define IDC_CONFIRM_ENTER 413 /* default id of the confirm dialog: Enter acts on the focused button */
 
+#define IDC_LANG_TEXT    416
+#define IDC_LANG_TR      417
+#define IDC_LANG_EN      418
+
 #define IDC_HIST_FILTER  420
 #define IDC_HIST_WEEK    421
 #define IDC_HIST_LIST    422
@@ -57,5 +62,6 @@
 #define IDC_STATUS_MORE  505
 #define IDC_STATUS_DECOY 506 /* "Kur" / "Kaldır" on the decoy monitoring row */
 #define IDC_STATUS_AUTOSTART 507 /* "Aç" / "Kapat" on the start at logon row */
+#define IDC_STATUS_LANG  508 /* the other language's name on the language row */
 
 #endif

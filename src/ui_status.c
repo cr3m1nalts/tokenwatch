@@ -25,20 +25,21 @@
 #define S_NOTE_GAP 8   /* hero card to the restricted note */
 #define S_SEC_ABOVE 12 /* section title line: 12 above, 20 text, 4 below */
 #define S_SEC_TEXT 20
-#define S_SEC_H (S_SEC_ABOVE + S_SEC_TEXT + 4)
 #define S_ROW_H 40     /* alert rows that do not fit go into "+N uyarı daha" */
 #define S_GAP 4
+/* The same on a page too short for the normal sizes (window near its minimum size). */
+#define S_SEC_ABOVE_TIGHT 4
+#define S_ROW_H_TIGHT 36
+#define S_GAP_TIGHT 2
 #define S_MORE_H 24
 #define S_MORE_PAD 6
-#define MON_ROWS 4
+#define MON_ROWS 5
 #define MON_DECOY 2
 #define MON_AUTO 3
+#define MON_LANG 4
 #define S_DOT 10
 #define S_BTN_W 60     /* "Gör" */
 #define S_BTN_H 28
-
-static const wchar_t *const RESTRICTED_NOTE =
-    L"Süreç erişimi izleme açılamadı: başka programların tarayıcı belleğine erişimi görülmez.";
 
 /* Copies taken in refresh_status: alert_unread_get pointers die at the next mark_read/drain. */
 static alert_rec g_rows[STATUS_ROWS];
@@ -52,7 +53,12 @@ static BOOL g_restricted, g_audit_on, g_auto;
 /* Placement from layout_status, used by the paint code (page client pixels). */
 static struct {
     RECT hero, note, sec_alerts, sec_mon, mon[MON_ROWS];
+    int sec_above; /* space above a section title's text */
 } g_lay;
+
+/* Control id of a monitoring row's button; 0: none. */
+static const int MON_BUTTON[MON_ROWS] = { [MON_DECOY] = IDC_STATUS_DECOY, [MON_AUTO] = IDC_STATUS_AUTOSTART,
+                                          [MON_LANG] = IDC_STATUS_LANG };
 
 static HICON g_eye;
 static int g_eye_key = -1;
@@ -79,10 +85,10 @@ static void format_row(int i)
     if (a->exe[0])
         paths_display(prog, ARRAYSIZE(prog), base_name(a->exe));
     else
-        paths_copy(prog, ARRAYSIZE(prog), L"Bilinmeyen program");
+        paths_copy(prog, ARRAYSIZE(prog), T(S_ST_UNKNOWN_PROGRAM));
     if (a->rule) {
-        paths_display(rule, ARRAYSIZE(rule), a->rule->name);
-        ok = paths_format(g_row_text[i], ARRAYSIZE(g_row_text[i]), L"%ls, %ls verisini %ls", prog, rule,
+        paths_display(rule, ARRAYSIZE(rule), rules_display_name(a->rule->name));
+        ok = paths_format(g_row_text[i], ARRAYSIZE(g_row_text[i]), T(S_ST_ROW), prog, rule,
                           a->action ? a->action : L"");
     } else {
         ok = paths_format(g_row_text[i], ARRAYSIZE(g_row_text[i]), L"%ls, %ls", prog,
@@ -91,9 +97,9 @@ static void format_row(int i)
     if (!ok)
         paths_copy(g_row_text[i], ARRAYSIZE(g_row_text[i]), prog);
     if (!FileTimeToLocalFileTime(&a->when, &lt) || !FileTimeToSystemTime(&lt, &st) ||
-        !paths_format(g_row_sub[i], ARRAYSIZE(g_row_sub[i]), L"%ls · %02u:%02u", severity_name(a->sev),
+        !paths_format(g_row_sub[i], ARRAYSIZE(g_row_sub[i]), L"%ls · %02u:%02u", severity_label(a->sev),
                       st.wHour, st.wMinute))
-        paths_copy(g_row_sub[i], ARRAYSIZE(g_row_sub[i]), severity_name(a->sev));
+        paths_copy(g_row_sub[i], ARRAYSIZE(g_row_sub[i]), severity_label(a->sev));
 }
 
 /* Height of the restricted note at width w (it wraps on narrow pages). */
@@ -105,7 +111,7 @@ static int note_height(HWND d, int w)
     if (!dc)
         return sdip(d, 20);
     of = SelectObject(dc, theme_font(TW_FONT_BODY, GetDpiForWindow(d)));
-    DrawTextW(dc, RESTRICTED_NOTE, -1, &r, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+    DrawTextW(dc, T(S_ST_RESTRICTED), -1, &r, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
     SelectObject(dc, of);
     ReleaseDC(d, dc);
     return r.bottom;
@@ -113,15 +119,13 @@ static int note_height(HWND d, int w)
 
 void layout_status(HWND d)
 {
-    int w, h, m, cw, y, shown, k, row_h, step, need;
+    int w, h, m, cw, y, shown, k, row_h, gap, step, sec, need, tight;
     HWND c;
 
     if (!d || !page_size(d, &w, &h))
         return;
     m = dlu_x(d, 6); /* the page title's inset */
     cw = w - 2 * m;
-    row_h = sdip(d, S_ROW_H);
-    step = row_h + sdip(d, S_GAP);
 
     y = sdip(d, S_TOP);
     SetRect(&g_lay.hero, m, y, m + cw, y + sdip(d, S_HERO_H));
@@ -134,19 +138,31 @@ void layout_status(HWND d)
     }
 
     /* Up to five rows; when the page is too short for all of them, fewer (at least one) and
-       the rest go into "+N uyarı daha". Exact height: no gap after the last row of a block. */
-    shown = g_rows_n;
-    for (;;) {
-        need = y + (shown ? sdip(d, S_SEC_H) + shown * step - sdip(d, S_GAP) : 0) + sdip(d, S_SEC_H) +
-               MON_ROWS * step - sdip(d, S_GAP);
-        if (shown <= 1 || need <= h)
+       the rest go into "+N uyarı daha". Still too short: smaller rows, then no alert row, so the
+       buttons of the monitoring rows stay on the page. Exact height: no gap after the last row
+       of a block. */
+    for (tight = 0;; tight++) {
+        row_h = sdip(d, tight ? S_ROW_H_TIGHT : S_ROW_H);
+        gap = sdip(d, tight ? S_GAP_TIGHT : S_GAP);
+        g_lay.sec_above = sdip(d, tight ? S_SEC_ABOVE_TIGHT : S_SEC_ABOVE);
+        step = row_h + gap;
+        sec = g_lay.sec_above + sdip(d, S_SEC_TEXT + 4);
+        shown = g_rows_n;
+        for (;;) {
+            need = y + (shown ? sec + shown * step - gap : 0) + sec + MON_ROWS * step - gap;
+            if (shown <= 1 || need <= h)
+                break;
+            shown--;
+        }
+        if (need <= h || tight)
             break;
-        shown--;
     }
+    if (need > h)
+        shown = 0;
 
     SetRectEmpty(&g_lay.sec_alerts);
     if (g_rows_n) {
-        SetRect(&g_lay.sec_alerts, m, y, m + cw, y + sdip(d, S_SEC_H));
+        SetRect(&g_lay.sec_alerts, m, y, m + cw, y + sec);
         y = g_lay.sec_alerts.bottom;
     }
     for (k = 0; k < STATUS_ROWS; k++) {
@@ -167,8 +183,8 @@ void layout_status(HWND d)
             wchar_t t[64];
             SIZE sz = { 0, 0 };
             HDC dc = GetDC(d);
-            int bw, bh = sdip(d, S_MORE_H), ty = g_lay.sec_alerts.top + sdip(d, S_SEC_ABOVE);
-            if (!paths_format(t, ARRAYSIZE(t), L"+%d uyarı daha", g_unread - shown))
+            int bw, bh = sdip(d, S_MORE_H), ty = g_lay.sec_alerts.top + g_lay.sec_above;
+            if (!paths_format(t, ARRAYSIZE(t), T(S_ST_MORE), g_unread - shown))
                 t[0] = 0;
             SetWindowTextW(c, t);
             if (dc) {
@@ -185,18 +201,18 @@ void layout_status(HWND d)
         }
     }
     if (shown)
-        y -= sdip(d, S_GAP);
+        y -= gap;
 
-    SetRect(&g_lay.sec_mon, m, y, m + cw, y + sdip(d, S_SEC_H));
+    SetRect(&g_lay.sec_mon, m, y, m + cw, y + sec);
     y = g_lay.sec_mon.bottom;
     for (k = 0; k < MON_ROWS; k++) {
         SetRect(&g_lay.mon[k], m, y, m + cw, y + row_h);
         y += step;
     }
-    /* "Kur" / "Kaldır" and "Aç" / "Kapat" at the right end of their rows; the value is drawn
-       left of the button. */
-    for (k = MON_DECOY; k <= MON_AUTO; k++) {
-        c = GetDlgItem(d, k == MON_DECOY ? IDC_STATUS_DECOY : IDC_STATUS_AUTOSTART);
+    /* "Kur" / "Kaldır", "Aç" / "Kapat" and the other language at the right end of their rows;
+       the value is drawn left of the button. */
+    for (k = 0; k < MON_ROWS; k++) {
+        c = MON_BUTTON[k] ? GetDlgItem(d, MON_BUTTON[k]) : NULL;
         if (c) {
             int bw = button_width(c), bh = sdip(d, S_BTN_H);
             const RECT *r = &g_lay.mon[k];
@@ -231,15 +247,9 @@ static void toggle_decoys(void)
     wchar_t t[256];
     rules_reload_decoys();
     if (rc != 0)
-        ui_message(g_main, L"Tuzaklar", had ? L"Tuzaklar kaldırılamadı. Ayrıntı Hakkında sayfasındaki "
-                                              L"tanılama kaydında."
-                                            : L"Tuzaklar kurulamadı. Ayrıntı Hakkında sayfasındaki "
-                                              L"tanılama kaydında.", TRUE);
-    else if (!had && paths_format(t, ARRAYSIZE(t),
-                                  L"%d tuzak dosyası kuruldu. Bunlara dokunan her program YÜKSEK uyarı "
-                                  L"verir. Kurulu olan uygulamaların klasörlerine tuzak konmadı.",
-                                  rules_decoy_count()))
-        ui_message(g_main, L"Tuzaklar", t, FALSE);
+        ui_message(g_main, T(S_ST_DECOYS), T(had ? S_ST_DECOYS_NOT_REMOVED : S_ST_DECOYS_NOT_INSTALLED), TRUE);
+    else if (!had && paths_format(t, ARRAYSIZE(t), T(S_ST_DECOYS_INSTALLED), rules_decoy_count()))
+        ui_message(g_main, T(S_ST_DECOYS), t, FALSE);
     refresh_status();
 }
 
@@ -255,10 +265,27 @@ static void toggle_autostart(void)
         hr = g_auto ? autostart_disable() : autostart_enable(exe);
     if (hr == AUTOSTART_E_UNSAFE)
         ui_message(g_main, AUTOSTART_TITLE, AUTOSTART_UNSAFE_TEXT, TRUE);
-    else if (FAILED(hr) && paths_format(t, ARRAYSIZE(t), L"Görev Zamanlayıcı görevi %ls (0x%08lX).",
-                                        g_auto ? L"silinemedi" : L"oluşturulamadı", (unsigned long)hr))
+    else if (FAILED(hr) && paths_format(t, ARRAYSIZE(t), T(S_ST_TASK_FAILED),
+                                        T(g_auto ? S_MAIN_NOT_DELETED : S_MAIN_NOT_CREATED), (unsigned long)hr))
         ui_message(g_main, AUTOSTART_TITLE, t, TRUE);
     refresh_status();
+}
+
+static tw_lang other_lang(void)
+{
+    return lang_get() == LANG_EN ? LANG_TR : LANG_EN;
+}
+
+/* Saves the other language, then switches the whole window; nothing changes if saving failed. */
+static void toggle_lang(void)
+{
+    tw_lang l = other_lang();
+    if (!rules_set_lang(l)) {
+        ui_notice(T(S_ERR_NOT_SAVED), T(S_ERR_INI), TRUE);
+        return;
+    }
+    lang_set(l);
+    ui_relang();
 }
 
 /* If the focused control is about to be hidden, focus moves to the menu (ui.c does the same
@@ -294,10 +321,10 @@ void refresh_status(void)
                         alert_last_logged(&last) ? &last : NULL))
         g_sub[0] = 0;
     if (!etw_lost(&events, &buffers) || !paths_format(g_lost, ARRAYSIZE(g_lost), L"%lu", events))
-        paths_copy(g_lost, ARRAYSIZE(g_lost), L"bilinmiyor");
+        paths_copy(g_lost, ARRAYSIZE(g_lost), T(S_UI_UNKNOWN));
     if (!paths_format(g_decoys, ARRAYSIZE(g_decoys), L"%d", rules_decoy_count()))
         g_decoys[0] = 0;
-    SetDlgItemTextW(d, IDC_STATUS_DECOY, rules_decoy_count() ? L"Kaldır" : L"Kur");
+    SetDlgItemTextW(d, IDC_STATUS_DECOY, T(rules_decoy_count() ? S_UI_REMOVE : S_ST_INSTALL));
     InvalidateRect(GetDlgItem(d, IDC_STATUS_DECOY), NULL, FALSE);
     {
         wchar_t exe[MAX_PATH];
@@ -306,13 +333,15 @@ void refresh_status(void)
         if (autostart_self(exe, MAX_PATH))
             autostart_query(exe, &g_auto); /* FALSE on failure */
     }
-    SetDlgItemTextW(d, IDC_STATUS_AUTOSTART, g_auto ? L"Kapat" : L"Aç");
+    SetDlgItemTextW(d, IDC_STATUS_AUTOSTART, T(g_auto ? S_ST_TURN_OFF : S_ST_TURN_ON));
     InvalidateRect(GetDlgItem(d, IDC_STATUS_AUTOSTART), NULL, FALSE);
+    SetDlgItemTextW(d, IDC_STATUS_LANG, lang_text(other_lang(), S_LANG_NAME));
+    InvalidateRect(GetDlgItem(d, IDC_STATUS_LANG), NULL, FALSE);
 
     for (i = 0; i < g_rows_n; i++) { /* the row text for screen readers */
         wchar_t t[MAX_PATH + 340], u[2 * (MAX_PATH + 340)];
         size_t k, n = 0;
-        if (paths_format(t, ARRAYSIZE(t), L"%ls, %ls. Gör", g_row_text[i], g_row_sub[i])) {
+        if (paths_format(t, ARRAYSIZE(t), T(S_ST_ROW_ACC), g_row_text[i], g_row_sub[i])) {
             for (k = 0; t[k] && n + 2 < ARRAYSIZE(u); k++) { /* '&' would become a mnemonic */
                 u[n++] = t[k];
                 if (t[k] == L'&')
@@ -392,13 +421,10 @@ static void two_lines(HDC dc, UINT dpi, const RECT *r, int left, int right, int 
 
 static void paint_status(HWND d, HDC dc)
 {
-    const wchar_t *const mon_title[MON_ROWS] = { L"Süreç erişimi izleme", L"Kaybolan olay",
-                                                        L"Tuzak dosyası", AUTOSTART_TITLE };
-    static const wchar_t *const mon_sub[MON_ROWS] = {
-        L"Başka programların tarayıcı belleğine erişimini görür", L"Yoğunlukta Windows'un düşürdüğü olaylar",
-        L"Okunduğunda her zaman uyarı veren sahte kimlik dosyaları",
-        L"Oturum açılınca tepside başlar; exe yalnızca yöneticinin yazabildiği klasörde olmalı"
-    };
+    static const str_id mon_title[MON_ROWS] = { S_ST_PROCESS, S_ST_LOST, S_ST_DECOY, S_AUTOSTART_TITLE,
+                                                S_UI_LANGUAGE };
+    static const str_id mon_sub[MON_ROWS] = { S_ST_PROCESS_SUB, S_ST_LOST_SUB, S_ST_DECOY_SUB,
+                                              S_ST_AUTOSTART_SUB, S_ST_LANG_SUB };
     const theme_colors *c = theme_get();
     UINT dpi = GetDpiForWindow(d);
     int pad = sdip(d, S_PAD), eye = sdip(d, S_EYE), k;
@@ -422,35 +448,36 @@ static void paint_status(HWND d, HDC dc)
               TW_FONT_HERO, g_head, g_sub);
     if (g_restricted) {
         t = g_lay.note;
-        text_at(dc, TW_FONT_BODY, dpi, c->text2, RESTRICTED_NOTE, &t, DT_WORDBREAK);
+        text_at(dc, TW_FONT_BODY, dpi, c->text2, T(S_ST_RESTRICTED), &t, DT_WORDBREAK);
     }
     if (g_rows_n) {
         t = g_lay.sec_alerts;
-        t.top += sdip(d, S_SEC_ABOVE);
+        t.top += g_lay.sec_above;
         t.bottom = t.top + sdip(d, S_SEC_TEXT);
-        text_at(dc, TW_FONT_SECTION, dpi, c->text, L"Okunmamış uyarılar", &t, ONE_LINE | DT_VCENTER);
+        text_at(dc, TW_FONT_SECTION, dpi, c->text, T(S_ST_UNREAD), &t, ONE_LINE | DT_VCENTER);
     }
     t = g_lay.sec_mon;
-    t.top += sdip(d, S_SEC_ABOVE);
+    t.top += g_lay.sec_above;
     t.bottom = t.top + sdip(d, S_SEC_TEXT);
-    text_at(dc, TW_FONT_SECTION, dpi, c->text, L"İzleme", &t, ONE_LINE | DT_VCENTER);
+    text_at(dc, TW_FONT_SECTION, dpi, c->text, T(S_ST_MONITORING), &t, ONE_LINE | DT_VCENTER);
 
     for (k = 0; k < MON_ROWS; k++) {
-        const wchar_t *value = k == 0 ? (g_audit_on ? L"Açık" : L"Kapalı") : k == 1 ? g_lost
-                               : k == MON_DECOY ? g_decoys : (g_auto ? L"Açık" : L"Kapalı");
+        const wchar_t *value = k == 0 ? T(g_audit_on ? S_UI_ON : S_UI_OFF) : k == 1 ? g_lost
+                               : k == MON_DECOY ? g_decoys
+                               : k == MON_AUTO  ? T(g_auto ? S_UI_ON : S_UI_OFF)
+                                                : T(S_LANG_NAME);
         SIZE sz = { 0, 0 };
         HGDIOBJ of = SelectObject(dc, theme_font(TW_FONT_BODY, dpi));
         GetTextExtentPoint32W(dc, value, (int)wcslen(value), &sz);
         SelectObject(dc, of);
         t = g_lay.mon[k];
         t.right -= pad;
-        if (k >= MON_DECOY) /* left of the row's button */
-            t.right -= button_width(GetDlgItem(d, k == MON_DECOY ? IDC_STATUS_DECOY : IDC_STATUS_AUTOSTART)) +
-                       sdip(d, 12);
+        if (MON_BUTTON[k]) /* left of the row's button */
+            t.right -= button_width(GetDlgItem(d, MON_BUTTON[k])) + sdip(d, 12);
         t.left = t.right - sz.cx;
         text_at(dc, TW_FONT_BODY, dpi, c->text2, value, &t, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
-        two_lines(dc, dpi, &g_lay.mon[k], g_lay.mon[k].left + pad, t.left - pad, TW_FONT_BODY, mon_title[k],
-                  mon_sub[k]);
+        two_lines(dc, dpi, &g_lay.mon[k], g_lay.mon[k].left + pad, t.left - pad, TW_FONT_BODY, T(mon_title[k]),
+                  T(mon_sub[k]));
     }
 }
 
@@ -476,7 +503,7 @@ static void draw_row(const DRAWITEMSTRUCT *di)
     theme_fill_round(&r, 6.0f * (float)dpi / 96.0f, pressed ? c->sel : c->card, c->border);
     theme_fill_round(&dr, (float)dot / 2.0f, c->high, CLR_INVALID);
     theme_paint_end();
-    draw_button_face(dc, dpi, &btn, pressed ? c->sel : c->card, L"Gör", TW_FONT_SMALL, TRUE, TRUE, FALSE);
+    draw_button_face(dc, dpi, &btn, pressed ? c->sel : c->card, T(S_ST_VIEW), TW_FONT_SMALL, TRUE, TRUE, FALSE);
 
     SetBkMode(dc, TRANSPARENT);
     two_lines(dc, dpi, &r, dr.right + sdip(d, 12), btn.left - sdip(d, 12), TW_FONT_BODY, g_row_text[i],
@@ -549,6 +576,8 @@ INT_PTR CALLBACK status_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
             draw_row_button(di, rules_decoy_count() == 0);
         else if (di->CtlID == IDC_STATUS_AUTOSTART)
             draw_row_button(di, !g_auto);
+        else if (di->CtlID == IDC_STATUS_LANG)
+            draw_row_button(di, FALSE);
         else
             return FALSE;
         return TRUE;
@@ -578,6 +607,10 @@ INT_PTR CALLBACK status_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         }
         if (HIWORD(wp) == BN_CLICKED && LOWORD(wp) == IDC_STATUS_AUTOSTART) {
             toggle_autostart();
+            return TRUE;
+        }
+        if (HIWORD(wp) == BN_CLICKED && LOWORD(wp) == IDC_STATUS_LANG) {
+            toggle_lang();
             return TRUE;
         }
         break;

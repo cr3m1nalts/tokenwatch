@@ -399,7 +399,10 @@ typedef enum { LANG_UNSET = 0, LANG_TR, LANG_EN } tw_lang;
       L"--- %04u-%02u-%02u %02u:%02u:%02u tokenwatch %ls started\n") \
     X(S_MAIN_NO_AUDIT, \
       L"Süreç erişimi izleme kapalı (--no-audit).\n", \
-      L"Process access monitoring is off (--no-audit).\n")
+      L"Process access monitoring is off (--no-audit).\n") \
+    X(S_MAIN_LANG_NOT_SAVED, \
+      L"uyarı: dil seçimi rules.ini'ye yazılamadı; sonraki açılışta yeniden sorulacak\n", \
+      L"warning: could not write the language choice to rules.ini; it will be asked again at the next start\n")
 
 /* proc.c */
 #define LANG_PROC(X) \
@@ -506,6 +509,182 @@ typedef enum { LANG_UNSET = 0, LANG_TR, LANG_EN } tw_lang;
       L"TokenWatch yalnızca yöneticilerin yazabildiği bir klasördeyse Windows açılınca başlatılabilir, örneğin C:\\Program Files\\TokenWatch. Başka bir klasörde herhangi bir program exe'yi değiştirip bir sonraki oturum açılışında yönetici yetkisi alabilir.", \
       L"TokenWatch can start with Windows only from a folder that only administrators can write, such as C:\\Program Files\\TokenWatch. In any other folder, any program could replace the exe and get administrator rights at the next logon.")
 
+/* Window: shared texts, menu and errors (ui.c) */
+#define LANG_SHELL(X) \
+    X(S_TAB_STATUS, L"Durum", L"Status") \
+    X(S_TAB_ALERTS, L"Uyarılar", L"Alerts") \
+    X(S_TAB_HISTORY, L"Güvenlik Geçmişi", L"Security History") \
+    X(S_TAB_RULES, L"İzin ve Filtreler", L"Allow and Filters") \
+    X(S_TAB_ABOUT, L"Hakkında", L"About") \
+    X(S_UI_UNKNOWN, L"bilinmiyor", L"unknown") \
+    X(S_UI_ON, L"Açık", L"On") \
+    X(S_UI_OFF, L"Kapalı", L"Off") \
+    X(S_UI_OK, L"Tamam", L"OK") \
+    X(S_UI_REMOVE, L"Kaldır", L"Remove") \
+    X(S_COL_TIME, L"Zaman", L"Time") \
+    X(S_COL_SEVERITY, L"Önem", L"Severity") \
+    X(S_COL_WHAT, L"Ne oldu", L"What happened") \
+    X(S_COL_PROGRAM, L"Program", L"Program") \
+    X(S_COL_ACTION, L"Eylem", L"Action") \
+    X(S_COL_RULE, L"Kural", L"Rule") \
+    X(S_COL_FILE, L"Dosya", L"File") \
+    X(S_ERR_NOT_SAVED, L"Ayar kaydedilemedi", L"Could not save the setting") \
+    X(S_ERR_INI_ANSI, \
+      L"rules.ini eski biçimde (ANSI). Türkçe karakterli yol yazılamıyor; dosyayı UTF-16 olarak kaydedin.", \
+      L"rules.ini is in the old format (ANSI). A path with non-ASCII letters cannot be written; save the file as UTF-16.") \
+    X(S_ERR_NO_RULE, L"Kural bulunamadı.", L"Rule not found.") \
+    X(S_ERR_ALLOW_FULL, L"Bu kural için izin listesi dolu.", L"The allow list of this rule is full.") \
+    X(S_ERR_LIST_LONG, \
+      L"rules.ini'deki liste çok uzun; dosyayı elle düzenleyin.", \
+      L"The list in rules.ini is too long; edit the file by hand.") \
+    X(S_ERR_BAD_PATH, \
+      L"Geçersiz yol: tam bir dosya yolu olmalı ve % işareti içermemeli.", \
+      L"Invalid path: it must be a full file path with no % in it.") \
+    X(S_ERR_INI_CODE, L"rules.ini yazılamadı (hata %lu).", L"Could not write rules.ini (error %lu).") \
+    X(S_ERR_INI, L"rules.ini yazılamadı.", L"Could not write rules.ini.")
+
+/* Status page (ui_status.c) */
+#define LANG_STATUS_PAGE(X) \
+    X(S_ST_RESTRICTED, \
+      L"Süreç erişimi izleme açılamadı: başka programların tarayıcı belleğine erişimi görülmez.", \
+      L"Process access monitoring is off: other programs' access to browser memory is not seen.") \
+    X(S_ST_UNKNOWN_PROGRAM, L"Bilinmeyen program", L"Unknown program") \
+    X(S_ST_ROW, L"%ls, %ls verisini %ls", L"%ls, %ls data: %ls") \
+    X(S_ST_ROW_ACC, L"%ls, %ls. Gör", L"%ls, %ls. View") \
+    X(S_ST_VIEW, L"Gör", L"View") \
+    X(S_ST_MORE, L"+%d uyarı daha", L"+%d more") \
+    X(S_ST_UNREAD, L"Okunmamış uyarılar", L"Unread alerts") \
+    X(S_ST_MONITORING, L"İzleme", L"Monitoring") \
+    X(S_ST_PROCESS, L"Süreç erişimi izleme", L"Process access monitoring") \
+    X(S_ST_PROCESS_SUB, \
+      L"Başka programların tarayıcı belleğine erişimini görür", \
+      L"Sees other programs' access to browser memory") \
+    X(S_ST_LOST, L"Kaybolan olay", L"Lost events") \
+    X(S_ST_LOST_SUB, \
+      L"Yoğunlukta Windows'un düşürdüğü olaylar", \
+      L"Events Windows dropped under load") \
+    X(S_ST_DECOY, L"Tuzak dosyası", L"Decoy files") \
+    X(S_ST_DECOY_SUB, \
+      L"Okunduğunda her zaman uyarı veren sahte kimlik dosyaları", \
+      L"Fake credential files that always alert when read") \
+    X(S_ST_AUTOSTART_SUB, \
+      L"Oturum açılınca tepside başlar; exe yalnızca yöneticinin yazabildiği klasörde olmalı", \
+      L"Starts in the tray at logon; the exe must be in a folder only administrators can write") \
+    X(S_ST_LANG_SUB, \
+      L"Pencerenin, bildirimlerin ve yeni uyarıların dili", \
+      L"For the window, notifications and new alerts") \
+    X(S_ST_INSTALL, L"Kur", L"Install") \
+    X(S_ST_TURN_ON, L"Aç", L"Turn on") \
+    X(S_ST_TURN_OFF, L"Kapat", L"Turn off") \
+    X(S_ST_DECOYS, L"Tuzaklar", L"Decoys") \
+    X(S_ST_DECOYS_NOT_REMOVED, \
+      L"Tuzaklar kaldırılamadı. Ayrıntı Hakkında sayfasındaki tanılama kaydında.", \
+      L"Could not remove the decoys. Details are in the diagnostics log on the About page.") \
+    X(S_ST_DECOYS_NOT_INSTALLED, \
+      L"Tuzaklar kurulamadı. Ayrıntı Hakkında sayfasındaki tanılama kaydında.", \
+      L"Could not install the decoys. Details are in the diagnostics log on the About page.") \
+    X(S_ST_DECOYS_INSTALLED, \
+      L"%d tuzak dosyası kuruldu. Bunlara dokunan her program YÜKSEK uyarı verir. Kurulu olan uygulamaların klasörlerine tuzak konmadı.", \
+      L"Decoy files installed: %d. Every program that touches them raises a HIGH alert. No decoys were put in the folders of installed apps.") \
+    X(S_ST_TASK_FAILED, \
+      L"Görev Zamanlayıcı görevi %ls (0x%08lX).", \
+      L"The Task Scheduler task %ls (0x%08lX).")
+
+/* Alerts page and its allow dialog (ui_alerts.c) */
+#define LANG_ALERTS_PAGE(X) \
+    X(S_AL_DETAILS, L"Ayrıntı", L"Details") \
+    X(S_AL_OPEN, L"Dosya konumunu aç", L"Open file location") \
+    X(S_AL_ALLOW, L"Bu programa izin ver…", L"Allow this program…") \
+    X(S_AL_ALLOW_DLL, L"Bu DLL'e izin ver…", L"Allow this DLL…") \
+    X(S_AL_READ, L"Okundu", L"Mark as read") \
+    X(S_AL_NOT_VERIFIED, L"doğrulanamadı", L"not verified") \
+    X(S_AL_UNSIGNED, L"imzasız", L"unsigned") \
+    X(S_AL_SIGNER, L"imzacı %ls", L"signed by %ls") \
+    X(S_AL_SIGNER_UNKNOWN, L"imzacı bilinmiyor", L"signer unknown") \
+    X(S_AL_PROGRAM_UNKNOWN, L"Program: bilinmiyor\r\n", L"Program: unknown\r\n") \
+    X(S_AL_PROGRAM_SIG, \
+      L"Program: %ls\r\nPID: %lu\r\nİmza: %ls\r\n", \
+      L"Program: %ls\r\nPID: %lu\r\nSignature: %ls\r\n") \
+    X(S_AL_PROGRAM, L"Program: %ls\r\nPID: %lu\r\n", L"Program: %ls\r\nPID: %lu\r\n") \
+    X(S_AL_TARGET, L"Dosya/hedef: %ls\r\n", L"File/target: %ls\r\n") \
+    X(S_AL_OWN_NOTICE, \
+      L"TokenWatch'ın kendi uyarısı: %ls\r\n\r\nNeden: %ls\r\n", \
+      L"TokenWatch's own alert: %ls\r\n\r\nReason: %ls\r\n") \
+    X(S_AL_DLL_SIG, L"DLL imzası: %ls\r\n", L"DLL signature: %ls\r\n") \
+    X(S_AL_WHY, L"Neden: %ls\r\n", L"Reason: %ls\r\n") \
+    X(S_AL_USE_PHONE, \
+      L"\r\nBu adımları mümkünse telefondan yapın: zararlı hâlâ çalışıyor olabilir.\r\n", \
+      L"\r\nDo these steps on your phone if you can: the malware may still be running.\r\n") \
+    X(S_AL_UNSIGNED_HINT, \
+      L"\r\nİmzasız program: pencereden izin verilemez. Gerçekten gerekiyorsa rules.ini'yi yönetici olarak elle düzenleyin.\r\n", \
+      L"\r\nUnsigned program: it cannot be allowed from the window. If you really need it, edit rules.ini by hand as administrator.\r\n") \
+    X(S_AL_CONFIRM_TITLE, L"İzin ver?", L"Allow?") \
+    X(S_AL_CONFIRM_YES, L"İzin ver", L"Allow") \
+    X(S_AL_CONFIRM_NO, L"Vazgeç", L"Cancel") \
+    X(S_AL_LABEL_APP, L"İzin verilecek program:", L"Program to allow:") \
+    X(S_AL_LABEL_DLL, L"İzin verilecek DLL:", L"DLL to allow:") \
+    X(S_AL_LABEL_DLLS, \
+      L"İzin verilecek DLL'ler (%d, aynı programdan):", \
+      L"DLLs to allow (%d, from the same program):") \
+    X(S_AL_CONFIRM_DLLS, \
+      L"Seçili DLL'in imzası: %ls\n\nBu DLL'ler yalnızca şu anki içerikleriyle %ls için sessize alınır. Biri değişirse yine uyarı gelir.\n\nBu dosyaları tanımıyorsanız izin vermeyin.", \
+      L"Signature of the selected DLL: %ls\n\nThese DLLs are silenced only with their current content, for %ls. If one changes, it alerts again.\n\nIf you do not know these files, do not allow them.") \
+    X(S_AL_CONFIRM_DLL, \
+      L"İmza: %ls\nSHA-256: %ls\n\nBu DLL yalnızca bu içerikle %ls için sessize alınır. Dosya değişirse yine uyarı gelir.\n\nBu dosyayı tanımıyorsanız izin vermeyin.", \
+      L"Signature: %ls\nSHA-256: %ls\n\nThis DLL is silenced only with this content, for %ls. If the file changes, it alerts again.\n\nIf you do not know this file, do not allow it.") \
+    X(S_AL_CONFIRM_APP, \
+      L"İmza: %ls\n\nBu program sadece %ls dosyalarına ve süreçlerine erişebilecek. Diğer uygulamalara dokunursa yine uyarı gelir.\n\nBu programı ya da imzalayanı tanımıyorsanız izin vermeyin.", \
+      L"Signature: %ls\n\nThis program will have access only to the files and processes of %ls. If it touches other apps, it alerts again.\n\nIf you do not know this program or its signer, do not allow it.") \
+    X(S_AL_TRUST_SIGNER, \
+      L"Ayrıca bu imzalayana güven: %ls (imzaladığı her DLL %ls için sessize alınır, güncellemeler dahil)", \
+      L"Also trust this signer: %ls (every DLL it signs is silenced for %ls, updates included)") \
+    X(S_AL_NOT_ALLOWED, L"İzin verilemedi", L"Could not allow") \
+    X(S_AL_SOME_NOT_ALLOWED, L"Bazılarına izin verilmedi", L"Some were not allowed") \
+    X(S_AL_SOME_CHANGED, \
+      L"Bir ya da daha fazla dosya uyarıdan sonra değişti ya da okunamadı; onlara izin verilmedi.", \
+      L"One or more files changed after the alert or could not be read; they were not allowed.") \
+    X(S_AL_OPEN_FAILED, L"Dosya konumu açılamadı", L"Could not open the file location")
+
+/* History page (ui_history.c) */
+#define LANG_HISTORY_PAGE(X) \
+    X(S_HI_NOTE, L"Ayrıntı için satıra çift tıklayın.", L"Double-click a row for details.") \
+    X(S_HI_ALL, L"Tümü", L"All") \
+    X(S_HI_HIGH, L"Sadece YÜKSEK", L"HIGH only") \
+    X(S_HI_WEEK, L"Son 7 gün", L"Last 7 days") \
+    X(S_HI_LINE, L"%ls: %ls\r\nKural: %ls\r\n", L"%ls: %ls\r\nRule: %ls\r\n") \
+    X(S_HI_DETAIL_TITLE, L"Olay ayrıntısı", L"Event details")
+
+/* Allow and filter page (ui_rules.c) */
+#define LANG_RULES_PAGE(X) \
+    X(S_RU_ALLOWED, L"İzin verdiğiniz programlar", L"Programs you allowed") \
+    X(S_RU_PROTECTED, L"Korunan uygulamalar", L"Protected apps") \
+    X(S_RU_ADVANCED, L"Gelişmiş", L"Advanced") \
+    X(S_RU_NOT_INSTALLED, L"Kurulu değil", L"Not installed") \
+    X(S_RU_RAW, L"Ham disk erişimini kaydet", L"Log raw disk access") \
+    X(S_RU_RAW_SUB, \
+      L"Gürültülü: diski doğrudan okuyan her programı kaydeder", \
+      L"Noisy: logs every program that reads the disk directly") \
+    X(S_RU_ALL_APPS, L"tümü", L"all") \
+    X(S_RU_APP, L"Uygulama: %ls", L"App: %ls") \
+    X(S_RU_NOT_REMOVED, L"İzin kaldırılamadı", L"Could not remove the permission")
+
+/* About page (ui_about.c) */
+#define LANG_ABOUT_PAGE(X) \
+    X(S_AB_DESC, \
+      L"TokenWatch, tarayıcı ve uygulama kimlik bilgisi dosyalarına yetkisiz erişimi izleyen ve haber veren yerel bir araçtır. Erişimi engellemez.", \
+      L"TokenWatch is a local tool that watches for unauthorized access to browser and app credential files and tells you about it. It does not block access.") \
+    X(S_AB_PRIVACY, \
+      L"Tamamen yerel çalışır: ağ kodu, sunucu ve telemetri yoktur. Kayıtlar yalnızca %ProgramData%\\TokenWatch klasöründe tutulur.", \
+      L"It runs entirely locally: no network code, no server, no telemetry. Logs are kept only in the %ProgramData%\\TokenWatch folder.") \
+    X(S_AB_NO_LOG, L"Henüz kayıt yok.", L"No log yet.") \
+    X(S_AB_VERSION, L"Sürüm %ls", L"Version %ls") \
+    X(S_AB_LICENSE, L"Lisans: MIT", L"License: MIT") \
+    X(S_AB_SOURCE, L"Kaynak kod", L"Source code") \
+    X(S_AB_LOG, \
+      L"Tanılama kaydı (hata bildirirken kopyalayın)", \
+      L"Diagnostics log (copy when reporting a bug)") \
+    X(S_AB_COPY, L"Kopyala", L"Copy")
+
 #define LANG_STRINGS(X) \
     LANG_SEVERITY(X)    \
     LANG_ACTIONS(X)     \
@@ -523,7 +702,13 @@ typedef enum { LANG_UNSET = 0, LANG_TR, LANG_EN } tw_lang;
     LANG_PROCGUARD(X) \
     LANG_DLLCHECK(X) \
     LANG_ETW(X) \
-    LANG_AUTOSTART(X)
+    LANG_AUTOSTART(X) \
+    LANG_SHELL(X) \
+    LANG_STATUS_PAGE(X) \
+    LANG_ALERTS_PAGE(X) \
+    LANG_HISTORY_PAGE(X) \
+    LANG_RULES_PAGE(X) \
+    LANG_ABOUT_PAGE(X)
 
 #define LANG_ID(id, tr, en) id,
 typedef enum {
@@ -555,6 +740,12 @@ typedef enum {
     LANG_DLLCHECK(LANG_ID)
     LANG_ETW(LANG_ID)
     LANG_AUTOSTART(LANG_ID)
+    LANG_SHELL(LANG_ID)
+    LANG_STATUS_PAGE(LANG_ID)
+    LANG_ALERTS_PAGE(LANG_ID)
+    LANG_HISTORY_PAGE(LANG_ID)
+    LANG_RULES_PAGE(LANG_ID)
+    LANG_ABOUT_PAGE(LANG_ID)
     S_COUNT
 } str_id;
 #undef LANG_ID

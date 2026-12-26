@@ -436,6 +436,11 @@ LONG dllguard_dropped(void)
     return n;
 }
 
+BOOL dllguard_is_dll_action(const wchar_t *action)
+{
+    return lang_is(action, S_ACT_DLL_SUSPECT) || lang_is(action, S_ACT_DLL_UNVERIFIED);
+}
+
 BOOL dllguard_same_dll(const wchar_t *alert_sha, const wchar_t *now_sha, const wchar_t *dn,
                        const wchar_t *now_dn)
 {
