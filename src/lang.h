@@ -75,7 +75,7 @@ typedef enum { LANG_UNSET = 0, LANG_TR, LANG_EN } tw_lang;
       L"process table full: %ld processes not recorded; treated as unknown, DLL checks skipped") \
     X(S_WHY_LOST_SIGNERS, \
       L"imzacı tablosu doldu: %ld imzalı süreç imzasız sayıldı", \
-      L"signer table full: %ld signed treated as unsigned") \
+      L"signer table full: %ld processes seen as unsigned") \
     X(S_WHY_LOST_ETW, \
       L"ETW: son %d sn: %lu olay, %lu tampon kayboldu; bu sürede dosya okumaları görülmemiş olabilir", \
       L"ETW: last %d s: %lu events, %lu buffers lost; file reads in that time may be missed") \
@@ -84,7 +84,7 @@ typedef enum { LANG_UNSET = 0, LANG_TR, LANG_EN } tw_lang;
       L"AppData is redirected to another folder for this account; both places are monitored. If you did not do this, a program may be evading monitoring") \
     X(S_WHY_STOP_SQUATTED, \
       L"başka bir program Global\\TokenWatch-stop nesnesini önce oluşturdu; izleme sürüyor ama tokenwatch --stop bu oturumu durduramaz", \
-      L"another program created Global\\TokenWatch-stop first; monitoring continues, but tokenwatch --stop cannot stop it") \
+      L"another program created Global\\TokenWatch-stop first; monitoring continues, but tokenwatch --stop cannot stop this run") \
     X(S_WHY_ETW_STOPPED, \
       L"ETW oturumu beklenmedik şekilde kapandı; TokenWatch artık izlemiyor", \
       L"the ETW session closed unexpectedly; TokenWatch no longer monitors")
@@ -547,12 +547,13 @@ typedef enum { LANG_UNSET = 0, LANG_TR, LANG_EN } tw_lang;
 #define LANG_STATUS_PAGE(X) \
     X(S_ST_RESTRICTED, \
       L"Süreç erişimi izleme açılamadı: başka programların tarayıcı belleğine erişimi görülmez.", \
-      L"Process access monitoring is off: other programs' access to browser memory is not seen.") \
+      L"Process access monitoring could not start: other programs' access to browser memory is not seen.") \
     X(S_ST_UNKNOWN_PROGRAM, L"Bilinmeyen program", L"Unknown program") \
     X(S_ST_ROW, L"%ls, %ls verisini %ls", L"%ls, %ls data: %ls") \
     X(S_ST_ROW_ACC, L"%ls, %ls. Gör", L"%ls, %ls. View") \
     X(S_ST_VIEW, L"Gör", L"View") \
     X(S_ST_MORE, L"+%d uyarı daha", L"+%d more") \
+    X(S_ST_VIEW_N, L"%d uyarıyı gör", L"View %d") \
     X(S_ST_UNREAD, L"Okunmamış uyarılar", L"Unread alerts") \
     X(S_ST_MONITORING, L"İzleme", L"Monitoring") \
     X(S_ST_PROCESS, L"Süreç erişimi izleme", L"Process access monitoring") \

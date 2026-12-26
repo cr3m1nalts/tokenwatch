@@ -184,7 +184,7 @@ void layout_status(HWND d)
             SIZE sz = { 0, 0 };
             HDC dc = GetDC(d);
             int bw, bh = sdip(d, S_MORE_H), ty = g_lay.sec_alerts.top + g_lay.sec_above;
-            if (!paths_format(t, ARRAYSIZE(t), T(S_ST_MORE), g_unread - shown))
+            if (!paths_format(t, ARRAYSIZE(t), T(shown ? S_ST_MORE : S_ST_VIEW_N), g_unread - shown))
                 t[0] = 0;
             SetWindowTextW(c, t);
             if (dc) {

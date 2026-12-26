@@ -89,19 +89,19 @@ static int set_autostart(BOOL on)
    became writable by non-admins since it was set up (or the path is gone, or now goes
    through a link), turn the task off instead of keeping it. The task's own path is checked,
    whichever exe runs now. This catches an ACL that changed, not an exe already swapped (that
-   one runs its own code). This run goes on: starting by hand from any folder is allowed. */
-static void check_autostart(void)
+   one runs its own code). This run goes on: starting by hand from any folder is allowed.
+   Returns the notice to show, S_COUNT for none. */
+static str_id check_autostart(void)
 {
     BOOL exists = FALSE, safe = TRUE;
     HRESULT hr;
 
     if (FAILED(autostart_check_task(&exists, &safe)) || safe)
-        return;
+        return S_COUNT;
     hr = autostart_disable();
     fwprintf(stderr, T(S_MAIN_TASK_UNSAFE),
              T(SUCCEEDED(hr) ? S_MAIN_TURNED_OFF : S_MAIN_NOT_TURNED_OFF), (unsigned long)hr);
-    ui_notice(AUTOSTART_TITLE,
-              T(SUCCEEDED(hr) ? S_MAIN_TASK_UNSAFE_OFF : S_MAIN_TASK_UNSAFE_STUCK), TRUE);
+    return SUCCEEDED(hr) ? S_MAIN_TASK_UNSAFE_OFF : S_MAIN_TASK_UNSAFE_STUCK;
 }
 
 static void dispatch(tw_event *ev)
@@ -414,8 +414,26 @@ static VOID CALLBACK lost_timer(HWND hwnd, UINT msg, UINT_PTR id, DWORD time)
     check_lost();
 }
 
-/* TRUE if it ended because the ETW session did, not on a stop request. */
-static BOOL main_loop(void)
+/* First start: Turkish or English. Closed: the default stays and the next start asks again. */
+static void ask_language(void)
+{
+    tw_lang chosen;
+    if (rules_lang() != LANG_UNSET)
+        return;
+    chosen = ui_ask_language(lang_get(), etw_thread());
+    if (chosen == LANG_UNSET)
+        return;
+    lang_set(chosen);
+    ui_relang();
+    if (!rules_set_lang(chosen)) {
+        fwprintf(stderr, T(S_MAIN_LANG_NOT_SAVED));
+        ui_notice(T(S_ERR_NOT_SAVED), T(S_ERR_INI), TRUE);
+    }
+}
+
+/* notice: from check_autostart, shown after the language question. TRUE if it ended because
+   the ETW session did, not on a stop request. */
+static BOOL main_loop(str_id notice)
 {
     HANDLE waits[3];
     MSG msg;
@@ -426,6 +444,11 @@ static BOOL main_loop(void)
 
     if (!timer)
         fwprintf(stderr, T(S_MAIN_NO_TIMER), GetLastError());
+    /* Modal, but monitoring already runs: posted messages drain the alerts, the timer above
+       checks for losses. */
+    ask_language();
+    if (notice != S_COUNT && WaitForSingleObject(g_stop_event, 0) != WAIT_OBJECT_0)
+        ui_notice(AUTOSTART_TITLE, T(notice), TRUE);
     waits[0] = g_stop_event;
     waits[1] = etw_thread();
     waits[2] = alert_queue_event();
@@ -583,6 +606,7 @@ static int run(void)
     HANDLE scan = NULL;
     BOOL dll_ok, stop_squatted = FALSE, etw_ended;
     wchar_t twdir[MAX_PATH];
+    str_id notice;
 
     /* Check first, so a non-elevated run creates nothing under %ProgramData%. */
     if (!is_elevated()) {
@@ -637,16 +661,8 @@ static int run(void)
         return 1;
     }
     rules_init();
-    if (rules_lang() != LANG_UNSET) {
+    if (rules_lang() != LANG_UNSET)
         lang_set(rules_lang());
-    } else {
-        tw_lang chosen = ui_ask_language(lang_get());
-        if (chosen != LANG_UNSET) { /* closed: keep the default, ask again next time */
-            lang_set(chosen);
-            if (!rules_set_lang(chosen))
-                fwprintf(stderr, T(S_MAIN_LANG_NOT_SAVED));
-        }
-    }
     rules_set_signature_check(proc_process_signed);
     print_rules();
     if (!alert_init()) {
@@ -680,7 +696,7 @@ static int run(void)
         st.audit_ok = etw_audit_enabled();
         ui_set_status(&st);
     }
-    check_autostart();
+    notice = check_autostart();
     if (rules_appdata_redirected()) {
         decision d = { SEV_ORTA, T(S_ACT_APPDATA), rules_etw_lost(), NULL, NULL, 0,
                        T(S_WHY_APPDATA) };
@@ -702,7 +718,7 @@ static int run(void)
     fputws(T(S_MAIN_MONITORING), stdout);
     fflush(stdout);
 
-    etw_ended = main_loop();
+    etw_ended = main_loop(notice);
     etw_stop();
     /* Stop wakes a scan waiting for queue space; it then ends at its next post. */
     dllguard_stop();

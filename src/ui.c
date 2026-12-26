@@ -329,6 +329,11 @@ void ui_message(HWND owner, const wchar_t *title, const wchar_t *text, BOOL erro
 
 /* ---- First start: Turkish or English --------------------------------------------------- */
 
+#define LANG_TIMER 1
+#define LANG_TIMER_MS 250
+
+static HANDLE g_lang_ended; /* ui_ask_language's ended */
+
 static INT_PTR CALLBACK lang_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
 {
     INT_PTR res;
@@ -346,8 +351,14 @@ static INT_PTR CALLBACK lang_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         /* As in the allow dialog: a private default id, so Enter acts on the focused button. */
         SendMessageW(dlg, DM_SETDEFID, IDC_CONFIRM_ENTER, 0);
         SetFocus(suggested);
+        SetTimer(dlg, LANG_TIMER, LANG_TIMER_MS, NULL);
         return FALSE;
     }
+    case WM_TIMER: /* main_loop, which waits for these, does not run meanwhile */
+        if (WaitForSingleObject(g_stop, 0) == WAIT_OBJECT_0 ||
+            WaitForSingleObject(g_lang_ended, 0) == WAIT_OBJECT_0)
+            EndDialog(dlg, LANG_UNSET);
+        return TRUE;
     case WM_DRAWITEM:
         draw_button((const DRAWITEMSTRUCT *)lp, wp == (WPARAM)GetWindowLongPtrW(dlg, DWLP_USER));
         return TRUE;
@@ -367,21 +378,12 @@ static INT_PTR CALLBACK lang_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
     return FALSE;
 }
 
-/* Theme colors and their brushes: every themed dialog needs them, also before ui_init. */
-static void init_theme(void)
-{
-    if (g_bg)
-        return;
-    theme_refresh();
-    g_bg = CreateSolidBrush(theme_get()->bg); /* before the first WM_CTLCOLOR* */
-    g_card = CreateSolidBrush(theme_get()->card);
-}
-
-tw_lang ui_ask_language(tw_lang suggested)
+/* Owned by the main window (hidden or not), which stays disabled and below the question. */
+tw_lang ui_ask_language(tw_lang suggested, HANDLE ended)
 {
     INT_PTR r;
-    init_theme();
-    r = DialogBoxParamW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_LANG), NULL, lang_proc, (LPARAM)suggested);
+    g_lang_ended = ended;
+    r = DialogBoxParamW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_LANG), g_main, lang_proc, (LPARAM)suggested);
     return r == LANG_TR || r == LANG_EN ? (tw_lang)r : LANG_UNSET; /* -1: could not open */
 }
 
@@ -935,6 +937,7 @@ void ui_relang(void)
     alert_rec keep;
     BOOL sel;
 
+    alert_update_tip();
     if (!g_main)
         return;
     sel = selected_alert(&keep);
@@ -949,7 +952,6 @@ void ui_relang(void)
     refresh_history(FALSE);
     refresh_rules();
     update_about();
-    alert_update_tip();
     RedrawWindow(g_main, NULL, NULL, RDW_ALLCHILDREN | RDW_INVALIDATE | RDW_ERASE);
 }
 
@@ -982,6 +984,9 @@ static void init_shell(HWND dlg)
 
 static void show_main(int page)
 {
+    /* An open modal dialog, else the window itself; asked before showing activates the window. */
+    HWND top = GetLastActivePopup(g_main);
+
     if (page >= 0) {
         ui_select_page(page);
     } else if (g_page == TAB_ABOUT) {
@@ -993,7 +998,7 @@ static void show_main(int page)
     }
     refresh_alerts(NULL);
     ShowWindow(g_main, IsIconic(g_main) ? SW_RESTORE : SW_SHOW);
-    SetForegroundWindow(g_main);
+    SetForegroundWindow(top);
 }
 
 static BOOL CALLBACK forward_syscolor(HWND h, LPARAM lp)
@@ -1137,7 +1142,9 @@ BOOL ui_init(HANDLE stop_event)
     g_com_ok = SUCCEEDED(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
 
     g_stop = stop_event;
-    init_theme();
+    theme_refresh();
+    g_bg = CreateSolidBrush(theme_get()->bg); /* before the first WM_CTLCOLOR* */
+    g_card = CreateSolidBrush(theme_get()->card);
     if (!CreateDialogParamW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_MAIN), NULL, main_proc, 0))
         return FALSE;
     alert_set_tray_callback(on_tray);

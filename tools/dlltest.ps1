@@ -102,7 +102,7 @@ $dll = "$app\tw_test.dll"
 New-Variant $dll $null
 
 # UTF-16 with BOM. The exclude is there from the start so step 6 needs no second edit.
-[IO.File]::WriteAllText($ini, "[rule dlltest]`r`nprefix=$data`r`nleaves=*`r`nallow=$app`r`n[allow dlltest]`r`nexclude=$sub`r`n", [Text.Encoding]::Unicode)
+[IO.File]::WriteAllText($ini, "[global]`r`nlang=tr`r`n[rule dlltest]`r`nprefix=$data`r`nleaves=*`r`nallow=$app`r`n[allow dlltest]`r`nexclude=$sub`r`n", [Text.Encoding]::Unicode)
 Set-Content -LiteralPath $own -Value (Get-FileHash -LiteralPath $ini -Algorithm SHA256).Hash
 
 function Start-TW {

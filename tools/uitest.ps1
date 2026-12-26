@@ -84,7 +84,7 @@ Copy-Item "$Bin\fake_reader.exe" $fr4
 Copy-Item "$Bin\fake_reader.exe" $fr5
 
 # Hand-written allow in %VAR% form (tests the unallow %VAR% fix). UTF-16 with BOM.
-[IO.File]::WriteAllText($ini, "[allow chrome]`r`nallow=%ProgramData%\TokenWatch\elle-izin.exe`r`n", [Text.Encoding]::Unicode)
+[IO.File]::WriteAllText($ini, "[global]`r`nlang=tr`r`n[allow chrome]`r`nallow=%ProgramData%\TokenWatch\elle-izin.exe`r`n", [Text.Encoding]::Unicode)
 
 # Starts tokenwatch with the fake profile dirs, set only around the child start.
 function Start-TW([string[]]$extra) {
