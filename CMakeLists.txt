@@ -30,6 +30,7 @@ add_library(twcore STATIC
   src/history.c
   src/status.c
   src/dllguard.c
+  src/lang.c
 )
 target_link_libraries(twcore PUBLIC advapi32 shell32 user32 ole32)
 
@@ -68,7 +69,7 @@ add_executable(dll_loader tools/dll_loader.c)
 add_executable(flood_probe tools/flood_probe.c)
 
 enable_testing()
-foreach(t test_paths test_detect test_alert test_decoy test_rules test_history test_status test_dllguard)
+foreach(t test_paths test_detect test_alert test_decoy test_rules test_history test_status test_dllguard test_lang)
   add_executable(${t} tests/${t}.c)
   target_link_libraries(${t} PRIVATE twcore)
   add_test(NAME ${t} COMMAND ${t})
