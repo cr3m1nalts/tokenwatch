@@ -797,16 +797,25 @@ static void open_log(BOOL rotate)
     }
 }
 
+/* Until then, and if the folder cannot be secured, messages are in the Windows language.
+   open_log's folder check is not enough: it is skipped with a console and fails silently. */
+static void read_saved_lang(void)
+{
+    wchar_t dir[MAX_PATH];
+    tw_lang saved;
+    if (!is_elevated() || !paths_expand_vars(L"%ProgramData%\\TokenWatch", dir, MAX_PATH) ||
+        !paths_ensure_private_dir(dir))
+        return;
+    saved = rules_read_lang(NULL, TRUE);
+    if (saved != LANG_UNSET)
+        lang_set(saved);
+}
+
 int wmain(int argc, wchar_t **argv)
 {
     lang_set(lang_from_ui(GetUserDefaultUILanguage()));
     /* Later loads (COM, the shell) also skip the exe's folder; see /DEPENDENTLOADFLAG. */
     SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
-    { /* after it: finding %ProgramData% loads shell DLLs */
-        tw_lang saved = rules_read_lang(NULL);
-        if (saved != LANG_UNSET)
-            lang_set(saved);
-    }
     if (GetStdHandle(STD_ERROR_HANDLE)) {
         _setmode(_fileno(stdout), _O_U16TEXT);
         _setmode(_fileno(stderr), _O_U16TEXT);
@@ -819,6 +828,7 @@ int wmain(int argc, wchar_t **argv)
         wprintf(L"tokenwatch %ls\n", TW_VERSION);
         return 0;
     }
+    read_saved_lang();
     if (argc == 1)
         return run();
     if (argc == 2 && wcscmp(argv[1], L"--stop") == 0)

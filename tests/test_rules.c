@@ -1200,19 +1200,51 @@ static void test_rules_lang_read(void)
 static void test_rules_read_lang(void)
 {
     setup(FALSE);
-    CHECK(rules_read_lang(g_ini) == LANG_UNSET); /* no file */
+    CHECK(rules_read_lang(g_ini, FALSE) == LANG_UNSET); /* no file */
     write_ini(L"[global]\nraw_disk=1\nlang=en\n");
-    CHECK(rules_read_lang(g_ini) == LANG_EN);
+    CHECK(rules_read_lang(g_ini, FALSE) == LANG_EN);
     CHECK(rules_lang() == LANG_UNSET && !rules_raw_disk_enabled()); /* nothing else applied */
     write_ini(L"[global]\nlang=TR\n");
-    CHECK(rules_read_lang(g_ini) == LANG_TR);
+    CHECK(rules_read_lang(g_ini, FALSE) == LANG_TR);
     write_ini(L"[global]\nlang=english-and-more-than-the-buffer\n");
-    CHECK(rules_read_lang(g_ini) == LANG_UNSET);
+    CHECK(rules_read_lang(g_ini, FALSE) == LANG_UNSET);
     write_ini(L"[rule-off]\nlang=en\n");
-    CHECK(rules_read_lang(g_ini) == LANG_UNSET);
+    CHECK(rules_read_lang(g_ini, FALSE) == LANG_UNSET);
     DeleteFileW(g_ini);
     CHECK(rules_set_lang(LANG_EN)); /* UTF-16, as the window writes it */
-    CHECK(rules_read_lang(g_ini) == LANG_EN);
+    CHECK(rules_read_lang(g_ini, FALSE) == LANG_EN);
+    DeleteFileW(g_ini);
+}
+
+static DWORD WINAPI read_lang_thread(LPVOID out)
+{
+    *(tw_lang *)out = rules_read_lang(g_ini, TRUE);
+    return 0;
+}
+
+/* A non-admin's file is not read at all: a lock on it would block the start for ever. */
+static void test_rules_read_lang_locked(void)
+{
+    tw_lang l = LANG_EN;
+    OVERLAPPED at = { 0 };
+    HANDLE f, th;
+
+    setup(FALSE);
+    write_ini(L"[global]\nlang=en\n");
+    CHECK(rules_read_lang(g_ini, TRUE) == LANG_UNSET);
+    f = CreateFileW(g_ini, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                    NULL, OPEN_EXISTING, 0, NULL);
+    CHECK(f != INVALID_HANDLE_VALUE);
+    CHECK(LockFileEx(f, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, MAXDWORD, 0, &at));
+    th = CreateThread(NULL, 0, read_lang_thread, &l, 0, NULL);
+    CHECK(th != NULL);
+    CHECK(th && WaitForSingleObject(th, 5000) == WAIT_OBJECT_0);
+    CloseHandle(f); /* drops the lock, so a thread that did block ends too */
+    if (th) {
+        WaitForSingleObject(th, 5000);
+        CloseHandle(th);
+    }
+    CHECK(l == LANG_UNSET);
     DeleteFileW(g_ini);
 }
 
@@ -1291,6 +1323,7 @@ int main(void)
     test_guides_both_languages();
     test_rules_lang_read();
     test_rules_read_lang();
+    test_rules_read_lang_locked();
     test_rules_set_lang_keeps_sections();
     test_user_pinned_full_cycle();
     test_owner_exact_exe();

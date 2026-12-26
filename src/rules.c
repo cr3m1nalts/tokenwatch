@@ -1736,14 +1736,17 @@ DWORD rules_set_raw_disk(BOOL on)
     return e;
 }
 
-tw_lang rules_read_lang(const wchar_t *path)
+tw_lang rules_read_lang(const wchar_t *path, BOOL admin_only)
 {
     wchar_t def[MAX_PATH], buf[16];
+    DWORD granted;
     if (!path) {
         if (!expand(DEFAULT_INI, def))
             return LANG_UNSET;
         path = def;
     }
+    if (admin_only && (!paths_untrusted_rights(path, &granted) || granted))
+        return LANG_UNSET;
     GetPrivateProfileStringW(L"global", L"lang", L"", buf, ARRAYSIZE(buf), path);
     return lang_parse(buf);
 }

@@ -235,10 +235,11 @@ DWORD rules_set_enabled(const wchar_t *name, BOOL on);
 
 /* [global] raw_disk= */
 DWORD rules_set_raw_disk(BOOL on);
-/* Only [global] lang= of path (NULL: the default rules.ini), before anything is loaded. It is
-   read whoever can write the file: the value can only pick a language. LANG_UNSET if missing,
-   unknown or unreadable. */
-tw_lang rules_read_lang(const wchar_t *path);
+/* Only [global] lang= of path (NULL: the default rules.ini), before anything is loaded.
+   LANG_UNSET if missing, unknown or unreadable. The read waits as long as another process holds
+   a lock on the file: secure the default folder first (paths_ensure_private_dir). admin_only:
+   LANG_UNSET without opening the content if a non-admin has any right on the file. */
+tw_lang rules_read_lang(const wchar_t *path, BOOL admin_only);
 /* [global] lang= as last loaded or set; LANG_UNSET if missing or unknown (not chosen yet). */
 tw_lang rules_lang(void);
 /* Saves [global] lang=. FALSE for LANG_UNSET or if the write failed. */
