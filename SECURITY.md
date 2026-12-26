@@ -42,7 +42,7 @@ If you found a way to bypass TokenWatch or a security bug, please do not open a 
 
 Please include:
 
-- TokenWatch version (`Hakkında` page) and Windows version.
+- TokenWatch version (`About` page) and Windows version.
 - Step-by-step reproduction.
 - Expected and actual behavior (for example "no alert").
 

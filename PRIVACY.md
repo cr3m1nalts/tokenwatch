@@ -60,7 +60,7 @@ Everything is in the `%ProgramData%\TokenWatch\` folder. Only administrators and
 
 | File | Content |
 |---|---|
-| `events.jsonl` | For each alert: time, severity, action, rule, file path, process ID, program path; if present, access rights, DLL hash and reason |
+| `events.jsonl` | For each alert: time, severity, action, rule, file path, process ID, program path; if present, access rights, DLL hash and reason. Its keys and severity values are Turkish, whatever language the app is in |
 | `tokenwatch.log`, `tokenwatch.log.old` | Diagnostics log: start and error messages, short alert lines (with file and program paths) |
 | `rules.ini` | Permissions and settings you gave |
 | `decoys.txt` | Paths of the installed decoy files |
@@ -69,9 +69,9 @@ File paths contain your Windows user name (for example `C:\Users\<name>\...`). I
 
 ### Removal
 
-1. Remove the decoys: "Kaldır" on the **Durum** page, or `.\tokenwatch.exe --remove-decoys` in an administrator terminal.
-2. Turn off starting with Windows: "Kapat" on the **Durum** page, or `.\tokenwatch.exe --autostart-off` in an administrator terminal.
-3. Close TokenWatch: **Çıkış** in the tray menu, or `.\tokenwatch.exe --stop`.
+1. Remove the decoys: "Remove" on the **Status** page, or `.\tokenwatch.exe --remove-decoys` in an administrator terminal.
+2. Turn off starting with Windows: "Turn off" on the **Status** page, or `.\tokenwatch.exe --autostart-off` in an administrator terminal.
+3. Close TokenWatch: **Exit** in the tray menu, or `.\tokenwatch.exe --stop`.
 4. Delete the `%ProgramData%\TokenWatch\` folder and `tokenwatch.exe`.
 
 TokenWatch does not install a service. Only if you turn on starting with Windows does it create a scheduled task named `\TokenWatch`; step 2 deletes it.

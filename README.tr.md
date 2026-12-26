@@ -91,6 +91,8 @@ Bu ayar yalnızca exe ve üstündeki her klasör yalnızca yöneticilerin yazabi
 
 Program başlayınca bildirim alanında (saatin yanında) simgesi görünür. Simgeye tıklayınca pencere açılır. Pencereyi kapatmak izlemeyi durdurmaz. TokenWatch zaten çalışırken exe'yi tekrar açarsanız ikinci bir kopya başlamaz, açık olan pencere gösterilir.
 
+Uygulama Türkçe ve İngilizce konuşur: ilk açılışta sorar; Durum sayfasından değiştirebilirsiniz.
+
 ### Sayfalar
 
 - **Durum:** okunmamış uyarılar, süreç erişimi izlemesinin açık olup olmadığı, kaybolan olaylar, tuzak dosyaları (Kur / Kaldır düğmesi) ve Windows açılınca başlatma (Aç / Kapat düğmesi).
@@ -209,6 +211,8 @@ names=firefox;steam
 allow=D:\Tools\backup.exe
 ; Ham disk açılışlarını ORTA olarak kaydet. Gürültülüdür, varsayılan kapalı.
 raw_disk=1
+; Dil: tr ya da en. Seçim yaptığınızda uygulama bunu yazar.
+lang=tr
 ```
 
 İmzasız bir programa izin vermenin tek yolu `[global] allow=` girdisidir ve tüm kurallar için geçerli olur.

@@ -83,7 +83,7 @@ The exe is not code-signed. Windows may show "Windows protected your PC" (SmartS
 
 Some antivirus programs (Norton, for example) may wrongly flag a new, unsigned exe as malware and delete it. If `gh attestation verify` above succeeds, the file is the one GitHub built from the code in this repository. You can report it with your antivirus's "report false positive" option. Do not turn the antivirus off; add an exception for the verified file only.
 
-TokenWatch does not add itself to startup. To start it with Windows, press "Aç" (turn on) on the "Windows açılınca başlat" (start with Windows) row of the **Durum** page (or, in a terminal opened as administrator, `.\tokenwatch.exe --autostart-on`; `--autostart-off` turns it off). This adds a Task Scheduler task named `TokenWatch`: when you (only you) sign in, it starts as administrator without a UAC prompt, in the tray with the window closed.
+TokenWatch does not add itself to startup. To start it with Windows, press "Turn on" on the "Start with Windows" row of the **Status** page (or, in a terminal opened as administrator, `.\tokenwatch.exe --autostart-on`; `--autostart-off` turns it off). This adds a Task Scheduler task named `TokenWatch`: when you (only you) sign in, it starts as administrator without a UAC prompt, in the tray with the window closed.
 
 The setting turns on only if the exe and every folder above it can be written by administrators only (for example `C:\Program Files\TokenWatch\`). The task runs whatever file is at that path as administrator at every sign-in; in a folder anyone can write to, such as Downloads, any program could replace the exe and get administrator rights. TokenWatch checks this again at every start; if the folder has become writable by everyone since, it deletes the task and warns you. With the setting off, start TokenWatch by hand each time you turn on the computer.
 
@@ -91,33 +91,35 @@ The setting turns on only if the exe and every folder above it can be written by
 
 When the program starts, its icon appears in the notification area (next to the clock). Click the icon to open the window. Closing the window does not stop monitoring. If you open the exe again while TokenWatch is running, no second copy starts; the open window is shown.
 
+The app speaks Turkish and English: it asks at first start; change it on the Status page.
+
 ### Pages
 
-The window is in Turkish. Page names and what they show:
+Page names and what they show:
 
-- **Durum** (Status): unread alerts, whether process access monitoring is on, lost events, decoy files (Kur / Kaldır = Install / Remove button) and start with Windows (Aç / Kapat = Turn on / Turn off button).
-- **Uyarılar** (Alerts): unread YÜKSEK alerts. Select one to see the details and what to do. Buttons: "Dosya konumunu aç" (open file location), "Bu programa izin ver…" (allow this program), "Okundu" (mark as read).
-- **Güvenlik Geçmişi** (Security history): every logged alert, ORTA ones included. Filters: "Sadece YÜKSEK" (YÜKSEK only) and "Son 7 gün" (last 7 days). Double-click a row for details.
-- **İzin ve Filtreler** (Allow and filters): programs you allowed (Kaldır = remove), protected apps (each can be turned on or off), and the "Ham disk erişimini kaydet" (log raw disk access) setting.
-- **Hakkında** (About): version, license and the diagnostics log. When reporting a problem you can copy it with "Kopyala" (copy).
+- **Status**: unread alerts, whether process access monitoring is on, lost events, decoy files (Install / Remove button) and start with Windows (Turn on / Turn off button).
+- **Alerts**: unread HIGH alerts. Select one to see the details and what to do. Buttons: "Open file location", "Allow this program…", "Mark as read".
+- **Security History**: every logged alert, MEDIUM ones included. Filters: "HIGH only" and "Last 7 days". Double-click a row for details.
+- **Allow and Filters**: programs you allowed (Remove button), protected apps (each can be turned on or off), and the "Log raw disk access" setting.
+- **About**: version, license and the diagnostics log. When reporting a problem you can copy it with "Copy".
 
-### YÜKSEK and ORTA
+### HIGH and MEDIUM
 
-- **YÜKSEK** (high): probably theft. A balloon notification appears, the tray icon changes, and the alert goes to the "Uyarılar" page. Examples: a program that is not allowed read a protected file, a decoy file was opened, a protected file was moved or opened from a shadow copy, a program read the browser's memory or tried to inject code into it, the browser was started with a debugging port, a suspicious DLL was loaded into a protected app.
-- **ORTA** (medium): worth a look, but not theft on its own. It is written to "Güvenlik Geçmişi" without a notification. Examples: a program opened a protected file but did not read it, a raw disk was opened (if that setting is on). The exception is a gap in TokenWatch's own monitoring (for example Windows dropped events under load): that shows a balloon, at most one a minute.
+- **HIGH**: probably theft. A balloon notification appears, the tray icon changes, and the alert goes to the "Alerts" page. Examples: a program that is not allowed read a protected file, a decoy file was opened, a protected file was moved or opened from a shadow copy, a program read the browser's memory or tried to inject code into it, the browser was started with a debugging port, a suspicious DLL was loaded into a protected app.
+- **MEDIUM**: worth a look, but not theft on its own. It is written to "Security History" without a notification. Examples: a program opened a protected file but did not read it, a raw disk was opened (if that setting is on). The exception is a gap in TokenWatch's own monitoring (for example Windows dropped events under load): that shows a balloon, at most one a minute.
 
-### What to do on a YÜKSEK alert
+### What to do on a HIGH alert
 
-1. Check whether you know the program. "Dosya konumunu aç" shows its folder. If you know and trust it, you can allow it with "Bu programa izin ver…". Unsigned programs cannot be allowed from the window.
+1. Check whether you know the program. "Open file location" shows its folder. If you know and trust it, you can allow it with "Allow this program…". Unsigned programs cannot be allowed from the window.
 2. If you do not know it, treat every session on this computer as stolen. Stealers take everything on their list within seconds; one alert means all of it was taken.
 3. Change passwords and sign out other sessions in this order: email first, then browser accounts, Discord, Telegram, Steam, Epic and other game launchers. If you have a crypto wallet, move the funds to a new wallet. The alert details also list steps for the specific app.
 4. If you can, change the passwords from another, clean device. If the malware is still running, it can take the new passwords too. Scan the computer with an antivirus; TokenWatch does not remove malware.
 
 ### Decoy files
 
-Decoys are fake files placed where stealers often look (Exodus, Electrum, Bitcoin, Ethereum and Atomic wallets, Opera, FileZilla, Epic Games Launcher). No legitimate program touches them, so opening one is always a YÜKSEK alert. A decoy is placed only if that app is not installed, and it never overwrites a file.
+Decoys are fake files placed where stealers often look (Exodus, Electrum, Bitcoin, Ethereum and Atomic wallets, Opera, FileZilla, Epic Games Launcher). No legitimate program touches them, so opening one is always a HIGH alert. A decoy is placed only if that app is not installed, and it never overwrites a file.
 
-- To install or remove them: the "Kur" / "Kaldır" button on the **Durum** page.
+- To install or remove them: the "Install" / "Remove" button on the **Status** page.
 - Or in a terminal opened as administrator:
 
   ```powershell
@@ -129,7 +131,7 @@ Remove the decoys and turn off start with Windows before you remove TokenWatch f
 
 ### Stopping
 
-- Right-click the tray icon and choose **Çıkış** (Exit).
+- Right-click the tray icon and choose **Exit**.
 - Or in a terminal opened as administrator: `.\tokenwatch.exe --stop`
 
 Other command-line options: `--version` writes the version to the diagnostics log. `--no-audit` starts with process access monitoring off (for testing). `--autostart-on` / `--autostart-off` turn start with Windows on / off. TokenWatch is a window app; it does not print to the terminal, it writes its messages to the log file.
@@ -139,7 +141,7 @@ Other command-line options: `--version` writes the version to the diagnostics lo
 Everything is in the `%ProgramData%\TokenWatch\` folder. Only administrators and SYSTEM can read this folder.
 
 - `tokenwatch.log`: diagnostics log. If it is over 1 MB at start, it is renamed to `tokenwatch.log.old`.
-- `events.jsonl`: one JSON line per alert (time, severity, action, rule, file path, process ID, program path).
+- `events.jsonl`: one JSON line per alert (time, severity, action, rule, file path, process ID, program path). Its keys and severity values are Turkish, whatever language the app is in.
 - `rules.ini`: your settings (below).
 - `decoys.txt`: list of the installed decoy files.
 
@@ -173,8 +175,8 @@ signer=C=US, S=California, L=San Jose, O=Example Ltd, CN=Example Ltd
 - `allow=`: an exact exe path or a folder. It gives access only: the app's own protection (process, DLL and debugging port checks) does not extend to these programs.
 - `exclude=`: programs under these folders never belong to the rule (example: games in Steam's `steamapps` folder).
 - `pin=`: only for allow folders that non-administrators can write to (Discord and Telegram are like this). The name in the exe's signing certificate must contain every part of the pin. Without a pin, any valid signature is enough. Chrome, Brave, Firefox, Discord, Telegram and Steam have built-in pins.
-- `pinned=`: one exact exe and its signer, as `C:\path\tool.exe|CN=Example Ltd, O=Example Ltd`. "Bu programa izin ver…" writes this for a program in a folder non-administrators can write to. It covers the app's files and processes. If the program's signer changes, it alerts again. `%VAR%` is not accepted here.
-- `signer=`: the certificate name, exactly as the "Ayrıca bu imzalayana güven" (also trust this signer) box shows it.
+- `pinned=`: one exact exe and its signer, as `C:\path\tool.exe|CN=Example Ltd, O=Example Ltd`. "Allow this program…" writes this for a program in a folder non-administrators can write to. It covers the app's files and processes. If the program's signer changes, it alerts again. `%VAR%` is not accepted here.
+- `signer=`: the certificate name, exactly as the "Also trust this signer" box shows it.
 
 ### `[dll <rule>]`: allow one DLL
 
@@ -183,7 +185,7 @@ signer=C=US, S=California, L=San Jose, O=Example Ltd, CN=Example Ltd
 sha256=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 ```
 
-Allows a DLL by its content (64 lowercase hex characters). If the file changes, it alerts again. The "Bu DLL'e izin ver…" (allow this DLL) button writes this.
+Allows a DLL by its content (64 lowercase hex characters). If the file changes, it alerts again. The "Allow this DLL…" button writes this.
 
 ### `[rule <name>]`: your own rule
 
@@ -209,8 +211,10 @@ names=firefox;steam
 [global]
 ; May touch the files of every rule. The signature is not checked: use with care.
 allow=D:\Tools\backup.exe
-; Log raw disk opens as ORTA. Noisy, off by default.
+; Log raw disk opens as MEDIUM. Noisy, off by default.
 raw_disk=1
+; Language: tr or en. The app writes this when you choose.
+lang=en
 ```
 
 The only way to allow an unsigned program is a `[global] allow=` entry, and it applies to all rules.
@@ -225,18 +229,18 @@ TokenWatch is a tool without a driver that watches file and process access. It d
 - **Decoy locations are public.** The source code is open, so anyone can see where the decoys are. A stealer that never touches the decoys or the protected files is not seen. A narrow stealer that targets only one app without a rule (for example only Epic) is not seen either.
 - **Alert delay.** Windows delivers events in batches; an alert usually comes in less than a second, sometimes later. Because TokenWatch does not block, the data is already read by then.
 - **Malware with administrator rights.** It can stop TokenWatch, change its settings or hide events. There is no protection against this.
-- **The first run of a newly written or updated program.** When a newly written exe runs for the first time, Windows adds another record to the exe's change journal. TokenWatch then cannot prove that the file is the one the process started from, and counts its signature as "doğrulanamadı" (not verified). If a program in a user-writable folder (for example Discord after an update) reads protected files during that first run, you may get a YÜKSEK alert, and the alert's "Bu programa izin ver" (allow this program) button is off. Close the program and open it again; the second run is verified.
-- **Short (8.3) names.** Opens by short names such as `LOGIND~1` are checked after expanding them to the long name, but expansion is capped at 1000 per second. A program that uses up the cap and then opens protected files by their short names within the same second causes only an ORTA "kısa ad seli" (short-name flood) notice. Short names inside a shadow copy are not expanded at all.
+- **The first run of a newly written or updated program.** When a newly written exe runs for the first time, Windows adds another record to the exe's change journal. TokenWatch then cannot prove that the file is the one the process started from, and counts its signature as "not verified". If a program in a user-writable folder (for example Discord after an update) reads protected files during that first run, you may get a HIGH alert, and the alert's "Allow this program…" button is off. Close the program and open it again; the second run is verified.
+- **Short (8.3) names.** Opens by short names such as `LOGIND~1` are checked after expanding them to the long name, but expansion is capped at 1000 per second. A program that uses up the cap and then opens protected files by their short names within the same second causes only a MEDIUM "short name flood" notice. Short names inside a shadow copy are not expanded at all.
 - **Shadow copies and raw disk.** Reads from a shadow copy (VSS) by long name are seen. For raw disk reads only the disk open is seen, not what was read; this logging is off by default.
 - **DLLs loaded from memory.** Code loaded straight from memory, not from a file, creates no DLL load event, and the DLL check does not see it.
 - **Broad process access exemption.** `explorer.exe`, `sihost.exe` and `WmiPrvSE.exe` can access the browser and other protected processes without an alert, because Windows does this all the time for status information. Malware that first injects code into one of these can reach the browser from there without an alert. The exemption will be narrowed after real use is measured.
-- **Access that creates no read event.** A program that opens a file by its file ID (`OpenFileById`) instead of its path may not be recognized as touching a protected file. A program that maps a file into memory and reads it creates no read event when the pages are already cached; only an ORTA "açtı" (opened) is seen.
+- **Access that creates no read event.** A program that opens a file by its file ID (`OpenFileById`) instead of its path may not be recognized as touching a protected file. A program that maps a file into memory and reads it creates no read event when the pages are already cached; only a MEDIUM "opened" is seen.
 - **Process access without `OpenProcess`.** Windows reports only `OpenProcess` calls. A program that gets access by walking processes another way, or by copying an existing browser handle out of an unprotected process, may not be seen.
 - **Code injection through a thread.** TokenWatch watches process opens (`OpenProcess`), not thread opens (`OpenThread`). A program that opens one of the browser's threads and makes it run code (`SetThreadContext`, `QueueUserAPC`) is not seen.
-- **Event floods.** A program that fills TokenWatch's tracking table by opening many files or folders, or slows down the event stream, can make it lose track of a protected file or make Windows drop events. TokenWatch reports this with an ORTA "olayları kaçırdı" (missed events) notice, but cannot judge a read made in the meantime.
+- **Event floods.** A program that fills TokenWatch's tracking table by opening many files or folders, or slows down the event stream, can make it lose track of a protected file or make Windows drop events. TokenWatch reports this with a MEDIUM "missed events" notice, but cannot judge a read made in the meantime.
 - **Discord's Node debug entry points.** TokenWatch checks browsers for a debug port. For Discord, the `--inspect` switches and the `ELECTRON_RUN_AS_NODE` and `NODE_OPTIONS` environment variables are not checked.
 - **Starting with a separate administrator account.** If you sign in with a standard account and type another administrator account's password at the UAC prompt, TokenWatch watches the administrator's profile, not yours, and installs the decoys there. Your browser and app files are then not watched. Use TokenWatch from an account that is itself an administrator.
-- **A console opened before TokenWatch.** If you run a console program from a protected app's folder (for example Steam) in a terminal opened before TokenWatch started, you may see a false YÜKSEK "tam erişim isteği" (full access request). The reason: TokenWatch does not know who started a process that was already running before it, so the terminal's console window cannot be recognized as the program's own console. This is rare when TokenWatch starts with Windows.
+- **A console opened before TokenWatch.** If you run a console program from a protected app's folder (for example Steam) in a terminal opened before TokenWatch started, you may see a false HIGH "full access request". The reason: TokenWatch does not know who started a process that was already running before it, so the terminal's console window cannot be recognized as the program's own console. This is rare when TokenWatch starts with Windows.
 - **Signed programs under Program Files.** A validly signed program under `C:\Program Files` can read the browser's memory without an alert, because many legitimate tools do this. Malware can use such a program, for example `node.exe` or `python.exe` with its own script. Reads of the protected files by these programs still alert.
 - **Folders moved with a link.** If a protected folder is behind a junction or symbolic link, or AppData is redirected, TokenWatch watches the real place too, but it looks only once, at start. Restart TokenWatch after you move a folder. If the app's program folder itself is behind a link, the app may be reported for reading its own files.
 - **More than one signed-in user.** TokenWatch watches the account that started it. If another user starts it in a second session (fast user switching), it shows a message and does not watch that account.
