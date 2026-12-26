@@ -81,6 +81,18 @@ static void test_subline(void)
     CHECK(!status_subline(out, 8, 7, &now, NULL));
 }
 
+static void test_english(void)
+{
+    wchar_t out[128];
+    FILETIME now = ft(BASE), then = before(5 * 60);
+    lang_set(LANG_EN);
+    CHECK(status_headline(out, 128, FALSE, 2) && wcscmp(out, L"Monitoring on · unread alerts: 2") == 0);
+    CHECK(status_headline(out, 128, TRUE, 0) && wcscmp(out, L"Monitoring limited · no unread alerts") == 0);
+    CHECK(status_subline(out, 128, 7, &now, &then) &&
+          wcscmp(out, L"Apps monitored: 7 · last event 5 min ago") == 0);
+    lang_set(LANG_TR);
+}
+
 static void test_watched_count(void)
 {
     wchar_t dir[MAX_PATH], ini[MAX_PATH];
@@ -100,11 +112,13 @@ static void test_watched_count(void)
 
 int main(void)
 {
+    lang_set(LANG_TR);
     test_tray_state();
     test_headline();
     test_ago();
     test_subline();
     test_watched_count();
+    test_english();
     if (g_failed) {
         printf("%d check(s) failed\n", g_failed);
         return 1;

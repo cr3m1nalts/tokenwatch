@@ -1240,8 +1240,35 @@ static void test_rules_set_lang_keeps_sections(void)
     DeleteFileW(g_ini);
 }
 
+static void test_guides_both_languages(void)
+{
+    static const tw_lang LANGS[] = { LANG_TR, LANG_EN };
+    const rule_guide *gs[16];
+    int i, l, n = rules_all_guides(gs, ARRAYSIZE(gs) - 1);
+    rules_clear(); /* names the pseudo rules */
+    CHECK(n == 4);
+    gs[n++] = rules_general_guide();
+    for (l = 0; l < 2; l++) {
+        lang_set(LANGS[l]);
+        for (i = 0; i < n; i++) {
+            const wchar_t *title = T(gs[i]->title), *text = T(gs[i]->text);
+            CHECK(title[0] && text[0]);
+            CHECK(wcslen(title) + wcslen(text) + 6 < MAX_PATH * 3); /* ui_alerts.c line[] */
+            if (LANGS[l] == LANG_EN)
+                CHECK(!wcspbrk(title, L"çğıöşüÇĞİÖŞÜ") && !wcspbrk(text, L"çğıöşüÇĞİÖŞÜ"));
+        }
+    }
+    CHECK(wcscmp(rules_display_name(L"tuzak"), L"decoy") == 0);
+    CHECK(wcscmp(rules_display_name(rules_raw_disk()->name), L"raw disk") == 0);
+    CHECK(wcscmp(rules_display_name(rules_etw_lost()->name), L"event loss") == 0);
+    CHECK(wcscmp(rules_display_name(L"edge"), L"edge") == 0);
+    lang_set(LANG_TR);
+}
+
 int main(void)
 {
+    lang_set(LANG_TR);
+    test_guides_both_languages();
     test_rules_lang_read();
     test_rules_set_lang_keeps_sections();
     test_user_pinned_full_cycle();

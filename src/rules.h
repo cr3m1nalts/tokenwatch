@@ -27,8 +27,8 @@ typedef struct {
 
 /* Response steps shown after a high severity alert (window detail pane and console). */
 typedef struct {
-    const wchar_t *title;
-    const wchar_t *text;
+    str_id title;
+    str_id text;
 } rule_guide;
 
 typedef struct {
@@ -126,6 +126,10 @@ const rule *rules_raw_disk(void);
 
 /* Pseudo rule for ETW event loss alerts (no guide). */
 const rule *rules_etw_lost(void);
+
+/* A rule name as stored (rule.name, events.jsonl) for display: the pseudo rules in the current
+   language, any other name unchanged. */
+const wchar_t *rules_display_name(const wchar_t *stored_rule_name);
 
 /* Raw disk alerts are off unless rules.ini has [global] raw_disk=1. */
 BOOL rules_raw_disk_enabled(void);

@@ -11,6 +11,10 @@
 #define MAX_EXTRA_GLOBAL 16
 #define SYSTEM_PID 4
 #define LIST_CCH 8192 /* longest ';' list a rules.ini key may hold (list_edit writes up to it) */
+/* Pseudo rule names as events.jsonl stores them; rules_display_name translates them. */
+#define NAME_DECOY L"tuzak"
+#define NAME_RAW_DISK L"ham disk"
+#define NAME_EVENT_LOSS L"olay kaybı"
 
 static const wchar_t *const BROWSER_LEAVES[] = {
     L"Cookies", L"Login Data", L"Web Data", L"Local State", L"Login Data For Account",
@@ -24,30 +28,15 @@ static const wchar_t *const STEAM_LEAVES[] = {
     L"loginusers.vdf", L"config.vdf", NULL };
 
 /* Menu paths must be rechecked against the current apps before release (plan 4.5.1). */
-static const rule_guide GUIDE_BROWSER = {
-    L"Tarayıcı",
-    L"Tarayıcıda kayıtlı tüm şifreleri çalınmış sayın. Önce e-posta hesabınızın, sonra diğer "
-    L"hesaplarınızın şifresini değiştirin ve tüm cihazlardan çıkış yapın. "
-    L"Google: Hesap → Güvenlik → Cihazlarınız. Microsoft: Hesap → Güvenlik → Her yerden çıkış yap." };
-static const rule_guide GUIDE_DISCORD = {
-    L"Discord",
-    L"Şifrenizi değiştirin (bu, tüm oturum token'larını geçersiz kılar), ardından "
-    L"Ayarlar → Cihazlar bölümünden tanımadığınız cihazları çıkarın." };
-static const rule_guide GUIDE_TELEGRAM = {
-    L"Telegram", L"Ayarlar → Cihazlar → Diğer tüm oturumları sonlandır." };
-static const rule_guide GUIDE_STEAM = {
-    L"Steam", L"Steam Guard → Diğer tüm cihazların yetkisini kaldır, ardından şifrenizi değiştirin." };
+static const rule_guide GUIDE_BROWSER = { S_GUIDE_BROWSER, S_GUIDE_BROWSER_TEXT };
+static const rule_guide GUIDE_DISCORD = { S_GUIDE_DISCORD, S_GUIDE_DISCORD_TEXT };
+static const rule_guide GUIDE_TELEGRAM = { S_GUIDE_TELEGRAM, S_GUIDE_TELEGRAM_TEXT };
+static const rule_guide GUIDE_STEAM = { S_GUIDE_STEAM, S_GUIDE_STEAM_TEXT };
 
 /* Shown first on every YÜKSEK alert: a stealer takes its whole list in seconds (plan M7.7). */
-static const rule_guide GUIDE_ALL = {
-    L"Önce: bu bilgisayardaki tüm oturumları çalınmış sayın",
-    L"Stealer'lar listelerindeki her şeyi saniyeler içinde toplar; tek bir uyarı, hepsinin "
-    L"alındığı anlamına gelir. Sırayla: önce e-posta, sonra tarayıcı hesapları, Discord, Telegram, "
-    L"Steam, Epic ve diğer oyun başlatıcıları. Kripto cüzdanı varsa fonları yeni bir cüzdana taşıyın." };
+static const rule_guide GUIDE_ALL = { S_GUIDE_ALL, S_GUIDE_ALL_TEXT };
 
-static const rule_guide GUIDE_GENERIC = {
-    L"Diğer uygulama",
-    L"Bu uygulamada açık tüm oturumları kapatın ve şifrenizi değiştirin." };
+static const rule_guide GUIDE_GENERIC = { S_GUIDE_GENERIC, S_GUIDE_GENERIC_TEXT };
 
 static const rule_guide *const ALL_GUIDES[] = {
     &GUIDE_BROWSER, &GUIDE_DISCORD, &GUIDE_TELEGRAM, &GUIDE_STEAM };
@@ -210,12 +199,12 @@ void rules_clear(void)
     g_rule_count = 0;
     g_decoy_count = 0;
     ZeroMemory(&g_decoy_rule, sizeof(g_decoy_rule));
-    g_decoy_rule.name = L"tuzak";
+    g_decoy_rule.name = NAME_DECOY;
     g_decoy_rule.is_decoy = TRUE;
     ZeroMemory(&g_raw_rule, sizeof(g_raw_rule));
-    g_raw_rule.name = L"ham disk";
+    g_raw_rule.name = NAME_RAW_DISK;
     ZeroMemory(&g_lost_rule, sizeof(g_lost_rule));
-    g_lost_rule.name = L"olay kaybı";
+    g_lost_rule.name = NAME_EVENT_LOSS;
     g_extra_global_count = 0;
     g_raw_disk = FALSE;
     g_lang = LANG_UNSET;
@@ -273,14 +262,14 @@ static BOOL ini_read(const wchar_t *section, const wchar_t *key, wchar_t *buf, D
     if (GetPrivateProfileStringW(section, key, L"", buf, cch, path) < cch - 1)
         return TRUE;
     buf[0] = L'\0';
-    fwprintf(stderr, L"rules.ini [%ls]: %ls çok uzun, yok sayıldı\n", section, key);
+    fwprintf(stderr, T(S_INI_TOO_LONG), section, key);
     return FALSE;
 }
 
 static BOOL expand_absolute(const wchar_t *tmpl, wchar_t *out, const wchar_t *section)
 {
     if (!expand(tmpl, out) || !is_absolute(out)) {
-        fwprintf(stderr, L"rules.ini [%ls]: geçersiz yol: %ls\n", section, tmpl);
+        fwprintf(stderr, T(S_INI_BAD_PATH), section, tmpl);
         return FALSE;
     }
     return TRUE;
@@ -299,7 +288,7 @@ static BOOL add_path_list(wchar_t (*dst)[MAX_PATH], int *count, int max, const w
     n = split_list(buf, parts, ARRAYSIZE(parts));
     for (i = 0; i < n; i++) {
         if (*count >= max) {
-            fwprintf(stderr, L"rules.ini [%ls]: en fazla %d %ls\n", section, max, key);
+            fwprintf(stderr, T(S_INI_MAX_ENTRIES), section, max, key);
             return FALSE;
         }
         if (expand_absolute(parts[i], dst[*count], section))
@@ -321,11 +310,11 @@ static void add_signer_list(wchar_t (*dst)[256], int *count, const wchar_t *key,
     n = split_list(buf, parts, RULE_MAX_SIGNER + 1);
     for (i = 0; i < n; i++) {
         if (*count >= RULE_MAX_SIGNER) {
-            fwprintf(stderr, L"rules.ini [%ls]: en fazla %d %ls\n", section, RULE_MAX_SIGNER, key);
+            fwprintf(stderr, T(S_INI_MAX_ENTRIES), section, RULE_MAX_SIGNER, key);
             return;
         }
         if (!paths_copy(dst[*count], 256, parts[i]))
-            fwprintf(stderr, L"rules.ini [%ls]: %ls çok uzun, atlandı\n", section, key);
+            fwprintf(stderr, T(S_INI_ENTRY_TOO_LONG), section, key);
         else
             (*count)++;
     }
@@ -360,7 +349,7 @@ static void add_pinned_list(rule *r, const wchar_t *section, const wchar_t *path
         wchar_t *bar = wcschr(parts[i], L'|'), *exe_part, *pin_part;
         wchar_t norm[MAX_PATH];
         if (!bar || wcschr(bar + 1, L'|')) {
-            fwprintf(stderr, L"rules.ini [%ls]: geçersiz pinned girdisi: %ls\n", section, parts[i]);
+            fwprintf(stderr, T(S_INI_BAD_PINNED), section, parts[i]);
             continue;
         }
         *bar = L'\0';
@@ -369,12 +358,12 @@ static void add_pinned_list(rule *r, const wchar_t *section, const wchar_t *path
         if (!is_absolute(exe_part) || wcschr(exe_part, L'%') ||
             !paths_copy(norm, MAX_PATH, exe_part) || !pin_has_rdn(pin_part) ||
             wcslen(pin_part) >= ARRAYSIZE(r->pinned[0].pin_buf)) {
-            fwprintf(stderr, L"rules.ini [%ls]: geçersiz pinned girdisi: %ls\n", section, exe_part);
+            fwprintf(stderr, T(S_INI_BAD_PINNED), section, exe_part);
             continue;
         }
         paths_normalize(norm);
         if (r->pinned_count >= RULE_MAX_PINNED) {
-            fwprintf(stderr, L"rules.ini [%ls]: en fazla %d pinned\n", section, RULE_MAX_PINNED);
+            fwprintf(stderr, T(S_INI_MAX_ENTRIES), section, RULE_MAX_PINNED, L"pinned");
             return;
         }
         {
@@ -396,11 +385,11 @@ static void add_allow_list(rule *r, const wchar_t *section, const wchar_t *path)
     /* All or none: without a cut exclude= or pin= the rest would allow more than written. */
     for (i = 0; i < ARRAYSIZE(KEYS); i++)
         if (!ini_read(section, KEYS[i], buf, ARRAYSIZE(buf), path)) {
-            fwprintf(stderr, L"rules.ini [%ls]: izinler uygulanmadı\n", section);
+            fwprintf(stderr, T(S_INI_NOT_APPLIED), section);
             return;
         }
     if (!add_path_list(r->exclude, &r->exclude_count, RULE_MAX_EXCLUDE, L"exclude", section, path)) {
-        fwprintf(stderr, L"rules.ini [%ls]: izinler uygulanmadı\n", section);
+        fwprintf(stderr, T(S_INI_NOT_APPLIED), section);
         return;
     }
     add_signer_list(r->signers, &r->signer_count, L"signer", section, path);
@@ -463,7 +452,7 @@ static BOOL apply_rule_section(const wchar_t *section, const wchar_t *name, cons
     int i, n;
 
     if (!*name || find_rule(name) || g_rule_count >= MAX_RULES) {
-        fwprintf(stderr, L"rules.ini [%ls]: ad boş, tekrar eden ya da kural sınırı dolu\n", section);
+        fwprintf(stderr, T(S_INI_BAD_NAME), section);
         return FALSE;
     }
     if (!ini_read(section, L"prefix", prefix, MAX_PATH, path))
@@ -471,7 +460,7 @@ static BOOL apply_rule_section(const wchar_t *section, const wchar_t *name, cons
     r = &g_rules[g_rule_count];
     ZeroMemory(r, sizeof(*r));
     if (!set_prefix(r, prefix)) {
-        fwprintf(stderr, L"rules.ini [%ls]: klasör yok ya da geçersiz yol, atlandı: %ls\n", section, prefix);
+        fwprintf(stderr, T(S_INI_NO_FOLDER), section, prefix);
         return FALSE;
     }
     if (!paths_copy(r->name_buf, ARRAYSIZE(r->name_buf), name))
@@ -483,7 +472,7 @@ static BOOL apply_rule_section(const wchar_t *section, const wchar_t *name, cons
     ini_read(section, L"leaves", r->leaf_buf, ARRAYSIZE(r->leaf_buf), path);
     n = split_list(r->leaf_buf, parts, ARRAYSIZE(parts));
     if (n > RULE_MAX_LEAVES)
-        fwprintf(stderr, L"rules.ini [%ls]: leaves en fazla %d ad; klasördeki her dosya izlenecek\n",
+        fwprintf(stderr, T(S_INI_MAX_LEAVES),
                  section, RULE_MAX_LEAVES);
     if (n == 0 || n > RULE_MAX_LEAVES || (n == 1 && wcscmp(parts[0], L"*") == 0)) {
         r->leaves = NULL; /* every file under prefix */
@@ -528,11 +517,11 @@ static void apply_dll_section(rule *r, const wchar_t *section, const wchar_t *pa
     n = split_list(buf, parts, RULE_MAX_DLL + 1);
     for (i = 0; i < n; i++) {
         if (!rules_valid_sha256(parts[i])) {
-            fwprintf(stderr, L"rules.ini [%ls]: geçersiz özet: %ls\n", section, parts[i]);
+            fwprintf(stderr, T(S_INI_BAD_HASH), section, parts[i]);
         } else if (dll_known(r, parts[i])) {
             continue;
         } else if (r->dll_ok_count >= RULE_MAX_DLL) {
-            fwprintf(stderr, L"rules.ini [%ls]: en fazla %d özet\n", section, RULE_MAX_DLL);
+            fwprintf(stderr, T(S_INI_MAX_HASHES), section, RULE_MAX_DLL);
             return;
         } else {
             wcscpy_s(r->dll_ok[r->dll_ok_count++], RULE_SHA256_CCH, parts[i]);
@@ -572,7 +561,7 @@ int rules_load_ini(const wchar_t *path)
     if (!got)
         return 0;
     if (got >= ARRAYSIZE(names) - 2) /* cut: the last name may be partial, the tail is lost */
-        fwprintf(stderr, L"rules.ini: bölüm listesi çok uzun, sondaki bölümler okunmadı\n");
+        fwprintf(stderr, T(S_INI_MANY_SECTIONS));
     for (sec = names; *sec; sec += wcslen(sec) + 1) {
         if (_wcsnicmp(sec, L"rule ", 5) == 0) {
             applied += apply_rule_section(sec, sec + 5, path);
@@ -582,7 +571,7 @@ int rules_load_ini(const wchar_t *path)
                 add_allow_list(r, sec, path);
                 applied++;
             } else {
-                fwprintf(stderr, L"rules.ini [%ls]: böyle etkin bir kural yok\n", sec);
+                fwprintf(stderr, T(S_INI_NO_RULE), sec);
             }
         } else if (_wcsnicmp(sec, L"dll ", 4) == 0) {
             rule *r = find_rule(sec + 4);
@@ -590,14 +579,14 @@ int rules_load_ini(const wchar_t *path)
                 apply_dll_section(r, sec, path);
                 applied++;
             } else {
-                fwprintf(stderr, L"rules.ini [%ls]: böyle etkin bir kural yok\n", sec);
+                fwprintf(stderr, T(S_INI_NO_RULE), sec);
             }
         } else if (_wcsicmp(sec, L"global") == 0) {
             applied += apply_global_section(sec, path);
         } else if (_wcsicmp(sec, L"rule-off") == 0) {
             /* handled after the loop */
         } else {
-            fwprintf(stderr, L"rules.ini: bilinmeyen bölüm [%ls]\n", sec);
+            fwprintf(stderr, T(S_INI_UNKNOWN_SECTION), sec);
         }
     }
     /* After all sections, so [rule-off] may precede the rules it names. */
@@ -681,19 +670,19 @@ static BOOL config_trusted(const wchar_t *path)
     *slash = L'\0';
     if (!paths_untrusted_rights(dir, &dir_granted) ||
         (dir_granted & (PATHS_WRITE_MASK | FILE_DELETE_CHILD))) {
-        fwprintf(stderr, L"uyarı: %ls yönetici olmayanlarca yazılabiliyor, kurallar yüklenmedi\n", dir);
+        fwprintf(stderr, T(S_INI_DIR_WRITABLE), dir);
         return FALSE;
     }
     if (!paths_untrusted_rights(path, &granted)) {
-        fwprintf(stderr, L"uyarı: %ls izinleri okunamadı, yüklenmedi\n", path);
+        fwprintf(stderr, T(S_INI_NO_ACL), path);
         return FALSE; /* cannot tell: neither load nor move a file that may be the user's */
     }
     if (!(granted & PATHS_WRITE_MASK))
         return TRUE;
     if (!paths_format(aside, MAX_PATH, L"%ls.guvenilmez", path) ||
         !MoveFileExW(path, aside, MOVEFILE_REPLACE_EXISTING))
-        fwprintf(stderr, L"uyarı: %ls kenara taşınamadı (%lu)\n", path, GetLastError());
-    fwprintf(stderr, L"uyarı: %ls yönetici olmayan biri tarafından yazılabiliyor, yüklenmedi\n", path);
+        fwprintf(stderr, T(S_INI_NOT_MOVED), path, GetLastError());
+    fwprintf(stderr, T(S_INI_FILE_WRITABLE), path);
     return FALSE;
 }
 
@@ -811,10 +800,21 @@ void rules_init(void)
             if (trusted || GetFileAttributesW(ini) == INVALID_FILE_ATTRIBUTES)
                 rules_set_ini_path(ini);
             if (trusted && rules_load_ini(ini) > 0)
-                wprintf(L"rules.ini uygulandı: %ls\n", ini);
+                wprintf(T(S_INI_APPLIED), ini);
         }
     }
     load_decoys(decoys_trusted());
+}
+
+const wchar_t *rules_display_name(const wchar_t *stored_rule_name)
+{
+    if (wcscmp(stored_rule_name, NAME_DECOY) == 0)
+        return T(S_RULE_DECOY);
+    if (wcscmp(stored_rule_name, NAME_RAW_DISK) == 0)
+        return T(S_RULE_RAW_DISK);
+    if (wcscmp(stored_rule_name, NAME_EVENT_LOSS) == 0)
+        return T(S_RULE_EVENT_LOSS);
+    return stored_rule_name;
 }
 
 const rule_guide *rules_guide(const rule *r)

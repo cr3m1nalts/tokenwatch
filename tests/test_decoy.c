@@ -3,6 +3,7 @@
 #include <wchar.h>
 
 #include "../src/decoy.h"
+#include "../src/lang.h"
 
 static int g_failed;
 
@@ -160,6 +161,7 @@ static void check_random_eth_name(void)
 
 int main(void)
 {
+    lang_set(LANG_TR);
     CHECK(decoy_is_known_path(AD L"\\Exodus\\exodus.wallet\\seed.seco", AD, LAD));
     CHECK(decoy_is_known_path(AD L"\\opera software\\opera stable\\login data", AD, LAD));
     CHECK(decoy_is_known_path(ETH HEX40, AD, LAD)); /* name from older installs */

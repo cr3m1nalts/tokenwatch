@@ -22,6 +22,10 @@ static void test_lang_complete(void)
         const wchar_t *en = lang_text(LANG_EN, (str_id)i);
         CHECK(tr && tr[0]);
         CHECK(en && en[0]);
+        if (i != S_LANG_PROMPT && wcspbrk(en, L"çğıöşüÇĞİÖŞÜ")) {
+            printf("FAIL Turkish letter in the English text of id %d\n", i);
+            g_failed++;
+        }
     }
 }
 
@@ -83,6 +87,32 @@ static void test_lang_lengths(void)
     }
 }
 
+/* The UI decides by action (lang_is): no text may belong to two actions. */
+static void test_lang_actions_distinct(void)
+{
+    int i, j;
+    for (i = S_ACT_FIRST; i <= S_ACT_LAST; i++)
+        for (j = S_ACT_FIRST; j <= S_ACT_LAST; j++)
+            CHECK(i == j || (!lang_is(lang_text(LANG_TR, (str_id)i), (str_id)j) &&
+                             !lang_is(lang_text(LANG_EN, (str_id)i), (str_id)j)));
+}
+
+/* Fixed NOTIFYICONDATAW fields: szInfoTitle[64] (wcscpy_s aborts), szTip[128], szInfo[256]. */
+static void test_lang_tray_lengths(void)
+{
+    static const tw_lang LANGS[] = { LANG_TR, LANG_EN };
+    int i;
+    for (i = 0; i < 2; i++) {
+        CHECK(wcslen(lang_text(LANGS[i], S_ALERT_NOTICE_TITLE)) < 64);
+        CHECK(wcslen(lang_text(LANGS[i], S_ALERT_BALLOON_TITLE)) < 64);
+        CHECK(wcslen(lang_text(LANGS[i], S_ALERT_TIP)) < 128);
+        CHECK(wcslen(lang_text(LANGS[i], S_ALERT_TIP_UNREAD)) + 11 < 128);
+        CHECK(wcslen(lang_text(LANGS[i], S_ALERT_NOTICE_TEXT)) + DECISION_WHY_CCH < 256);
+        /* 40-character program, rule name[64], action[64] */
+        CHECK(wcslen(lang_text(LANGS[i], S_ALERT_BALLOON_TEXT)) + 40 + 63 + 63 < 256);
+    }
+}
+
 static void test_lang_parse(void)
 {
     CHECK(lang_parse(L"EN") == LANG_EN);
@@ -129,6 +159,8 @@ int main(void)
     test_lang_complete();
     test_lang_specifiers();
     test_lang_lengths();
+    test_lang_actions_distinct();
+    test_lang_tray_lengths();
     test_lang_parse();
     test_lang_switch();
     test_lang_is();

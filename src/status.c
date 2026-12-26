@@ -1,5 +1,6 @@
 #include "status.h"
 
+#include "lang.h"
 #include "paths.h"
 #include "rules.h"
 
@@ -14,10 +15,10 @@ int status_tray_state(int unread_high, BOOL restricted)
 
 BOOL status_headline(wchar_t *out, size_t cch, BOOL restricted, int unread_high)
 {
-    const wchar_t *state = restricted ? L"kısıtlı" : L"açık";
+    const wchar_t *state = restricted ? T(S_STATUS_LIMITED) : T(S_STATUS_ON);
     if (unread_high > 0)
-        return paths_format(out, cch, L"İzleme %ls · %d okunmamış uyarı", state, unread_high);
-    return paths_format(out, cch, L"İzleme %ls · okunmamış uyarı yok", state);
+        return paths_format(out, cch, T(S_STATUS_UNREAD), state, unread_high);
+    return paths_format(out, cch, T(S_STATUS_NO_UNREAD), state);
 }
 
 static ULONGLONG ticks(const FILETIME *f)
@@ -29,15 +30,15 @@ BOOL status_ago(wchar_t *out, size_t cch, const FILETIME *now, const FILETIME *t
 {
     ULONGLONG n = ticks(now), t = ticks(then), secs;
     if (t >= n)
-        return paths_copy(out, cch, L"az önce");
+        return paths_copy(out, cch, T(S_STATUS_JUST_NOW));
     secs = (n - t) / TICKS_PER_SEC;
     if (secs < 60)
-        return paths_copy(out, cch, L"az önce");
+        return paths_copy(out, cch, T(S_STATUS_JUST_NOW));
     if (secs < 3600)
-        return paths_format(out, cch, L"%llu dakika önce", secs / 60);
+        return paths_format(out, cch, T(S_STATUS_MINUTES), secs / 60);
     if (secs < 86400)
-        return paths_format(out, cch, L"%llu saat önce", secs / 3600);
-    return paths_format(out, cch, L"%llu gün önce", secs / 86400);
+        return paths_format(out, cch, T(S_STATUS_HOURS), secs / 3600);
+    return paths_format(out, cch, T(S_STATUS_DAYS), secs / 86400);
 }
 
 int status_watched_count(void)
@@ -56,8 +57,8 @@ BOOL status_subline(wchar_t *out, size_t cch, int watched, const FILETIME *now,
 {
     wchar_t ago[64];
     if (!last)
-        return paths_format(out, cch, L"%d uygulama izleniyor", watched);
+        return paths_format(out, cch, T(S_STATUS_WATCHED), watched);
     if (!status_ago(ago, ARRAYSIZE(ago), now, last))
         return FALSE;
-    return paths_format(out, cch, L"%d uygulama izleniyor · son olay %ls", watched, ago);
+    return paths_format(out, cch, T(S_STATUS_WATCHED_LAST), watched, ago);
 }

@@ -219,7 +219,7 @@ static BOOL write_jsonl(const alert_rec *a)
                    a->pid, exe, hash, neden))
         return FALSE;
     if (_wfopen_s(&f, g_jsonl, L"ab") || !f) {
-        fwprintf(stderr, L"uyarı: kayıt yazılamadı: %ls\n", g_jsonl);
+        fwprintf(stderr, T(S_ALERT_LOG_FAILED), g_jsonl);
         return FALSE;
     }
     put(f, line);
@@ -236,8 +236,9 @@ static BOOL write_jsonl(const alert_rec *a)
 
 static void print_console(const alert_rec *a)
 {
-    wprintf(L"[%ls] %ls  %ls (pid %lu) -> %ls: %ls\n", severity_name(a->sev), a->action,
-            exe_or_unknown(a), a->pid, a->rule->name, a->file);
+    wprintf(L"[%ls] %ls  %ls (pid %lu) -> %ls: %ls\n", severity_label(a->sev), a->action,
+            a->exe[0] ? a->exe : T(S_ALERT_UNKNOWN_EXE), a->pid, rules_display_name(a->rule->name),
+            a->file);
 }
 
 static void print_guide_console(const alert_rec *a)
@@ -248,13 +249,13 @@ static void print_guide_console(const alert_rec *a)
         return; /* TokenWatch's own notice: nothing was read */
     gs[0] = rules_general_guide(); /* only YÜKSEK alerts get here */
     if (a->rule->is_decoy) {
-        wprintf(L"  Tuzak açıldı: makinede büyük olasılıkla stealer var. Hepsini uygulayın:\n");
+        wprintf(T(S_ALERT_DECOY_HIT));
         n += rules_all_guides(gs + 1, ARRAYSIZE(gs) - 1);
     } else if (rules_guide(a->rule)) {
         gs[n++] = rules_guide(a->rule);
     }
     for (i = 0; i < n; i++)
-        wprintf(L"  - %ls: %ls\n", gs[i]->title, gs[i]->text);
+        wprintf(L"  - %ls: %ls\n", T(gs[i]->title), T(gs[i]->text));
 }
 
 static void notify(int event)
@@ -283,9 +284,9 @@ static void update_tip(void)
     if (!g_tray)
         return;
     if (g_high_count == 0)
-        paths_copy(g_nid.szTip, ARRAYSIZE(g_nid.szTip), L"TokenWatch izliyor");
+        paths_copy(g_nid.szTip, ARRAYSIZE(g_nid.szTip), T(S_ALERT_TIP));
     else
-        paths_format(g_nid.szTip, ARRAYSIZE(g_nid.szTip), L"TokenWatch: %d okunmamış uyarı",
+        paths_format(g_nid.szTip, ARRAYSIZE(g_nid.szTip), T(S_ALERT_TIP_UNREAD),
                      g_high_count);
     g_nid.uFlags = NIF_TIP;
     Shell_NotifyIconW(NIM_MODIFY, &g_nid);
@@ -300,8 +301,8 @@ static void show_balloon(const alert_rec *a)
     if (a->rule == rules_etw_lost()) { /* TokenWatch's own notice: no process, no file */
         g_nid.uFlags = NIF_INFO;
         g_nid.dwInfoFlags = NIIF_WARNING;
-        wcscpy_s(g_nid.szInfoTitle, ARRAYSIZE(g_nid.szInfoTitle), L"TokenWatch — izleme uyarısı");
-        paths_format(g_nid.szInfo, ARRAYSIZE(g_nid.szInfo), L"%ls. Ayrıntılar Güvenlik Geçmişi'nde.",
+        wcscpy_s(g_nid.szInfoTitle, ARRAYSIZE(g_nid.szInfoTitle), T(S_ALERT_NOTICE_TITLE));
+        paths_format(g_nid.szInfo, ARRAYSIZE(g_nid.szInfo), T(S_ALERT_NOTICE_TEXT),
                      a->why[0] ? a->why : a->action);
         Shell_NotifyIconW(NIM_MODIFY, &g_nid);
         return;
@@ -311,10 +312,10 @@ static void show_balloon(const alert_rec *a)
     paths_display(name, 41, base_name(a->exe));
     g_nid.uFlags = NIF_INFO;
     g_nid.dwInfoFlags = NIIF_WARNING;
-    wcscpy_s(g_nid.szInfoTitle, ARRAYSIZE(g_nid.szInfoTitle), L"TokenWatch — şüpheli erişim");
+    wcscpy_s(g_nid.szInfoTitle, ARRAYSIZE(g_nid.szInfoTitle), T(S_ALERT_BALLOON_TITLE));
     /* Truncation is fine for the balloon text. */
-    paths_format(g_nid.szInfo, ARRAYSIZE(g_nid.szInfo), L"%ls, %ls verisini %ls. Ayrıntılar için tıklayın.",
-               a->exe[0] ? name : L"Bilinmeyen süreç", a->rule->name, a->action);
+    paths_format(g_nid.szInfo, ARRAYSIZE(g_nid.szInfo), T(S_ALERT_BALLOON_TEXT),
+               a->exe[0] ? name : T(S_ALERT_UNKNOWN_PROCESS), rules_display_name(a->rule->name), a->action);
     Shell_NotifyIconW(NIM_MODIFY, &g_nid);
 }
 
@@ -324,7 +325,7 @@ static void drain_once(void)
     BOOL logged = FALSE;
     LONG dropped = InterlockedExchange(&g_dropped, 0);
     if (dropped)
-        fwprintf(stderr, L"uyarı: kuyruk doldu, %ld uyarı kayboldu\n", dropped);
+        fwprintf(stderr, T(S_ALERT_QUEUE_FULL), dropped);
 
     while (dequeue(&a)) {
         print_console(&a);
@@ -439,7 +440,7 @@ static void show_tray_menu(HWND hwnd, int x, int y)
     UINT cmd;
     if (!menu)
         return;
-    AppendMenuW(menu, MF_STRING, 1, L"Çıkış");
+    AppendMenuW(menu, MF_STRING, 1, T(S_ALERT_EXIT));
     /* Without foreground the menu would not close on an outside click. */
     SetForegroundWindow(hwnd);
     cmd = (UINT)TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, x, y, 0, hwnd,
@@ -526,7 +527,7 @@ static void init_tray(void)
     g_nid.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
     g_nid.uCallbackMessage = WM_TRAY;
     g_nid.hIcon = LoadIconW(NULL, IDI_APPLICATION);
-    wcscpy_s(g_nid.szTip, ARRAYSIZE(g_nid.szTip), L"TokenWatch izliyor");
+    wcscpy_s(g_nid.szTip, ARRAYSIZE(g_nid.szTip), T(S_ALERT_TIP));
     add_tray();
 }
 
@@ -555,7 +556,7 @@ BOOL alert_init(void)
         return FALSE;
     init_tray();
     if (!g_tray)
-        fwprintf(stderr, L"uyarı: tepsi simgesi eklenemedi; görev çubuğu hazır olunca yeniden denenecek\n");
+        fwprintf(stderr, T(S_ALERT_NO_TRAY));
     return TRUE;
 }
 

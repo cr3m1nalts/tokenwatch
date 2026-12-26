@@ -6,6 +6,7 @@
 #include <string.h>
 #include <wchar.h>
 
+#include "lang.h"
 #include "paths.h"
 
 /* geth's keystore name; '#' is a digit. */
@@ -326,25 +327,25 @@ int decoy_install(void)
 
     if (!base_dirs(appdata, local) || !manifest_path(manifest) ||
         !paths_expand_vars(L"%ProgramData%\\TokenWatch", twdir, MAX_PATH)) {
-        fwprintf(stderr, L"hata: ortam değişkenleri okunamadı\n");
+        fwprintf(stderr, T(S_DECOY_NO_ENV));
         return 1;
     }
     /* First: a manifest someone else planted goes aside with the folder. */
     if (!paths_ensure_private_dir(twdir)) {
-        fwprintf(stderr, L"hata: %ls hazırlanamadı (%lu)\n", twdir, GetLastError());
+        fwprintf(stderr, T(S_DECOY_NO_DIR), twdir, GetLastError());
         return 1;
     }
     if (manifest_has_entries(manifest)) {
-        fwprintf(stderr, L"tuzaklar zaten kurulu. Önce --remove-decoys çalıştırın.\n");
+        fwprintf(stderr, T(S_DECOY_ALREADY));
         return 1;
     }
     if (_wfopen_s(&f, manifest, L"wb") || !f) {
-        fwprintf(stderr, L"hata: manifest yazılamadı: %ls\n", manifest);
+        fwprintf(stderr, T(S_DECOY_NO_MANIFEST), manifest);
         return 1;
     }
     paths_own_by_admins(manifest); /* else rules.c refuses to load it */
 
-    wprintf(L"profil: %ls\n", appdata);
+    wprintf(T(S_DECOY_PROFILE), appdata);
     for (i = 0; i < ARRAYSIZE(DECOYS); i++) {
         const decoy_spec *s = &DECOYS[i];
         wchar_t root[MAX_PATH], dir[MAX_PATH], file[MAX_PATH], leaf[96];
@@ -354,7 +355,7 @@ int decoy_install(void)
         if (!join(root, base, s->root) || !join(dir, base, s->dir))
             continue;
         if (GetFileAttributesW(root) != INVALID_FILE_ATTRIBUTES) {
-            wprintf(L"  atlandı (uygulama kurulu): %ls\n", root);
+            wprintf(T(S_DECOY_SKIPPED), root);
             continue;
         }
         if (!decoy_random_times(&ct, &wt, &at))
@@ -367,24 +368,24 @@ int decoy_install(void)
             continue;
 
         if (!make_dirs(base, dir)) {
-            fwprintf(stderr, L"  hata: klasör oluşturulamadı (%lu): %ls\n", GetLastError(), dir);
+            fwprintf(stderr, T(S_DECOY_MKDIR_FAILED), GetLastError(), dir);
             continue;
         }
         if (!decoy_write_file(file, &ct, &wt, &at)) {
-            fwprintf(stderr, L"  hata: dosya yazılamadı (%lu): %ls\n", GetLastError(), file);
+            fwprintf(stderr, T(S_DECOY_WRITE_FAILED), GetLastError(), file);
             continue;
         }
         /* Every folder from root down is ours: install skips the app when root exists. */
         decoy_backdate_dirs(dir, base, &ct);
         put_line(f, file);
         fflush(f);
-        wprintf(L"  oluşturuldu: %ls\n", file);
+        wprintf(T(S_DECOY_CREATED), file);
         created++;
     }
     fclose(f);
     if (!created)
         DeleteFileW(manifest);
-    wprintf(L"%d tuzak kuruldu.\n", created);
+    wprintf(T(S_DECOY_INSTALLED), created);
     return 0;
 }
 
@@ -412,21 +413,21 @@ int decoy_remove(void)
 
     if (!base_dirs(appdata, local) || !manifest_path(manifest) ||
         !paths_expand_vars(L"%ProgramData%\\TokenWatch", twdir, MAX_PATH)) {
-        fwprintf(stderr, L"hata: ortam değişkenleri okunamadı\n");
+        fwprintf(stderr, T(S_DECOY_NO_ENV));
         return 1;
     }
     /* The manifest names what gets deleted as admin: only an admin-only one counts. */
     if (!paths_ensure_private_dir(twdir)) {
-        fwprintf(stderr, L"hata: %ls hazırlanamadı (%lu)\n", twdir, GetLastError());
+        fwprintf(stderr, T(S_DECOY_NO_DIR), twdir, GetLastError());
         return 1;
     }
     if (GetFileAttributesW(manifest) != INVALID_FILE_ATTRIBUTES &&
         (!paths_untrusted_rights(manifest, &granted) || (granted & PATHS_WRITE_MASK))) {
-        fwprintf(stderr, L"hata: %ls yönetici olmayan biri tarafından yazılabiliyor; kullanılmadı\n", manifest);
+        fwprintf(stderr, T(S_DECOY_MANIFEST_WRITABLE), manifest);
         return 1;
     }
     if (_wfopen_s(&f, manifest, L"rb") || !f) {
-        wprintf(L"kurulu tuzak yok\n");
+        wprintf(T(S_DECOY_NONE));
         return 0;
     }
     while (fgets(line, sizeof(line), f)) {
@@ -436,16 +437,16 @@ int decoy_remove(void)
         if (!line[0] || !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, line, -1, path, MAX_PATH))
             continue;
         if (!decoy_is_known_path(path, appdata, local)) {
-            fwprintf(stderr, L"  reddedildi (bilinen tuzak yolu değil): %ls\n", path);
+            fwprintf(stderr, T(S_DECOY_REFUSED), path);
             refused++;
             continue;
         }
         if (delete_exact(path, FALSE) || GetLastError() == ERROR_FILE_NOT_FOUND ||
             GetLastError() == ERROR_PATH_NOT_FOUND) {
-            wprintf(L"  silindi: %ls\n", path);
+            wprintf(T(S_DECOY_DELETED), path);
             removed++;
         } else {
-            fwprintf(stderr, L"  hata: silinemedi (%lu): %ls\n", GetLastError(), path);
+            fwprintf(stderr, T(S_DECOY_DELETE_FAILED), GetLastError(), path);
             refused++;
             continue;
         }
@@ -457,10 +458,10 @@ int decoy_remove(void)
     }
     fclose(f);
     if (refused) {
-        fwprintf(stderr, L"%d kayıt işlenemedi; manifest yerinde bırakıldı: %ls\n", refused, manifest);
+        fwprintf(stderr, T(S_DECOY_LEFT), refused, manifest);
         return 1;
     }
     DeleteFileW(manifest);
-    wprintf(L"%d tuzak kaldırıldı\n", removed);
+    wprintf(T(S_DECOY_REMOVED), removed);
     return 0;
 }

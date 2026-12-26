@@ -142,8 +142,7 @@ static void alert_signer_text(const wchar_t *signer, wchar_t *out, size_t cch)
 
 static BOOL is_dll_alert(const alert_rec *a)
 {
-    return a->action &&
-           (wcscmp(a->action, DLLGUARD_SUSPECT) == 0 || wcscmp(a->action, DLLGUARD_UNVERIFIED) == 0);
+    return lang_is(a->action, S_ACT_DLL_SUSPECT) || lang_is(a->action, S_ACT_DLL_UNVERIFIED);
 }
 
 /* "imzasız", "imzacı <name>" or "doğrulanamadı" for a DLL (file I/O + WinVerifyTrust: call
@@ -170,9 +169,8 @@ static BOOL allow_blocked(const alert_rec *a)
         return TRUE;
     /* A DLL is approved by its digest, so the exe signature does not matter here. */
     if (is_dll_alert(a))
-        return wcscmp(a->action, DLLGUARD_UNVERIFIED) == 0 || !a->sha256[0];
-    if (a->action && (wcscmp(a->action, L"hata ayıklama portuyla başlattı") == 0 ||
-                      wcscmp(a->action, L"gölge kopyadan açtı") == 0))
+        return lang_is(a->action, S_ACT_DLL_UNVERIFIED) || !a->sha256[0];
+    if (lang_is(a->action, S_ACT_START_DEBUG) || lang_is(a->action, S_ACT_SHADOW_OPEN))
         return TRUE;
     return !a->signer[0];
 }
@@ -272,7 +270,7 @@ static void update_alert_detail(void)
         else if (a.rule && a.rule->is_decoy)
             n += rules_all_guides(gl + n, ARRAYSIZE(gl) - n);
         for (k = 0; k < n; k++)
-            if (paths_format(line, ARRAYSIZE(line), L"\r\n%ls\r\n%ls\r\n", gl[k]->title, gl[k]->text))
+            if (paths_format(line, ARRAYSIZE(line), L"\r\n%ls\r\n%ls\r\n", T(gl[k]->title), T(gl[k]->text)))
                 append_text(text, ARRAYSIZE(text), line);
         if (unsigned_exe)
             append_text(text, ARRAYSIZE(text),
@@ -494,7 +492,7 @@ static alert_rec g_group[GROUP_MAX];
 
 static BOOL group_candidate(const alert_rec *a, const alert_rec *k)
 {
-    return k->rule == a->rule && is_dll_alert(k) && wcscmp(k->action, DLLGUARD_SUSPECT) == 0 &&
+    return k->rule == a->rule && is_dll_alert(k) && lang_is(k->action, S_ACT_DLL_SUSPECT) &&
            k->sha256[0] && paths_equal(k->exe, a->exe);
 }
 

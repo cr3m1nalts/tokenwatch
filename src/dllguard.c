@@ -88,7 +88,7 @@ static wchar_t g_why[DECISION_WHY_CCH]; /* single-threaded like g_seen */
 static decision unverified(DWORD pid, const rule *r, severity sev, const wchar_t *path,
                            const wchar_t *stage, const wchar_t *detail, const wchar_t *note)
 {
-    decision d = alert(pid, r, sev, DLLGUARD_UNVERIFIED, path, NULL);
+    decision d = alert(pid, r, sev, T(S_ACT_DLL_UNVERIFIED), path, NULL);
     /* Truncation is fine: the text is for a person reading the log. */
     paths_format(g_why, ARRAYSIZE(g_why), L"%ls%ls%ls%ls", stage, detail && detail[0] ? L": " : L"",
                  detail ? detail : L"", note ? note : L"");
@@ -148,12 +148,12 @@ static decision check(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64
     /* The loaded file can be renamed away and an approved one put at its path: check the
        file really mapped in the process, held so it cannot be swapped while checked. */
     if (base) {
-        stage = L"eşleme";
+        stage = T(S_WHY_MAP);
         map = g_os.mapped_path ? g_os.mapped_path(pid, base, size, path_out, MAX_PATH)
                                : DLLGUARD_MAP_FAIL;
     }
     if (map == DLLGUARD_MAP_OK) {
-        stage = L"tutma";
+        stage = T(S_WHY_HOLD);
         map = g_os.hold ? g_os.hold(pid, base, size, path_out, loaded, file) : DLLGUARD_MAP_FAIL;
     }
     if (map != DLLGUARD_MAP_OK && !paths_copy(path_out, MAX_PATH, dll ? dll : L""))
@@ -164,7 +164,7 @@ static decision check(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64
     /* Exited, image freed (or base unknown): only the event path is left, and the file there
        may have been swapped since; held and dated against the load like a mapped one. */
     if (map == DLLGUARD_MAP_GONE && path_out[0] && g_os.hold) {
-        stage = L"tutma";
+        stage = T(S_WHY_HOLD);
         map = g_os.hold(pid, 0, 0, path_out, loaded, file);
     } else if (map == DLLGUARD_MAP_GONE) {
         map = DLLGUARD_MAP_FAIL;
@@ -188,22 +188,22 @@ static decision check(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64
             !writable &&
             g_os.signer(exe, NULL, &exe_signed, &exe_ms, exe_signer, ARRAYSIZE(exe_signer)) &&
             exe_signed)
-            return unverified(pid, r, SEV_ORTA, path_out, stage ? stage : L"yol yok",
+            return unverified(pid, r, SEV_ORTA, path_out, stage ? stage : T(S_WHY_NO_PATH),
                               stage && g_os.why ? g_os.why() : NULL,
-                              L" (süreç kapandı, dosya silindi; exe imzalı)");
-        return unverified(pid, r, SEV_YUKSEK, path_out, stage ? stage : L"yol yok",
+                              T(S_WHY_CLEANED_UP));
+        return unverified(pid, r, SEV_YUKSEK, path_out, stage ? stage : T(S_WHY_NO_PATH),
                           stage && g_os.why ? g_os.why() : NULL, NULL);
     }
 
     /* Fail closed: a DLL that cannot be checked (deleted after load, locked) alerts. */
     if (!path_out[0] || !g_os.writable || !g_os.writable(path_out, &writable))
-        return unverified(pid, r, SEV_YUKSEK, path_out, L"yazma izni", NULL, NULL);
+        return unverified(pid, r, SEV_YUKSEK, path_out, T(S_WHY_WRITE_ACL), NULL, NULL);
     if (!writable)
         return none; /* only admins can plant it there: outside the threat model */
 
     if (!g_os.signer ||
         !g_os.signer(path_out, *file, &is_signed, &microsoft, signer, ARRAYSIZE(signer)))
-        return unverified(pid, r, SEV_YUKSEK, path_out, L"imza", NULL, NULL);
+        return unverified(pid, r, SEV_YUKSEK, path_out, T(S_WHY_SIGNATURE), NULL, NULL);
     /* Any valid signature is not enough: a cheap certificate must not pass. For an exe in a
        user-writable folder (or unreadable ACL) the exe on disk could be swapped, so trust only
        the rule's signer pins instead of reading the exe's signer by path. */
@@ -221,7 +221,7 @@ static decision check(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64
         return unverified(pid, r, SEV_YUKSEK, path_out, L"sha256", NULL, NULL);
     if (rules_dll_allowed(r, hash_out))
         return none;
-    return alert(pid, r, SEV_YUKSEK, DLLGUARD_SUSPECT, path_out, hash_out);
+    return alert(pid, r, SEV_YUKSEK, T(S_ACT_DLL_SUSPECT), path_out, hash_out);
 }
 
 static decision check_job(DWORD pid, const wchar_t *exe, const wchar_t *dll, ULONG64 base,

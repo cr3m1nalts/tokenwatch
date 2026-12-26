@@ -10,8 +10,6 @@
 
 #include "detect.h"
 
-#define DLLGUARD_SUSPECT    L"şüpheli DLL yüklendi"
-#define DLLGUARD_UNVERIFIED L"DLL doğrulanamadı"
 #define DLLGUARD_SIGNER_CCH 256
 #define DLLGUARD_SUPPRESS_MAX 512
 #define DLLGUARD_QUEUE_MAX 2048

@@ -2,6 +2,8 @@
 #include <wchar.h>
 
 #include "../src/history.h"
+#include "../src/detect.h"
+#include "../src/lang.h"
 
 static int g_failed;
 
@@ -132,6 +134,30 @@ static void test_load_high_only(void)
     DeleteFileW(path);
 }
 
+/* Stored Turkish tokens are filtered as written and shown in the current language. */
+static void test_history_en_view(void)
+{
+    wchar_t tmp[MAX_PATH], path[MAX_PATH];
+    history_entry out[2];
+    const char *lines[2] = {
+        "{\"zaman\":\"2026-11-22T19:39:53.784Z\",\"önem\":\"YÜKSEK\",\"eylem\":\"olayları kaçırdı\","
+        "\"kural\":\"olay kaybı\",\"dosya\":\"\",\"pid\":1,\"exe\":\"<bilinmiyor>\"}",
+        LINE_ORTA(2) };
+
+    GetTempPathW(MAX_PATH, tmp);
+    swprintf(path, MAX_PATH, L"%ls\\tw_history_en.jsonl", tmp);
+    write_file(path, lines, 2);
+    lang_set(LANG_EN);
+    CHECK(history_load(path, out, 2, TRUE) == 1);
+    CHECK(out[0].pid == 1);
+    CHECK(wcscmp(severity_label(severity_parse(out[0].sev)), L"HIGH") == 0);
+    CHECK(rules_display_name(out[0].rule) == T(S_RULE_EVENT_LOSS));
+    CHECK(wcscmp(rules_display_name(out[0].rule), L"event loss") == 0);
+    lang_set(LANG_TR);
+    CHECK(wcscmp(rules_display_name(out[0].rule), out[0].rule) == 0);
+    DeleteFileW(path);
+}
+
 static void test_load_missing(void)
 {
     history_entry out[2];
@@ -140,6 +166,7 @@ static void test_load_missing(void)
 
 int main(void)
 {
+    lang_set(LANG_TR);
     test_parse_basic();
     test_parse_escapes();
     test_parse_turkish();
@@ -147,6 +174,7 @@ int main(void)
     test_load_order_and_limit();
     test_load_high_only();
     test_load_missing();
+    test_history_en_view();
     if (g_failed) {
         printf("%d check(s) failed\n", g_failed);
         return 1;

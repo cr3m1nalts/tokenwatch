@@ -439,6 +439,7 @@ static void test_open_real_dir(void)
 
 int main(void)
 {
+    lang_set(LANG_TR);
     test_open_real_dir();
     test_expand_vars();
     test_admin_share();

@@ -1,5 +1,7 @@
 #include "paths.h"
 
+#include "lang.h"
+
 #include <aclapi.h>
 #include <sddl.h>
 #include <shlobj.h>
@@ -357,7 +359,7 @@ static BOOL move_aside(const wchar_t *dir)
     if (!paths_format(aside, MAX_PATH, L"%ls.guvenilmez-%llu", dir, GetTickCount64()) ||
         !MoveFileExW(dir, aside, 0))
         return FALSE;
-    fwprintf(stderr, L"uyarı: %ls yönetici olmayan biri tarafından hazırlanmıştı; kenara taşındı: %ls\n",
+    fwprintf(stderr, T(S_PATHS_MOVED_ASIDE),
              dir, aside);
     return TRUE;
 }

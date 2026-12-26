@@ -54,7 +54,7 @@ typedef struct {
 
 typedef struct {
     severity sev;
-    const wchar_t *action; /* "açtı", "okudu" */
+    const wchar_t *action; /* "açtı", "okudu"; a T(S_ACT_*) string: compare with lang_is */
     const rule *rule;
     const wchar_t *path;   /* protected file the alert is about */
     const wchar_t *sha256; /* DLL alerts: hex or NULL */
@@ -79,6 +79,11 @@ LONG detect_evicted(void);
    file_object. Read: alert if the reader is not allowed. Close: forget the file_object. */
 decision detect_event(const tw_event *ev);
 
+/* The token written to events.jsonl, never translated. */
 const wchar_t *severity_name(severity s);
+/* The same for display, in the current language. */
+const wchar_t *severity_label(severity s);
+/* A stored severity_name token; SEV_NONE for anything else. */
+severity severity_parse(const wchar_t *stored);
 
 #endif

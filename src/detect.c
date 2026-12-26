@@ -238,7 +238,7 @@ decision detect_event(const tw_event *ev)
         if (dir_like || allowed)
             return none;
         /* Decoys have no legitimate reader: even an open is high severity. */
-        return make(ev, r, r->is_decoy ? SEV_YUKSEK : SEV_ORTA, L"açtı", ev->path);
+        return make(ev, r, r->is_decoy ? SEV_YUKSEK : SEV_ORTA, T(S_ACT_OPEN), ev->path);
 
     case EV_READ:
         i = find_file(ev->file_object);
@@ -263,9 +263,9 @@ decision detect_event(const tw_event *ev)
             BOOL paged_other = f->opener_pid != ev->pid && (ev->io_flags & 0x2) && !r->is_decoy &&
                                f->opener_allowed;
             decision d = make(ev, r, paged_other || rules_orta_reader(r, ev->pid, ev->exe) ? SEV_ORTA : SEV_YUKSEK,
-                              L"okudu", f->path);
+                              T(S_ACT_READ), f->path);
             if (d.sev != SEV_NONE && f->opener_pid != ev->pid &&
-                paths_format(why, ARRAYSIZE(why), L"açan başka süreç: %ls pid %lu, %llu ms önce; okuma bayrakları 0x%lX",
+                paths_format(why, ARRAYSIZE(why), T(S_WHY_OTHER_OPENER),
                              f->opener, f->opener_pid, ev->time_ms - f->opened, ev->io_flags))
                 d.why = why;
             return d;
@@ -282,7 +282,7 @@ decision detect_event(const tw_event *ev)
         if (rules_allowed(r, ev->pid, ev->exe))
             return none;
         return make(ev, r, SEV_YUKSEK,
-                    ev->access == DETECT_LINK_RENAME ? L"taşıdı" : L"bağlantı oluşturdu",
+                    ev->access == DETECT_LINK_RENAME ? T(S_ACT_MOVE) : T(S_ACT_LINK),
                     g_files[i].path);
 
     case EV_CLOSE:
@@ -296,12 +296,12 @@ decision detect_event(const tw_event *ev)
         r = ev->path ? rules_match_shadow(ev->path) : NULL;
         if (!r || rules_allowed(rules_raw_disk(), ev->pid, ev->exe))
             return none;
-        return make(ev, r, SEV_YUKSEK, L"gölge kopyadan açtı", ev->path);
+        return make(ev, r, SEV_YUKSEK, T(S_ACT_SHADOW_OPEN), ev->path);
 
     case EV_RAW_OPEN:
         if (rules_allowed(rules_raw_disk(), ev->pid, ev->exe))
             return none;
-        return make(ev, rules_raw_disk(), SEV_ORTA, L"ham diski açtı", ev->path);
+        return make(ev, rules_raw_disk(), SEV_ORTA, T(S_ACT_RAW_OPEN), ev->path);
 
     case EV_PROC_OPEN:
         r = rules_owner(ev->path);
@@ -320,26 +320,26 @@ decision detect_event(const tw_event *ev)
            caller gets query rights only), so they are judged like a memory read below. */
         access = effective_access(ev->access) & ~ev->access;
         if (ev->access & DETECT_INJECT_ACCESS)
-            return make(ev, r, SEV_YUKSEK, L"enjeksiyon girişimi", ev->path);
+            return make(ev, r, SEV_YUKSEK, T(S_ACT_INJECT), ev->path);
         /* A game taking handles from the launcher that started it (steam.exe -> launcher ->
            game) is routine: ORTA, but only where the rule opts in. Dup rights reach the
            target's memory (its own pseudo-handle can be copied), so a file a browser or chat
            app opened for the user must not get this. */
         if (ev->access & PROCESS_DUP_HANDLE)
             return make(ev, r, ev->from_descendant && r->descendant_dup_ok ? SEV_ORTA : SEV_YUKSEK,
-                        L"tanıtıcı kopyalama", ev->path);
+                        T(S_ACT_DUP_HANDLE), ev->path);
         /* Decrypted cookies and tokens sit in the target's memory: reading it is theft. */
         if (!(ev->access & PROCESS_VM_READ) &&
             !(access & (DETECT_INJECT_ACCESS | PROCESS_DUP_HANDLE | PROCESS_VM_READ)))
             return none;
         if (!rules_trusted_reader(ev->pid, ev->exe))
             return make(ev, r, SEV_YUKSEK,
-                        ev->access & PROCESS_VM_READ ? L"bellek okuma" : L"tam erişim isteği",
+                        ev->access & PROCESS_VM_READ ? T(S_ACT_MEM_READ) : T(S_ACT_FULL_ACCESS),
                         ev->path);
         /* A trusted reader may read by name; a generic or MAXIMUM_ALLOWED request may also be
            granted write, thread and dup rights, so it is told (ORTA), not passed silently. */
         if (access & (DETECT_INJECT_ACCESS | PROCESS_DUP_HANDLE | PROCESS_VM_READ))
-            return make(ev, r, SEV_ORTA, L"tam erişim isteği", ev->path);
+            return make(ev, r, SEV_ORTA, T(S_ACT_FULL_ACCESS), ev->path);
         return none;
 
     case EV_PROC_START: {
@@ -352,7 +352,7 @@ decision detect_event(const tw_event *ev)
         /* Unread (gone, padded, access refused): a debug port cannot be ruled out. */
         argv = ev->cmdline ? CommandLineToArgvW(ev->cmdline, &argc) : NULL;
         if (!argv)
-            return make(ev, r, SEV_ORTA, L"başlattı (komut satırı okunamadı)", ev->path);
+            return make(ev, r, SEV_ORTA, T(S_ACT_START_UNREAD), ev->path);
         debug = has_debug_switch(argv, argc);
         child = has_switch(argv, argc, L"type=");
         LocalFree(argv);
@@ -363,7 +363,7 @@ decision detect_event(const tw_event *ev)
            "--type=" from anyone else (even hidden in a URL) does not count. */
         if (child && rules_allowed(r, ev->pid, ev->exe))
             return none;
-        return make(ev, r, SEV_YUKSEK, L"hata ayıklama portuyla başlattı", ev->path);
+        return make(ev, r, SEV_YUKSEK, T(S_ACT_START_DEBUG), ev->path);
     }
     }
     return none;
@@ -376,4 +376,20 @@ const wchar_t *severity_name(severity s)
     case SEV_ORTA: return L"ORTA";
     default: return L"YOK";
     }
+}
+
+const wchar_t *severity_label(severity s)
+{
+    switch (s) {
+    case SEV_YUKSEK: return T(S_SEV_HIGH);
+    case SEV_ORTA: return T(S_SEV_MEDIUM);
+    default: return T(S_SEV_NONE);
+    }
+}
+
+severity severity_parse(const wchar_t *stored)
+{
+    if (wcscmp(stored, severity_name(SEV_YUKSEK)) == 0)
+        return SEV_YUKSEK;
+    return wcscmp(stored, severity_name(SEV_ORTA)) == 0 ? SEV_ORTA : SEV_NONE;
 }

@@ -210,6 +210,45 @@ static void test_decoy_open_is_high(void)
     CHECK(send(EV_CREATE, 4, NULL, 0x6, DECOY, 1000) == SEV_NONE); /* System */
 }
 
+static void test_detect_english_action(void)
+{
+    tw_event ev;
+    decision d;
+    const wchar_t *p;
+
+    lang_set(LANG_EN);
+    setup();
+    ZeroMemory(&ev, sizeof(ev));
+    ev.type = EV_CREATE;
+    ev.pid = 20;
+    ev.exe = STEALER;
+    ev.file_object = 0x5;
+    ev.path = DECOY;
+    ev.time_ms = 1000;
+    d = detect_event(&ev);
+    CHECK(d.action == T(S_ACT_OPEN) && wcscmp(d.action, L"opened") == 0);
+    ev.type = EV_READ;
+    ev.path = NULL;
+    ev.pid = 21; /* another process reads it: a reason comes along */
+    ev.exe = L"C:\\Users\\a\\Downloads\\other.exe";
+    ev.time_ms = 1001;
+    d = detect_event(&ev);
+    CHECK(d.sev == SEV_YUKSEK && d.action == T(S_ACT_READ));
+    for (p = d.action; p && *p; p++)
+        CHECK(*p < 0x80);
+    CHECK(d.why && wcsncmp(d.why, L"opened by another: stealer.exe pid 20", 37) == 0);
+
+    CHECK(wcscmp(severity_name(SEV_YUKSEK), L"YÜKSEK") == 0); /* data token */
+    CHECK(wcscmp(severity_label(SEV_YUKSEK), L"HIGH") == 0);
+    CHECK(wcscmp(severity_label(SEV_ORTA), L"MEDIUM") == 0);
+    lang_set(LANG_TR);
+    CHECK(wcscmp(severity_label(SEV_ORTA), L"ORTA") == 0);
+    /* An alert raised before a language switch is still recognized. */
+    CHECK(lang_is(d.action, S_ACT_READ));
+    CHECK(severity_parse(L"ORTA") == SEV_ORTA && severity_parse(L"YÜKSEK") == SEV_YUKSEK);
+    CHECK(severity_parse(L"HIGH") == SEV_NONE && severity_parse(L"") == SEV_NONE);
+}
+
 static void test_directory_ignored(void)
 {
     tw_event ev;
@@ -554,6 +593,7 @@ static void test_shadow_and_raw(void)
 
 int main(void)
 {
+    lang_set(LANG_TR);
     test_link_and_move();
     test_process_access();
     test_debug_port_start();
@@ -566,6 +606,7 @@ int main(void)
     test_reuse_by_other_create();
     test_suppression();
     test_decoy_open_is_high();
+    test_detect_english_action();
     test_directory_ignored();
     test_folder_like_read();
     test_aging();

@@ -275,7 +275,7 @@ static void test_foreign_signer(void)
     setup();
     d = check(1, EXE, DLL_OTHER);
     CHECK(d.sev == SEV_YUKSEK);
-    CHECK(d.action != NULL && wcscmp(d.action, DLLGUARD_SUSPECT) == 0);
+    CHECK(d.action != NULL && lang_is(d.action, S_ACT_DLL_SUSPECT));
     CHECK(d.sha256 == g_hash && wcscmp(d.sha256, H3) == 0);
     CHECK(d.why == NULL); /* only unverified alerts carry a reason */
 }
@@ -346,13 +346,13 @@ static void test_mapped_fail_alerts(void)
     fail_writable = TRUE; /* event path's ACL unreadable too */
     d = check(1, EXE, DLL_A);
     CHECK(d.sev == SEV_YUKSEK);
-    CHECK(d.action != NULL && wcscmp(d.action, DLLGUARD_UNVERIFIED) == 0);
+    CHECK(d.action != NULL && lang_is(d.action, S_ACT_DLL_UNVERIFIED));
     CHECK(d.sha256 == NULL);
     CHECK(n_signer == 0 && n_sha256 == 0);
 
     /* No event path: nothing to fall back on. */
     d = check(2, EXE, L"");
-    CHECK(d.sev == SEV_YUKSEK && wcscmp(d.action, DLLGUARD_UNVERIFIED) == 0);
+    CHECK(d.sev == SEV_YUKSEK && lang_is(d.action, S_ACT_DLL_UNVERIFIED));
 }
 
 /* Mapping already gone (image freed before the worker looked): a file only admins can
@@ -385,6 +385,30 @@ static void test_unverified_says_why(void)
     CHECK(d.why != NULL && wcscmp(d.why, L"yol yok") == 0);
 }
 
+/* The window tells DLL alerts apart by action: a DLL alert raised before a language switch must
+   still be one after it, and never look like any other action. */
+static void test_action_survives_language_switch(void)
+{
+    static const tw_lang LANGS[] = { LANG_TR, LANG_EN };
+    decision suspect, unverified;
+    int i;
+    for (i = 0; i < 2; i++) {
+        lang_set(LANGS[i]);
+        setup();
+        suspect = check(1, EXE, DLL_OTHER);
+        g_map_result = DLLGUARD_MAP_FAIL;
+        unverified = check(2, EXE, DLL_A);
+        if (LANGS[i] == LANG_EN)
+            CHECK(unverified.why && wcscmp(unverified.why, L"map") == 0);
+        lang_set(LANGS[!i]);
+        CHECK(lang_is(suspect.action, S_ACT_DLL_SUSPECT));
+        CHECK(!lang_is(suspect.action, S_ACT_DLL_UNVERIFIED));
+        CHECK(lang_is(unverified.action, S_ACT_DLL_UNVERIFIED));
+        CHECK(!lang_is(unverified.action, S_ACT_DLL_SUSPECT));
+    }
+    lang_set(LANG_TR);
+}
+
 static void test_mapped_fail_admin_only_is_silent(void)
 {
     setup();
@@ -401,7 +425,7 @@ static void test_mapped_fail_writable_alerts(void)
     g_map_result = DLLGUARD_MAP_FAIL;
     d = check(1, EXE, DLL_A);
     CHECK(d.sev == SEV_YUKSEK);
-    CHECK(d.action != NULL && wcscmp(d.action, DLLGUARD_UNVERIFIED) == 0);
+    CHECK(d.action != NULL && lang_is(d.action, S_ACT_DLL_UNVERIFIED));
     CHECK(d.sha256 == NULL);
     CHECK(n_writable == 1 && n_signer == 0 && n_sha256 == 0);
 }
@@ -417,7 +441,7 @@ static void test_hold_fail_alerts(void)
     g_hold_result = DLLGUARD_MAP_FAIL;
     d = check(1, EXE, DLL_A);
     CHECK(d.sev == SEV_YUKSEK);
-    CHECK(d.action != NULL && wcscmp(d.action, DLLGUARD_UNVERIFIED) == 0);
+    CHECK(d.action != NULL && lang_is(d.action, S_ACT_DLL_UNVERIFIED));
     CHECK(d.sha256 == NULL);
     CHECK(n_hold == 1 && n_signer == 0 && n_sha256 == 0);
 
@@ -467,7 +491,7 @@ static void test_changed_after_load_alerts(void)
     d = check(1, EXE, DLL_A);
     CHECK(g_last_loaded == LOADED && g_last_hold_base == 0x10000);
     CHECK(d.sev == SEV_YUKSEK);
-    CHECK(d.action != NULL && wcscmp(d.action, DLLGUARD_UNVERIFIED) == 0);
+    CHECK(d.action != NULL && lang_is(d.action, S_ACT_DLL_UNVERIFIED));
     CHECK(d.sha256 == NULL && n_signer == 0 && n_sha256 == 0);
 
     setup();
@@ -497,7 +521,7 @@ static void test_gone_changed_after_load_alerts(void)
     g_changed = LOADED + 5;
     d = check(1, EXE, DLL_A);
     CHECK(n_hold == 1 && g_last_hold_base == 0 && g_last_loaded == LOADED);
-    CHECK(d.sev == SEV_YUKSEK && wcscmp(d.action, DLLGUARD_UNVERIFIED) == 0);
+    CHECK(d.sev == SEV_YUKSEK && lang_is(d.action, S_ACT_DLL_UNVERIFIED));
     CHECK(n_signer == 0 && n_sha256 == 0);
 
     setup();
@@ -515,7 +539,7 @@ static void test_unknown_load_time_alerts(void)
     CHECK(rules_allow_dll(L"app", H1) == ERROR_SUCCESS);
     g_mapped = DLL_A;
     d = dllguard_check(1, EXE, DLL_A, 0x10000, 0x2000, 0, g_hash, g_path);
-    CHECK(d.sev == SEV_YUKSEK && wcscmp(d.action, DLLGUARD_UNVERIFIED) == 0);
+    CHECK(d.sev == SEV_YUKSEK && lang_is(d.action, S_ACT_DLL_UNVERIFIED));
     CHECK(n_hold == 1 && g_last_loaded == 0 && n_sha256 == 0);
 }
 
@@ -551,7 +575,7 @@ static void test_empty_path_alerts(void)
         wcscat_s(a, ARRAYSIZE(a), L"a");
     d = check(1, EXE, a);
     CHECK(d.sev == SEV_YUKSEK);
-    CHECK(d.action != NULL && wcscmp(d.action, DLLGUARD_UNVERIFIED) == 0);
+    CHECK(d.action != NULL && lang_is(d.action, S_ACT_DLL_UNVERIFIED));
     CHECK(d.path != NULL && d.path[0] == L'\0');
 }
 
@@ -596,7 +620,7 @@ static void test_cleaned_up_after_exit_is_orta(void)
     rules_set_deleted_dll_orta(TRUE);
     d = check(1, EXE, mei_a);
     CHECK(d.sev == SEV_ORTA);
-    CHECK(d.action != NULL && wcscmp(d.action, DLLGUARD_UNVERIFIED) == 0);
+    CHECK(d.action != NULL && lang_is(d.action, S_ACT_DLL_UNVERIFIED));
     CHECK(d.why != NULL && wcsstr(d.why, L"süreç kapandı") != NULL);
     CHECK(check(1, EXE, mei_b).sev == SEV_NONE);  /* grouped */
 
@@ -645,7 +669,7 @@ static void test_unsigned_alerts(void)
     setup();
     d = check(1, EXE, DLL_A);
     CHECK(d.sev == SEV_YUKSEK);
-    CHECK(d.action != NULL && wcscmp(d.action, DLLGUARD_SUSPECT) == 0);
+    CHECK(d.action != NULL && lang_is(d.action, S_ACT_DLL_SUSPECT));
     CHECK(d.path != NULL && wcscmp(d.path, DLL_A) == 0);
     CHECK(d.rule == rules_owner(EXE) && d.rule != NULL);
     CHECK(d.sha256 != NULL && wcslen(d.sha256) == 64);
@@ -667,7 +691,7 @@ static void check_unverified(const wchar_t *why)
     decision d = check(1, EXE, DLL_A);
     CHECK(d.sev == SEV_YUKSEK);
     CHECK(d.why != NULL && wcscmp(d.why, why) == 0);
-    CHECK(d.action != NULL && wcscmp(d.action, DLLGUARD_UNVERIFIED) == 0);
+    CHECK(d.action != NULL && lang_is(d.action, S_ACT_DLL_UNVERIFIED));
     CHECK(d.sha256 == NULL);
     CHECK(d.path != NULL && wcscmp(d.path, DLL_A) == 0);
 }
@@ -970,7 +994,7 @@ static void test_user_writable_exe_same_signer_needs_pin(void)
     setup();
     d = check(1, EXE_USER, DLL_SAME);
     CHECK(d.sev == SEV_YUKSEK);
-    CHECK(d.action != NULL && wcscmp(d.action, DLLGUARD_SUSPECT) == 0);
+    CHECK(d.action != NULL && lang_is(d.action, S_ACT_DLL_SUSPECT));
     CHECK(n_signer == 1 && n_sha256 == 1);
 
     /* Same, with a matching rule pin: SEV_NONE. */
@@ -1039,6 +1063,7 @@ static void test_deleted_dll_orta_requires_flag_and_mei_path(void)
 
 int main(void)
 {
+    lang_set(LANG_TR);
     test_not_protected();
     test_self_image();
     test_admin_only_folder();
@@ -1050,6 +1075,7 @@ int main(void)
     test_uses_mapped_path();
     test_mapped_fail_alerts();
     test_unverified_says_why();
+    test_action_survives_language_switch();
     test_mapped_fail_admin_only_is_silent();
     test_mapped_fail_writable_alerts();
     test_mapped_gone_uses_event_path();

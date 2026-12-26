@@ -180,9 +180,37 @@ static void test_emit_signed(void)
     DeleteFileW(alert_jsonl_path());
 }
 
+/* events.jsonl keeps its Turkish data tokens in English; only the action text follows. */
+static void test_alert_jsonl_tokens_en(void)
+{
+    wchar_t dir[MAX_PATH];
+    char line[4096];
+    decision d = { SEV_YUKSEK, NULL, NULL, L"C:\\x\\seed.seco", NULL };
+
+    lang_set(LANG_EN);
+    rules_clear();
+    rules_add_decoy(d.path);
+    d.action = T(S_ACT_READ);
+    d.rule = rules_match(d.path);
+    CHECK(d.rule && d.rule->is_decoy);
+    GetTempPathW(ARRAYSIZE(dir), dir);
+    CHECK(alert_init_for_test(dir));
+    alert_emit(&d, 7, NULL);
+    alert_drain();
+    last_line(line, sizeof(line));
+    CHECK(strstr(line, "\"önem\":\"YÜKSEK\"") != NULL);
+    CHECK(strstr(line, "\"kural\":\"tuzak\"") != NULL);
+    CHECK(strstr(line, "\"eylem\":\"read\"") != NULL);
+    CHECK(strstr(line, "\"exe\":\"<bilinmiyor>\"") != NULL);
+    alert_shutdown();
+    DeleteFileW(alert_jsonl_path());
+    lang_set(LANG_TR);
+}
+
 int main(void)
 {
     wchar_t out[256];
+    lang_set(LANG_TR);
 
     CHECK(alert_escape_json(L"C:\\a\"b\n", out, ARRAYSIZE(out)));
     CHECK(wcscmp(out, L"C:\\\\a\\\"b\\u000a") == 0);
@@ -194,6 +222,7 @@ int main(void)
     test_jsonl_sha256();
     test_queue_full_keeps_high();
     test_emit_signed();
+    test_alert_jsonl_tokens_en();
 
     if (g_failed) {
         printf("%d check(s) failed\n", g_failed);
