@@ -5,6 +5,8 @@
 
 #include <windows.h>
 
+#include "lang.h"
+
 #define RULE_MAX_ALLOW 16
 #define RULE_MAX_ALIAS 3
 #define RULE_MAX_LEAVES 16
@@ -229,6 +231,10 @@ DWORD rules_set_enabled(const wchar_t *name, BOOL on);
 
 /* [global] raw_disk= */
 DWORD rules_set_raw_disk(BOOL on);
+/* [global] lang= as last loaded or set; LANG_UNSET if missing or unknown (not chosen yet). */
+tw_lang rules_lang(void);
+/* Saves [global] lang=. FALSE for LANG_UNSET or if the write failed. */
+BOOL rules_set_lang(tw_lang l);
 
 /* Built-in rule names, installed or not. */
 int rules_builtin_count(void);

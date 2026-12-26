@@ -1169,8 +1169,81 @@ static void test_per_user_browser(void)
     g_sig_dn = NULL;
 }
 
+static void test_rules_lang_read(void)
+{
+    setup(FALSE);
+    write_ini(L"[global]\nlang=en\n");
+    CHECK(rules_load_ini(g_ini) == 0); /* a language alone is no applied rule */
+    CHECK(rules_lang() == LANG_EN);
+    write_ini(L"[global]\nlang=xx\n");
+    rules_load_ini(g_ini);
+    CHECK(rules_lang() == LANG_UNSET);
+    write_ini(L"[global]\nlang=TR\n");
+    rules_load_ini(g_ini);
+    CHECK(rules_lang() == LANG_TR);
+    write_ini(L"[rule-off]\nnames=edge\n");
+    rules_load_ini(g_ini);
+    CHECK(rules_lang() == LANG_UNSET);
+    write_ini(L"[global]\nlang=en\n");
+    rules_load_ini(g_ini);
+    rules_clear();
+    CHECK(rules_lang() == LANG_UNSET);
+    DeleteFileW(g_ini);
+    CHECK(rules_set_lang(LANG_TR)); /* a missing file is created */
+    CHECK(rules_lang() == LANG_TR);
+    reload(FALSE);
+    CHECK(rules_lang() == LANG_TR);
+    DeleteFileW(g_ini);
+}
+
+static size_t read_bytes(BYTE *out, size_t cap)
+{
+    FILE *f;
+    size_t n = 0;
+    if (_wfopen_s(&f, g_ini, L"rb") || !f)
+        return 0;
+    n = fread(out, 1, cap, f);
+    fclose(f);
+    return n;
+}
+
+static void test_rules_set_lang_keeps_sections(void)
+{
+    wchar_t text[1024], raw[1024];
+    BYTE before[2048], after[2048];
+    size_t n;
+    const rule *r;
+
+    setup(FALSE);
+    swprintf_s(text, ARRAYSIZE(text),
+               L"[allow edge]\r\nallow=C:\\Tools\\x.exe\r\n"
+               L"pinned=C:\\Tools\\p.exe|CN=Foo Inc., O=Foo Inc.\r\n"
+               L"[dll edge]\r\nsha256=%ls\r\n", H1);
+    write_ini_utf16(text);
+    CHECK(rules_set_lang(LANG_EN));
+    CHECK(rules_lang() == LANG_EN);
+    read_ini_raw(raw, ARRAYSIZE(raw));
+    CHECK(raw[0] == 0xFEFF && wcsstr(raw, L"lang=en") != NULL);
+
+    reload(FALSE);
+    CHECK(rules_lang() == LANG_EN);
+    r = find(L"edge");
+    CHECK(r && rules_allowed(r, 100, L"C:\\Tools\\x.exe"));
+    CHECK(r && r->pinned_count == 1 && paths_equal(r->pinned[0].exe, L"C:\\Tools\\p.exe") &&
+          wcscmp(r->pinned[0].pin, L"CN=Foo Inc., O=Foo Inc.") == 0);
+    CHECK(r && rules_dll_allowed(r, H1));
+
+    n = read_bytes(before, sizeof(before));
+    CHECK(!rules_set_lang(LANG_UNSET));
+    CHECK(rules_lang() == LANG_EN);
+    CHECK(n > 0 && read_bytes(after, sizeof(after)) == n && memcmp(before, after, n) == 0);
+    DeleteFileW(g_ini);
+}
+
 int main(void)
 {
+    test_rules_lang_read();
+    test_rules_set_lang_keeps_sections();
     test_user_pinned_full_cycle();
     test_owner_exact_exe();
     test_overlong_lists();

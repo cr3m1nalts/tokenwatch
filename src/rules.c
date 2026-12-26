@@ -188,6 +188,7 @@ static wchar_t g_global_dirs[ARRAYSIZE(GLOBAL_ALLOW)][MAX_PATH];
 static wchar_t g_extra_global[MAX_EXTRA_GLOBAL][MAX_PATH]; /* from rules.ini [global] */
 static int g_extra_global_count;
 static BOOL g_raw_disk; /* rules.ini [global] raw_disk=1 */
+static tw_lang g_lang;  /* rules.ini [global] lang= */
 static DWORD g_self_pid;
 static rules_sig_check g_sig_check;
 static wchar_t g_ini[MAX_PATH];
@@ -217,6 +218,7 @@ void rules_clear(void)
     g_lost_rule.name = L"olay kaybı";
     g_extra_global_count = 0;
     g_raw_disk = FALSE;
+    g_lang = LANG_UNSET;
     if (!g_self_pid)
         g_self_pid = GetCurrentProcessId();
 }
@@ -551,6 +553,8 @@ static BOOL apply_global_section(const wchar_t *section, const wchar_t *path)
     /* Off by default: in the M7 run dozens of short-lived processes opened the volume
        and the Create event carries no access mask to tell queries from reads. */
     g_raw_disk = GetPrivateProfileIntW(section, L"raw_disk", 0, path) != 0;
+    ini_read(section, L"lang", buf, ARRAYSIZE(buf), path);
+    g_lang = lang_parse(buf);
     return n > 0 || g_raw_disk;
 }
 
@@ -561,6 +565,7 @@ int rules_load_ini(const wchar_t *path)
     int applied = 0;
     DWORD got;
 
+    g_lang = LANG_UNSET;
     if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES)
         return 0;
     got = GetPrivateProfileSectionNamesW(names, ARRAYSIZE(names), path);
@@ -1728,4 +1733,23 @@ DWORD rules_set_raw_disk(BOOL on)
         g_raw_disk = on != FALSE;
     ReleaseSRWLockExclusive(&g_lock);
     return e;
+}
+
+tw_lang rules_lang(void)
+{
+    return g_lang;
+}
+
+BOOL rules_set_lang(tw_lang l)
+{
+    BOOL ok;
+    if (l != LANG_TR && l != LANG_EN)
+        return FALSE;
+    AcquireSRWLockExclusive(&g_lock);
+    ok = ini_prepare(L"global", NULL) == ERROR_SUCCESS &&
+         WritePrivateProfileStringW(L"global", L"lang", lang_code(l), g_ini);
+    if (ok)
+        g_lang = l;
+    ReleaseSRWLockExclusive(&g_lock);
+    return ok;
 }
